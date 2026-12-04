@@ -5,7 +5,7 @@ use laravel::prelude::*;
 use serde_json::json;
 
 use crate::http::handlers::sources;
-use crate::models::{Alert, AlertKind, Destination, Source};
+use crate::models::{Alert, AlertKind, Delivery, Destination, Source};
 
 /// How many tries in a row must fail before an app counts as down, so one blip doesn't page anyone...
 pub const DOWN_AFTER_ATTEMPTS: i32 = 3;
@@ -30,14 +30,21 @@ impl Mailable for AlertMessage {
 }
 
 /// Alerts once when a destination keeps failing, then stays quiet until it recovers...
-pub async fn failed(destination: &Destination, attempts: i32, problem: &str) -> laravel::Result<()> {
-    if attempts < DOWN_AFTER_ATTEMPTS || destination.alerted_at.is_some() {
+pub async fn failed(destination: &Destination, delivery: &Delivery, problem: &str) -> laravel::Result<()> {
+    if delivery.attempts_count < DOWN_AFTER_ATTEMPTS {
         return Ok(());
     }
 
+    // Anything delivered since this one arrived means the app is up and only this payload is refused...
     let now = laravel::now().timestamp();
     let opened = db::query!(
-        "UPDATE destinations SET alerted_at = {now} WHERE id = {destination.id} AND alerted_at IS NULL RETURNING id"
+        "UPDATE destinations SET alerted_at = {now}
+         WHERE id = {destination.id} AND alerted_at IS NULL
+           AND NOT EXISTS (
+               SELECT 1 FROM deliveries
+               WHERE destination_id = {destination.id} AND delivered_at > {delivery.created_at}
+           )
+         RETURNING id"
     )
     .update_returning_all_as::<i64>()
     .await?;
@@ -47,13 +54,14 @@ pub async fn failed(destination: &Destination, attempts: i32, problem: &str) -> 
     }
 
     let source = Source::find_or_fail(destination.source_id).await?;
+    let host = host(&destination.url);
 
     send(&AlertMessage {
         event: "destination.down",
-        subject: format!("{} isn't accepting webhooks", destination.url),
+        subject: format!("{host} isn't accepting webhooks"),
         body: format!(
-            "{} has failed {attempts} times in a row ({problem}). Webhooks from {} are safe: Unmissed is holding them and will keep retrying. We'll tell you when it's back.",
-            destination.url, source.name
+            "{host} has failed {} times in a row ({problem}). Webhooks from {} are safe: Unmissed is holding them and will keep retrying. We'll tell you when it's back.",
+            delivery.attempts_count, source.name
         ),
         url: route!(sources::show, &source).ok(),
     })
@@ -63,10 +71,6 @@ pub async fn failed(destination: &Destination, attempts: i32, problem: &str) -> 
 }
 
 pub async fn delivered(destination: &Destination) -> laravel::Result<()> {
-    if destination.alerted_at.is_none() {
-        return Ok(());
-    }
-
     let closed = db::query!(
         "UPDATE destinations SET alerted_at = NULL WHERE id = {destination.id} AND alerted_at IS NOT NULL RETURNING id"
     )
@@ -78,19 +82,28 @@ pub async fn delivered(destination: &Destination) -> laravel::Result<()> {
     }
 
     let source = Source::find_or_fail(destination.source_id).await?;
+    let host = host(&destination.url);
 
     send(&AlertMessage {
         event: "destination.recovered",
-        subject: format!("{} is back", destination.url),
+        subject: format!("{host} is back"),
         body: format!(
-            "{} is accepting webhooks again. Anything held from {} is being delivered now.",
-            destination.url, source.name
+            "{host} is accepting webhooks again. Anything held from {} is being delivered now.",
+            source.name
         ),
         url: route!(sources::show, &source).ok(),
     })
     .await;
 
     Ok(())
+}
+
+/// Just the host, since a destination URL can carry a secret in its path or query...
+fn host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+
+    authority.rsplit_once('@').map_or(authority, |(_, host)| host)
 }
 
 /// Sends to every alert, logging failures so a broken alert never stops deliveries...
@@ -116,7 +129,10 @@ pub async fn send_to(alert: &Alert, message: &AlertMessage) -> laravel::Result<(
             mail::to(alert.target.as_str()).send(message.clone()).await?;
         }
         AlertKind::Webhook => {
-            let text = format!("{}\n{}", message.subject, message.body);
+            let text = match &message.url {
+                Some(url) => format!("{}\n{}\n{url}", message.subject, message.body),
+                None => format!("{}\n{}", message.subject, message.body),
+            };
             let response = client::post(&alert.target)
                 .json(json!({
                     "event": message.event,
@@ -126,7 +142,7 @@ pub async fn send_to(alert: &Alert, message: &AlertMessage) -> laravel::Result<(
                     "text": text,
                     "content": text,
                 }))
-                .timeout(10.seconds())
+                .timeout(5.seconds())
                 .await?;
 
             if !response.status().is_success() {
@@ -139,4 +155,16 @@ pub async fn send_to(alert: &Alert, message: &AlertMessage) -> laravel::Result<(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::host;
+
+    #[test]
+    fn only_the_host_is_shown() {
+        assert_eq!(host("https://app.example.com/hooks?token=secret"), "app.example.com");
+        assert_eq!(host("http://user:pass@localhost:9099/stripe"), "localhost:9099");
+        assert_eq!(host("https://example.com"), "example.com");
+    }
 }

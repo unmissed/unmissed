@@ -125,7 +125,9 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
         })
         .await?;
 
-        alerts::delivered(&destination).await?;
+        if let Err(error) = alerts::delivered(&destination).await {
+            tracing::warn!(destination.id = destination.id, %error, "Recovery alert failed");
+        }
 
         return Ok(());
     }
@@ -150,10 +152,12 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
 
     let problem = match (outcome.status_code, &outcome.error) {
         (Some(code), _) => format!("it answered {code}"),
-        (None, Some(error)) => format!("couldn't connect: {error}"),
+        (None, Some(_)) => "couldn't connect".to_owned(),
         (None, None) => "no answer".to_owned(),
     };
-    alerts::failed(&destination, number, &problem).await?;
+    if let Err(error) = alerts::failed(&destination, &delivery, &problem).await {
+        tracing::warn!(destination.id = destination.id, %error, "Down alert failed");
+    }
 
     Ok(())
 }
