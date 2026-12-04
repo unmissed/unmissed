@@ -14,7 +14,8 @@ services:
         restart: unless-stopped
 
     app:
-        # Runs the published image. In a clone of the repository, `docker compose up -d --build` builds it from source instead.
+        # Pulls the published image unless this tag is already on the machine. In a clone of the repository,
+        # `docker compose up -d --build` builds from source and saves the result under the same tag.
         build: .
         image: ghcr.io/unmissed/unmissed:edge
         command: web
