@@ -3,6 +3,7 @@ pub mod dedupe;
 pub mod deliveries;
 pub mod filters;
 pub mod mailer;
+pub mod metrics;
 pub mod retention;
 pub mod signatures;
 pub mod webhooks;

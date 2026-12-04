@@ -22,6 +22,7 @@
 - **Sent twice? Handled once.** When a sender repeats a webhook, your app gets it only once, so no customer is charged twice.
 - **Debug with real webhooks on your laptop.** `unmissed listen` sends live traffic to your local app, without touching production.
 - **Bring the whole team.** Invite as many teammates as you like, free.
+- **See trouble coming.** Prometheus metrics show backlogs and failing destinations before anyone notices.
 - **Your data stays yours.** Runs on your server, not someone else's.
 - **Keep history as long as you want.** Forever by default, or let each source clean up after 7, 30 or 90 days.
 - **No per-event bill.** Free to self-host.
@@ -50,6 +51,24 @@ Open port 8080 and create your account, then invite your team from the Team page
 | `PORT` | `8080` | The port on your machine. |
 | `BIND_ADDRESS` | `0.0.0.0` | Set `127.0.0.1` to accept connections from this machine only. |
 | `APP_KEY` | Generated | Encrypts sessions. If you leave it empty, one is generated and kept in the `data` volume. |
+| `METRICS_TOKEN` | Off | Turns on Prometheus metrics at `/metrics`, for scrapers that send it as a bearer token. |
+
+### Monitoring
+
+Set `METRICS_TOKEN` and point Prometheus at `/metrics`:
+
+```yaml
+scrape_configs:
+  - job_name: unmissed
+    scheme: https
+    authorization:
+      credentials: your-metrics-token
+    static_configs:
+      - targets: [hooks.example.com]
+```
+
+You get webhooks received per source (accepted, rejected or duplicate), send attempts and give-ups per destination, how many webhooks are waiting and how old the oldest is, and which destinations are down. Alert on `unmissed_oldest_waiting_seconds` to hear about a backlog before it matters.
+
 
 ## In your app
 
