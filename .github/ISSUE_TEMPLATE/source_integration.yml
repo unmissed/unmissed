@@ -1,0 +1,37 @@
+name: Request a source integration
+description: Ask for signature checks on webhooks from a service that isn't supported yet.
+title: 'Source: '
+labels: [enhancement]
+body:
+    - type: markdown
+      attributes:
+          value: Unmissed already checks signatures from Stripe, GitHub, Shopify, Slack, senders that follow [Standard Webhooks](https://www.standardwebhooks.com) (such as Clerk), and senders that put a plain HMAC-SHA256 of the body in a header. Ask here for a source that signs its webhooks another way.
+    - type: input
+      id: name
+      attributes:
+          label: Source name
+          placeholder: Acme Payments
+      validations:
+          required: true
+    - type: input
+      id: docs
+      attributes:
+          label: Link to its webhook signing docs
+          placeholder: https://docs.example.com/webhooks/signatures
+      validations:
+          required: true
+    - type: input
+      id: headers
+      attributes:
+          label: Signature header names
+          placeholder: X-Acme-Signature, X-Acme-Timestamp
+      validations:
+          required: true
+    - type: textarea
+      id: sample
+      attributes:
+          label: Sample headers
+          description: The headers of one real webhook. Replace secrets, API keys, tokens and cookies with REDACTED first.
+          render: text
+      validations:
+          required: true

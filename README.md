@@ -9,6 +9,8 @@
 
 <p align="center">The open-source webhook inbox you run on your own server.</p>
 
+<p align="center"><b>Status:</b> early, and changing often. Tell us what works and what doesn't in <a href="https://github.com/unmissed/unmissed/discussions">Discussions</a>.</p>
+
 <br>
 
 - **Your app goes down, your webhooks wait.** Every payment and order is still there when it's back.
@@ -35,6 +37,19 @@
 3. Unmissed keeps every webhook and passes it on to your app, or to several. If your app is down or returns an error, it keeps trying for up to 3 days.
 
 Stripe and Svix show the signing secret only after you add the URL. Create the source, give them the URL, then paste the secret in.
+
+## How it compares
+
+| | Unmissed | [Hookdeck](https://hookdeck.com) | [Svix](https://www.svix.com) | [Convoy](https://getconvoy.io) | [Hook0](https://www.hook0.com) |
+| --- | --- | --- | --- | --- | --- |
+| Self-hosted | Yes | – | Yes | Yes | Yes |
+| Licence | AGPL-3.0, CLI MIT | – | MIT | Elastic License 2.0 | SSPL-1.0 |
+| Per-event pricing | No | Yes | Hosted plans | – | Hosted plans |
+| Resend past webhooks | Yes | Yes | Yes | Yes | Yes |
+| One webhook to several destinations | Yes | Yes | Yes | Yes | Yes |
+| CLI that sends webhooks to your laptop | Yes | Yes | Yes | – | Yes |
+
+Svix and Hook0 are mainly for sending webhooks to your own customers. Unmissed receives webhooks from the services you use. A dash means the project's own docs and repo don't say. Last checked December 2026.
 
 ## Run it
 
