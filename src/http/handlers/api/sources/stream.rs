@@ -7,9 +7,12 @@ use laravel::task;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use crate::models::{Source, Webhook};
+use crate::models::{ApiToken, Source, Webhook};
 
-const BATCH: u64 = 100;
+// Bodies can be up to 25 MB each, so a catch-up never holds more than a few in memory...
+const BATCH: u64 = 10;
+/// How many idle polls between checks that the client and its token are still there.
+const CHECK_EVERY: u32 = 15;
 
 #[laravel::query]
 pub struct StreamFrom {
@@ -53,8 +56,13 @@ pub async fn received_after(source_id: i64, after: i64) -> laravel::Result<Vec<W
         .await
 }
 
-pub async fn show(source: Source, Query(from): Query<StreamFrom>) -> laravel::Result<EventStream> {
+/// Streams webhooks to the `unmissed listen` CLI as they arrive.
+///
+/// This mirror is for local development, so it reads by id: a webhook whose insert commits after a
+/// later one can be missed here. Delivery to real destinations doesn't depend on it.
+pub async fn show(source: Source, Query(from): Query<StreamFrom>, request: Request) -> laravel::Result<EventStream> {
     let source_id = source.id;
+    let token_hash = request.bearer_token().map(ApiToken::hash).unwrap_or_default();
     let mut after = match from.after {
         Some(after) => after,
         None => db::query!("SELECT COALESCE(MAX(id), 0) FROM webhooks WHERE source_id = {source_id}")
@@ -65,6 +73,7 @@ pub async fn show(source: Source, Query(from): Query<StreamFrom>) -> laravel::Re
 
     Ok(EventStream::channel(async move |sender| {
         sender.send(Event::new("ready", after.to_string())).await?;
+        let mut idle = 0;
 
         loop {
             let webhooks = received_after(source_id, after).await?;
@@ -77,6 +86,21 @@ pub async fn show(source: Source, Query(from): Query<StreamFrom>) -> laravel::Re
             }
 
             if caught_up {
+                idle += 1;
+
+                // A revoked token stops getting webhooks, and a ping notices a client that left,
+                // so a quiet source isn't polled for nobody...
+                if idle % CHECK_EVERY == 0 {
+                    if !ApiToken::query()
+                        .filter(ApiToken::token_hash.eq(&token_hash))
+                        .exists()
+                        .await?
+                    {
+                        return Ok(());
+                    }
+                    sender.send(Event::new("ping", "")).await?;
+                }
+
                 task::sleep(1.seconds()).await;
             }
         }

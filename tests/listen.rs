@@ -98,7 +98,7 @@ async fn the_stream_needs_a_token_and_a_real_source(app: Application) -> laravel
 }
 
 #[laravel::test]
-async fn the_stream_sends_each_new_webhook_once_in_order(_app: Application) -> laravel::Result<()> {
+async fn the_stream_reads_each_new_webhook_once_in_order(_app: Application) -> laravel::Result<()> {
     let source = Source::factory().create().await?;
     let other = Source::factory().create().await?;
     let first = webhooks::receive(

@@ -182,6 +182,19 @@ fn agent() -> Agent {
         .into()
 }
 
+/// The local app gets exactly what was asked for: no redirects followed elsewhere, no proxy in
+/// between, and a deadline so a hung handler can't stop the webhooks behind it.
+fn forwarding_agent() -> Agent {
+    Agent::config_builder()
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .proxy(None)
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_global(Some(Duration::from_secs(30)))
+        .build()
+        .into()
+}
+
 fn pick(sources: &[Source], wanted: Option<&str>) -> Result<Source, String> {
     let names = || {
         sources
@@ -209,7 +222,7 @@ fn pick(sources: &[Source], wanted: Option<&str>) -> Result<Source, String> {
 
 fn listen(api: &Api, source: &Source, forward: &str) -> Result<(), String> {
     let stream_agent = agent();
-    let forward_agent = agent();
+    let forward_agent = forwarding_agent();
     let mut after: Option<i64> = None;
     let mut wait = Duration::from_secs(1);
 
