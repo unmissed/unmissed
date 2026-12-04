@@ -94,7 +94,7 @@ Reply with any `2xx` status to accept it.
 
 Some senders sign a timestamp and reject old ones; Stripe allows 5 minutes by default. If webhooks may reach your app late, raise that tolerance in your app.
 
-Limits: bodies up to 25 MB. Multipart (file upload) bodies aren't supported yet.
+Bodies can be up to 25 MB, file uploads included. Multipart webhooks, like inbound email with attachments, arrive byte for byte, so their signatures still check out.
 
 ## On your laptop
 

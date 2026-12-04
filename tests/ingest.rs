@@ -1,5 +1,10 @@
-use app::models::{Delivery, DeliveryStatus, Source, Webhook};
+use app::actions::deliveries;
+use app::models::{Delivery, DeliveryStatus, SignatureScheme, Source, Webhook};
+use hmac::{Hmac, KeyInit, Mac};
+use laravel::http::client;
+use laravel::model::update;
 use laravel::testing::prelude::*;
+use sha2::Sha256;
 
 #[laravel::test]
 async fn a_webhook_is_stored_exactly_as_sent(app: Application) -> laravel::Result<()> {
@@ -70,6 +75,64 @@ async fn the_receiving_url_needs_no_session_or_csrf_token(app: Application) -> l
         .body("event=ping")
         .await
         .assert_ok();
+
+    Ok(())
+}
+
+const MULTIPART: &str = "multipart/form-data; boundary=xYzZY";
+
+fn multipart_body() -> Vec<u8> {
+    let mut body = b"--xYzZY\r\nContent-Disposition: form-data; name=\"to\"\r\n\r\norders@shop.test\r\n".to_vec();
+    body.extend_from_slice(
+        b"--xYzZY\r\nContent-Disposition: form-data; name=\"attachment1\"; filename=\"label.png\"\r\nContent-Type: image/png\r\n\r\n",
+    );
+    body.extend_from_slice(&[0x89, b'P', b'N', b'G', 0x00, 0xff, 0x10, b'\r', b'\n']);
+    body.extend_from_slice(b"\r\n--xYzZY--\r\n");
+    body
+}
+
+#[laravel::test]
+async fn a_multipart_webhook_is_checked_and_forwarded_byte_for_byte(app: Application) -> laravel::Result<()> {
+    let http = client::fake().with("app.test/*", 200);
+    let mut source = Source::factory()
+        .forwarding_to("https://app.test/inbound")
+        .create()
+        .await?;
+    update!(source {
+        signature_scheme: Some(SignatureScheme::Github),
+        signing_secret: Some("inbound-secret".to_owned()),
+    })
+    .await?;
+    let body = multipart_body();
+    let mut mac = Hmac::<Sha256>::new_from_slice(b"inbound-secret").unwrap();
+    mac.update(&body);
+    let signature = format!("sha256={}", hex::encode(mac.finalize().into_bytes()));
+
+    app.post(format!("/in/{}", source.token))
+        .header("content-type", MULTIPART)
+        .header("x-hub-signature-256", &signature)
+        .body(body.clone())
+        .await
+        .assert_ok();
+
+    let webhook = Webhook::first_where(Webhook::source_id.eq(source.id)).await?.unwrap();
+    assert_eq!(webhook.body, body);
+    assert_eq!(webhook.rejection, None);
+    assert_eq!(webhook.content_type.as_deref(), Some(MULTIPART));
+
+    deliveries::work(10, 1).await?;
+    http.assert_sent(|request| {
+        request.url() == "https://app.test/inbound"
+            && request.body() == body.as_slice()
+            && request.has_header("content-type", MULTIPART)
+    });
+
+    app.post(format!("/in/{}", source.token))
+        .header("content-type", MULTIPART)
+        .header("x-hub-signature-256", "sha256=00")
+        .body(body)
+        .await
+        .assert_unauthorized();
 
     Ok(())
 }
