@@ -49,7 +49,7 @@ pub async fn import(
                     plan.name.clone(),
                     plan.destinations
                         .iter()
-                        .map(|d| d.url.as_str())
+                        .map(|d| masked(&d.url))
                         .collect::<Vec<_>>()
                         .join("\n"),
                     plan.notes.join("\n"),
@@ -89,4 +89,47 @@ pub async fn import(
     );
 
     Ok(0)
+}
+
+/// A destination URL as the dry run shows it: query values and credentials are often secrets, and
+/// a dry run's output tends to get pasted into chats and tickets.
+pub fn masked(url: &str) -> String {
+    let Ok(parsed) = url::Url::parse(url) else {
+        return "(not a valid URL)".to_owned();
+    };
+
+    let credentials = if parsed.username().is_empty() && parsed.password().is_none() {
+        ""
+    } else {
+        "…@"
+    };
+    let port = parsed.port().map(|port| format!(":{port}")).unwrap_or_default();
+    let query = match parsed.query() {
+        Some(_) => {
+            let keys: Vec<String> = parsed.query_pairs().map(|(key, _)| format!("{key}=…")).collect();
+            format!("?{}", keys.join("&"))
+        }
+        None => String::new(),
+    };
+
+    format!(
+        "{}://{credentials}{}{port}{}{query}",
+        parsed.scheme(),
+        parsed.host_str().unwrap_or_default(),
+        parsed.path()
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::masked;
+
+    #[test]
+    fn the_dry_run_hides_query_values_and_credentials() {
+        assert_eq!(
+            masked("https://user:pass@app.test/hooks?token=secret&v=2"),
+            "https://…@app.test/hooks?token=…&v=…"
+        );
+        assert_eq!(masked("https://app.test/hooks"), "https://app.test/hooks");
+    }
 }

@@ -1,5 +1,6 @@
 use app::actions::hookdeck::{self, Connection};
 use app::models::{Destination, FilterOn, RatePer, SignatureScheme, Source};
+use laravel::db;
 use laravel::http::client;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
@@ -275,6 +276,79 @@ async fn anything_that_would_change_behaviour_is_left_out_and_explained(_app: Ap
 
     let unknown_auth = &hookdeck::plan(&[connection(json!([]), url.clone(), json!({}))])[0];
     assert!(unknown_auth.notes.iter().any(|note| note.contains("can't be imported")));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn typed_filters_and_retries_are_imported_with_a_note(_app: Application) -> laravel::Result<()> {
+    let rules = json!([
+        { "type": "filter", "body": { "amount": { "$eq": 100 } } },
+        { "type": "retry", "strategy": "exponential", "count": 5, "interval": 60000 }
+    ]);
+    let plan = &hookdeck::plan(&[connection(
+        rules,
+        json!({ "url": "https://shop.test/hooks" }),
+        json!({}),
+    )])[0];
+
+    assert_eq!(
+        plan.destinations[0].filter,
+        Some((FilterOn::Body, "amount".to_owned(), "100".to_owned()))
+    );
+    for expected in [
+        "Unmissed compares text, so the text \"100\" matches too",
+        "retried up to 5 times",
+    ] {
+        assert!(
+            plan.notes.iter().any(|note| note.contains(expected)),
+            "{expected}: {:?}",
+            plan.notes
+        );
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_existing_source_with_the_same_name_in_another_case_is_skipped(app: Application) -> laravel::Result<()> {
+    let _http = fake_hookdeck();
+    Source::factory().create().await?;
+    db::query!("UPDATE sources SET name = 'STRIPE'").statement().await?;
+
+    app.command("import hookdeck --api-key hk_test")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Skipped Stripe: a source with that name already exists.");
+    assert_eq!(Source::query().count().await?, 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_dry_run_hides_secrets_in_destination_urls(app: Application) -> laravel::Result<()> {
+    let mut all = connections();
+    all[3]["destination"]["config"]["url"] = json!("https://user:pass@ci.test/github?token=s3cret");
+    let _http = client::fake()
+        .with(
+            "api.hookdeck.com/2026-09-01/connections*",
+            client::response().json(json!({ "models": all, "pagination": { "next": null } })),
+        )
+        .with(
+            "api.hookdeck.com/2026-09-01/sources/src_1*",
+            client::response().json(&sources()[0]),
+        )
+        .with(
+            "api.hookdeck.com/2026-09-01/sources/src_2*",
+            client::response().json(&sources()[1]),
+        );
+
+    let result = app.command("import hookdeck --api-key hk_test --dry-run").await;
+    result
+        .assert_successful()
+        .assert_output_contains("https://…@ci.test/github?token=…")
+        .assert_output_missing("s3cret")
+        .assert_output_missing("user:pass");
 
     Ok(())
 }

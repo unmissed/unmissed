@@ -38,6 +38,15 @@ pub struct SourceForm {
 }
 
 impl SourceForm {
+    /// `unmissed listen` picks a source by name, so two can't share one.
+    async fn check_name(&self, source_id: Option<i64>) -> laravel::Result<()> {
+        if Source::name_taken(&self.name, source_id).await? {
+            invalid!(name => "You already have a source with that name.");
+        }
+
+        Ok(())
+    }
+
     fn dedupes_by_id(&self) -> bool {
         self.dedupe_by == Some(DedupeBy::Id)
     }
@@ -187,6 +196,7 @@ pub async fn create() -> Page {
 }
 
 pub async fn store(Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> {
+    form.check_name(None).await?;
     let signing_secret = form.signing_secret(None)?;
     let Some(url) = form.forward_url.clone() else {
         invalid!(forward_url => "Enter where to forward webhooks.");
@@ -314,6 +324,7 @@ pub async fn edit(source: Source) -> laravel::Result<Page> {
 }
 
 pub async fn update(mut source: Source, Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> {
+    form.check_name(Some(source.id)).await?;
     let signing_secret = form.signing_secret(source.signing_secret.as_deref().map(String::as_str))?;
 
     update!(source {

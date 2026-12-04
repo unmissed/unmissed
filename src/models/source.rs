@@ -1,4 +1,5 @@
 use laravel::crypt::Encrypted;
+use laravel::db;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::prelude::*;
 use laravel::str;
@@ -47,6 +48,16 @@ impl Source {
         str::random(32)
     }
 
+    /// Whether another source already has this name, ignoring case.
+    pub async fn name_taken(name: &str, except: Option<i64>) -> laravel::Result<bool> {
+        let except = except.unwrap_or(0);
+        let taken = db::query!("SELECT 1 FROM sources WHERE lower(name) = lower({name}) AND id <> {except}")
+            .scalar::<i32>()
+            .await?;
+
+        Ok(taken.is_some())
+    }
+
     pub async fn destinations(&self) -> laravel::Result<Vec<Destination>> {
         Destination::query()
             .filter(Destination::source_id.eq(self.id))
@@ -62,7 +73,7 @@ pub struct SourceFactory;
 impl SourceFactory {
     fn definition(fake: &mut Faker) -> impl IntoCreate<Source> {
         create!(Source {
-            name: fake.company(),
+            name: fake.unique().company(),
             token: Source::new_token(),
         })
     }
