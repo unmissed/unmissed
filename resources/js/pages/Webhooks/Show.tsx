@@ -1,4 +1,5 @@
 import { Form, Link, usePage, usePoll } from '@inertiajs/react';
+import { LocalhostAttemptHint } from '@/components/LocalhostHint';
 import { Button, Card, PageHeader, StatusBadge } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { bytes, dateTime, prettyBody, timeAgo } from '@/lib/format';
@@ -322,6 +323,7 @@ function Attempt({ attempt }: { attempt: DeliveryAttempt }) {
                             {attempt.error}
                         </div>
                     )}
+                    <LocalhostAttemptHint attempt={attempt} />
                     {attempt.response_body && (
                         <pre className="max-h-48 overflow-auto rounded-md bg-paper px-3 py-2 font-mono whitespace-pre-wrap text-ink/80">
                             {attempt.response_body}

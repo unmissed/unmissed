@@ -9,6 +9,9 @@ export default defineConfig({
         ignorePatterns: ['public/**', 'bootstrap/ssr/**', 'storage/**', 'target/**'],
         options: { denyWarnings: true, typeAware: true, typeCheck: true },
     },
+    test: {
+        include: ['resources/js/**/*.test.ts'],
+    },
     fmt: {
         printWidth: 120,
         tabWidth: 4,

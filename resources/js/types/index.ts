@@ -108,6 +108,7 @@ declare module '@inertiajs/core' {
             name: string;
             auth: { user: { email: string; role: Role } | null };
             status: string | null;
+            in_docker: boolean;
         };
         flashDataType: {
             toast?: string;
