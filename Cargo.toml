@@ -28,6 +28,9 @@ tracing = "0.1"
 tracing-opentelemetry = "0.34"
 url = "2.5"
 
+[dev-dependencies]
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace", "testing"] }
+
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
 [profile.dev]
 debug = "line-tables-only"

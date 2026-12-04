@@ -232,10 +232,12 @@ async fn send(webhook: &Webhook, url: &str, attempt: i32) -> Outcome {
 
     let headers = webhook.header_pairs();
     let hop_by_hop = connection_named(&headers);
-    for (name, value) in headers {
-        if !SKIPPED_HEADERS.contains(&name.as_str()) && !hop_by_hop.contains(&name) {
-            request = request.header(&name, value);
-        }
+    let forwarded: Vec<(String, String)> = headers
+        .into_iter()
+        .filter(|(name, _)| !SKIPPED_HEADERS.contains(&name.as_str()) && !hop_by_hop.contains(name))
+        .collect();
+    for (name, value) in &forwarded {
+        request = request.header(name, value);
     }
 
     let request = request
@@ -243,7 +245,7 @@ async fn send(webhook: &Webhook, url: &str, attempt: i32) -> Outcome {
         .header("x-unmissed-attempt", attempt.to_string());
 
     let span = tracing::info_span!("deliver", otel.name = "deliver", webhook.id = webhook.id);
-    crate::telemetry::continue_senders_trace(&span, &webhook.header_pairs());
+    crate::telemetry::continue_senders_trace(&span, &forwarded);
 
     let started = Instant::now();
     let result = request.into_future().instrument(span).await;
