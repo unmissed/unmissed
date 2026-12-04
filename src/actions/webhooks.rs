@@ -73,6 +73,29 @@ pub async fn receive(
     .await
 }
 
+/// Where resending to all goes: the destinations it already went to, or else those whose filter matches...
+pub async fn resend_targets(webhook: &Webhook, destinations: Vec<Destination>) -> laravel::Result<Vec<Destination>> {
+    let sent_to: Vec<i64> = Delivery::query()
+        .filter(Delivery::webhook_id.eq(webhook.id))
+        .pluck(Delivery::destination_id)
+        .await?;
+
+    if !sent_to.is_empty() {
+        return Ok(destinations
+            .into_iter()
+            .filter(|destination| sent_to.contains(&destination.id))
+            .collect());
+    }
+
+    let headers = webhook.header_pairs();
+    let event = filters::Event::new(&headers, &webhook.body);
+
+    Ok(destinations
+        .into_iter()
+        .filter(|destination| filters::matches(destination, &event))
+        .collect())
+}
+
 pub async fn resend(webhook: &Webhook, destinations: &[Destination]) -> laravel::Result<()> {
     for destination in destinations {
         let active = Delivery::query()

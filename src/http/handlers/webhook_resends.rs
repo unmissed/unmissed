@@ -2,9 +2,8 @@ use laravel::inertia;
 use laravel::prelude::*;
 
 use crate::actions;
-use crate::actions::filters;
 use crate::http::handlers::webhooks;
-use crate::models::{Delivery, Destination, Source, Webhook};
+use crate::models::{Source, Webhook};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -14,37 +13,17 @@ pub struct ResendForm {
 
 pub async fn store(webhook: Webhook, Valid(form): Valid<ResendForm>) -> laravel::Result<Redirect> {
     let source = Source::find_or_fail(webhook.source_id).await?;
-    let mut destinations: Vec<Destination> = source
-        .destinations()
-        .await?
-        .into_iter()
-        .filter(|destination| form.destination_id.is_none_or(|id| id == destination.id))
-        .collect();
+    let all = source.destinations().await?;
 
-    // Resending to all keeps to the destinations it went to, or would go to, so filters still apply...
-    if form.destination_id.is_none() {
-        let sent_to: Vec<i64> = Delivery::query()
-            .filter(Delivery::webhook_id.eq(webhook.id))
-            .get()
-            .await?
-            .iter()
-            .map(|delivery| delivery.destination_id)
-            .collect();
+    let destinations = match form.destination_id {
+        Some(id) => all.into_iter().filter(|destination| destination.id == id).collect(),
+        None => {
+            let targets = actions::webhooks::resend_targets(&webhook, all.clone()).await?;
 
-        if !sent_to.is_empty() {
-            destinations.retain(|destination| sent_to.contains(&destination.id));
-        } else {
-            let headers = webhook.header_pairs();
-            let event = filters::Event::new(&headers, &webhook.body);
-
-            if destinations
-                .iter()
-                .any(|destination| filters::matches(destination, &event))
-            {
-                destinations.retain(|destination| filters::matches(destination, &event));
-            }
+            // "Send anyway" on a webhook no filter matches is a deliberate choice to send it everywhere...
+            if targets.is_empty() { all } else { targets }
         }
-    }
+    };
 
     if destinations.is_empty() {
         laravel::abort!(404);

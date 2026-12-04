@@ -1,0 +1,126 @@
+use app::actions::webhooks;
+use app::models::{Delivery, DeliveryStatus, SignatureScheme, Source, User, Webhook};
+use laravel::model::update;
+use laravel::testing::prelude::*;
+use serde_json::json;
+
+async fn receive(source: &Source, body: &str) -> laravel::Result<Webhook> {
+    webhooks::receive(source, "POST", vec![], body.as_bytes().to_vec()).await
+}
+
+async fn fail(webhook: &Webhook) -> laravel::Result<()> {
+    let mut delivery = Delivery::query()
+        .filter(Delivery::webhook_id.eq(webhook.id))
+        .first_or_fail()
+        .await?;
+    update!(delivery {
+        status: DeliveryStatus::Failed
+    })
+    .await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn every_matching_webhook_is_resent(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    let delivered = receive(&source, "a").await?;
+    let failed = receive(&source, "b").await?;
+    let also_failed = receive(&source, "c").await?;
+    fail(&failed).await?;
+    fail(&also_failed).await?;
+
+    app.get(format!("/sources/{}?status=failed", source.id))
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .missing("matching")
+        .load_deferred_props()
+        .await
+        .equals("matching", 2);
+
+    app.post(format!("/sources/{}/replays?status=failed", source.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect_to(format!("/sources/{}?status=failed", source.id));
+
+    app.assert_database_count("deliveries", 5).await;
+    app.assert_database_has("deliveries", json!({ "webhook_id": failed.id, "status": "pending" }))
+        .await;
+    app.assert_database_has(
+        "deliveries",
+        json!({ "webhook_id": also_failed.id, "status": "pending" }),
+    )
+    .await;
+    assert_eq!(
+        Delivery::query()
+            .filter(Delivery::webhook_id.eq(delivered.id))
+            .count()
+            .await?,
+        1
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_bulk_resend_needs_a_filter(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    receive(&source, "a").await?;
+
+    app.post(format!("/sources/{}/replays", source.id))
+        .acting_as(&user)
+        .await
+        .assert_status(422);
+
+    app.get(format!("/sources/{}", source.id))
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .load_deferred_props()
+        .await
+        .equals("matching", serde_json::Value::Null);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn rejected_webhooks_are_resent_only_where_their_filter_matches(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    update!(source {
+        signature_scheme: Some(SignatureScheme::Github),
+        signing_secret: Some("secret".to_owned()),
+    })
+    .await?;
+    let mut destination = source.destinations().await?.remove(0);
+    update!(destination {
+        filter_field: Some("type".to_owned()),
+        filter_values: Some("invoice.*".to_owned()),
+    })
+    .await?;
+    let invoice = receive(&source, r#"{"type":"invoice.paid"}"#).await?;
+    receive(&source, r#"{"type":"customer.created"}"#).await?;
+
+    app.post(format!("/sources/{}/replays?status=rejected", source.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+
+    app.assert_database_count("deliveries", 1).await;
+    app.assert_database_has("deliveries", json!({ "webhook_id": invoice.id }))
+        .await;
+
+    Ok(())
+}

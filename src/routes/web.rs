@@ -17,6 +17,7 @@ pub fn routes(route: &mut Router) {
         route.get("/", async || redirect!(sources::index));
         resource!(sources);
         resource!(sources::destinations::{store, update, destroy}).shallow();
+        resource!(sources::replays::{store});
         route.get("/webhooks/{webhook}", webhooks::show);
         route.post("/webhooks/{webhook}/resends", webhook_resends::store);
         route.delete("/logout", sessions::destroy);
