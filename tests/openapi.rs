@@ -5,12 +5,16 @@ use app::http::middleware::HandleInertiaRequests;
 use laravel::routing::RouteInfo;
 use laravel::testing::prelude::*;
 use oas3::Spec;
+use oas3::spec::ParameterIn;
 use serde_json::Value;
 
 const SPEC: &str = include_str!("../openapi.yaml");
 
 /// Answered by the framework before routing, so they aren't in the route table.
 const OUTSIDE_THE_ROUTER: [(&str, &str); 1] = [("GET", "/up")];
+
+/// Framework routes the app doesn't use. A new one fails the test until it's listed here or in the spec.
+const FRAMEWORK_ROUTES: [&str; 1] = ["/_workflow/resume"];
 
 #[laravel::test]
 async fn every_public_route_is_in_the_spec_and_nothing_else_is(app: Application) {
@@ -54,11 +58,23 @@ fn the_spec_is_valid_openapi_3_1() {
     assert_eq!(spec.info.version, env!("CARGO_PKG_VERSION"));
 
     let document = serde_json::to_value(&spec).expect("the spec serializes");
+    assert_eq!(
+        SPEC.matches("$ref:").count(),
+        references(&document).len(),
+        "every $ref in openapi.yaml survives parsing"
+    );
     for reference in references(&document) {
         let pointer = reference
             .strip_prefix('#')
             .unwrap_or_else(|| panic!("{reference} isn't local"));
         assert!(document.pointer(pointer).is_some(), "{reference} points at nothing");
+    }
+
+    for (path, item) in spec.paths.iter().flatten() {
+        assert!(
+            item.reference.is_none(),
+            "{path} is a $ref, which the route check can't see into"
+        );
     }
 
     for (path, method, operation) in spec.operations() {
@@ -89,8 +105,10 @@ fn the_spec_is_valid_openapi_3_1() {
                 parameters
                     .iter()
                     .chain(&shared)
-                    .any(|parameter| parameter.name == name_in_path),
-                "{name} doesn't describe its {{{name_in_path}}} parameter"
+                    .any(|parameter| parameter.name == name_in_path
+                        && parameter.location == ParameterIn::Path
+                        && parameter.required == Some(true)),
+                "{name} doesn't describe its {{{name_in_path}}} parameter as a required path parameter"
             );
         }
     }
@@ -100,10 +118,9 @@ fn spec() -> Spec {
     oas3::from_yaml(SPEC).unwrap_or_else(|error| panic!("openapi.yaml doesn't parse as OpenAPI 3.1: {error}"))
 }
 
-/// Routes for anything but the web UI, from the app's own route files.
+/// Routes for anything but the web UI.
 fn is_public(route: &RouteInfo) -> bool {
-    // The library name in Cargo.toml...
-    route.handler.starts_with("app::")
+    !FRAMEWORK_ROUTES.contains(&route.uri.as_str())
         && !route.uri.ends_with("{fallback}")
         && !route
             .middleware

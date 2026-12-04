@@ -11,8 +11,8 @@ info:
         Each server runs on its own, so every URL starts with that server's `APP_URL`.
 
         Errors that don't come from Unmissed itself, like an unknown receiving URL, answer in JSON when
-        the request's `Accept` header asks for JSON, and with a plain HTML page otherwise. The CLI API
-        always answers in JSON.
+        the request's `Accept` header asks for JSON, and with a plain HTML page otherwise. The CLI API's
+        errors are always JSON.
     license:
         name: AGPL-3.0
         url: https://github.com/unmissed/unmissed/blob/main/LICENSE
@@ -36,12 +36,12 @@ paths:
             The receiving URL for one source. Give it to the sender, such as Stripe, in place of your
             app's URL.
 
-            Unmissed keeps every webhook exactly as sent, with its method, headers and body, and sends
-            it on to each of the source's destinations. A destination that's down holds its webhooks
-            and gets them once it's back.
+            Unmissed keeps each webhook's method, headers and body, with the body byte for byte, and
+            sends it on to each of the source's destinations. While a destination is down its webhooks
+            are held, and Unmissed keeps trying for up to 3 days.
 
-            Any other method, such as `GET` from a browser, gets `405 Method Not Allowed` with an
-            `Allow: PUT,POST,PATCH` header.
+            Other methods, such as `GET` from a browser, get `405 Method Not Allowed` with an
+            `Allow: PUT,POST,PATCH` header. `OPTIONS` gets an empty `200` with the same header.
         parameters:
             - $ref: '#/components/parameters/SourceToken'
         post:
@@ -55,7 +55,7 @@ paths:
                 '200':
                     $ref: '#/components/responses/Received'
                 '400':
-                    $ref: '#/components/responses/ConflictingContentTypes'
+                    $ref: '#/components/responses/BadRequest'
                 '401':
                     $ref: '#/components/responses/Rejected'
                 '404':
@@ -63,6 +63,8 @@ paths:
                 '413':
                     $ref: '#/components/responses/TooLarge'
                 '500':
+                    $ref: '#/components/responses/ServerError'
+                '503':
                     $ref: '#/components/responses/ServerError'
         put:
             operationId: receiveWebhookPut
@@ -75,7 +77,7 @@ paths:
                 '200':
                     $ref: '#/components/responses/Received'
                 '400':
-                    $ref: '#/components/responses/ConflictingContentTypes'
+                    $ref: '#/components/responses/BadRequest'
                 '401':
                     $ref: '#/components/responses/Rejected'
                 '404':
@@ -83,6 +85,8 @@ paths:
                 '413':
                     $ref: '#/components/responses/TooLarge'
                 '500':
+                    $ref: '#/components/responses/ServerError'
+                '503':
                     $ref: '#/components/responses/ServerError'
         patch:
             operationId: receiveWebhookPatch
@@ -95,7 +99,7 @@ paths:
                 '200':
                     $ref: '#/components/responses/Received'
                 '400':
-                    $ref: '#/components/responses/ConflictingContentTypes'
+                    $ref: '#/components/responses/BadRequest'
                 '401':
                     $ref: '#/components/responses/Rejected'
                 '404':
@@ -103,6 +107,8 @@ paths:
                 '413':
                     $ref: '#/components/responses/TooLarge'
                 '500':
+                    $ref: '#/components/responses/ServerError'
+                '503':
                     $ref: '#/components/responses/ServerError'
     /api/sources:
         get:
@@ -130,6 +136,8 @@ paths:
                     $ref: '#/components/responses/Unauthenticated'
                 '500':
                     $ref: '#/components/responses/ApiServerError'
+                '503':
+                    $ref: '#/components/responses/ApiServerError'
     /api/sources/{source}/stream:
         get:
             operationId: streamWebhooks
@@ -142,23 +150,29 @@ paths:
 
                 The stream has three kinds of event:
 
-                - `ready` comes first. Its data is the id the stream starts after, as text: the source's
-                  newest webhook, or `after` when you give it.
+                - `ready` comes first. Its data is the id the stream starts after, as text: `after` when
+                  you give it, otherwise the source's newest webhook, or `0` if it has none.
                 - `webhook` is one webhook. Its `id` field is the webhook's id, and its data is a
                   `StreamedWebhook` as JSON (see the schema below). Webhooks come oldest first, including
                   ones Unmissed rejected or marked as duplicates.
-                - `ping` has empty data. It comes about every 15 seconds, so a client can tell a quiet
-                  source from a dead connection.
+                - `ping` comes about every 15 seconds while there's nothing new to send, so a client can
+                  tell a quiet source from a dead connection. Ignore its data, which is a single line
+                  break.
 
                 The server may also send comment lines (starting with `:`) to keep the connection open.
 
-                The stream doesn't end on its own and sends no final event. It closes when the token is
-                revoked, which the server checks for about every 15 seconds.
+                The stream never sends a final event. The server closes it when the token is revoked, when
+                the server restarts or when something goes wrong, so treat any close as a dropped
+                connection and reconnect. A revoked token is noticed within about 15 seconds once there's
+                nothing new to send. While the stream is still catching up on older webhooks, it keeps
+                sending them.
 
-                To pick up after a dropped connection, pass the last webhook id you got as `after`. The
-                stream then first sends the source's webhooks from the last 30 seconds again, up to and
-                including `after`, since one can be saved after a webhook with a higher id. Skip the ones
-                you already have. A webhook can also arrive out of id order for the same reason.
+                To pick up after a dropped connection, pass the highest webhook id you've received as
+                `after`, or the `ready` id if you haven't received any. The stream then first sends the
+                source's webhooks from the last 30 seconds again, up to and including `after`, since one
+                can be saved after a webhook with a higher id. Skip the ones you already have. A webhook
+                can also arrive out of id order for the same reason, so keep the highest id, not the
+                latest.
             tags: [CLI]
             security:
                 - apiToken: []
@@ -175,7 +189,8 @@ paths:
                   required: false
                   description: |
                       Start after this webhook id, to pick up where a dropped stream left off. Without it,
-                      or if it isn't a whole number, the stream starts with the next new webhook.
+                      or if it isn't a whole number, the stream starts with the next new webhook. `0` sends
+                      everything the source still has.
                   schema:
                       type: integer
                       format: int64
@@ -191,11 +206,12 @@ paths:
                                 event: ready
                                 data: 41
 
-                                id: 42
                                 event: webhook
                                 data: {"id":42,"method":"POST","headers":[["content-type","application/json"],["stripe-signature","t=1764936000,v1=5257a8..."]],"body":"eyJpZCI6ImV2XzEifQ==","rejection":null,"duplicate_of":null,"created_at":"2026-12-05T12:00:00Z"}
+                                id: 42
 
                                 event: ping
+                                data:
                                 data:
 
                 '401':
@@ -209,6 +225,8 @@ paths:
                             example:
                                 message: Not Found
                 '500':
+                    $ref: '#/components/responses/ApiServerError'
+                '503':
                     $ref: '#/components/responses/ApiServerError'
     /metrics:
         get:
@@ -256,6 +274,8 @@ paths:
                                 type: string
                 '500':
                     $ref: '#/components/responses/ServerError'
+                '503':
+                    $ref: '#/components/responses/ServerError'
     /up:
         get:
             operationId: checkHealth
@@ -299,9 +319,10 @@ components:
     requestBodies:
         Webhook:
             description: |
-                The webhook, in any format and up to 25 MB. Unmissed keeps the body byte for byte, file
-                uploads in multipart bodies included, so the sender's signature still checks out at your
-                app.
+                The webhook, up to 25 MB (26,214,400 bytes). Any format works, but a body sent as JSON
+                (`application/json` or a `+json` type) has to be valid JSON. Unmissed keeps the body byte
+                for byte, file uploads in multipart bodies included, so the sender's signature still
+                checks out at your app.
 
                 If the source has a signing secret, the sender's signature header is checked first, such
                 as `stripe-signature` or `x-hub-signature-256`.
@@ -314,11 +335,12 @@ components:
             description: |
                 Unmissed has the webhook. It's sent on to each destination whose filters it matches.
 
-                A webhook the source already received, by the source's duplicate rule, comes back with
-                `duplicate: true` and isn't sent again.
+                A webhook the source already received in the last 7 days, by the source's duplicate rule,
+                comes back with `duplicate: true` and isn't sent again.
 
-                For a Slack source with a signing secret, Slack's signed `url_verification` request gets
-                its `challenge` back instead and isn't kept.
+                For a Slack source, Slack's `url_verification` request gets its `challenge` back instead
+                and isn't kept. Once the source has a signing secret, the request has to pass the
+                signature check first.
             content:
                 application/json:
                     schema:
@@ -339,14 +361,29 @@ components:
                             summary: Slack URL check
                             value:
                                 challenge: 3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P
-        ConflictingContentTypes:
-            description: The request had more than one `Content-Type` header, and they differ.
+        BadRequest:
+            description: |
+                Unmissed can't take the request, and nothing is kept. Either the `Content-Type` says JSON
+                and the body isn't valid JSON, or the request had more than one `Content-Type` header and
+                they differ.
             content:
                 application/json:
                     schema:
-                        $ref: '#/components/schemas/WebhookError'
-                    example:
-                        error: Send a single Content-Type header.
+                        oneOf:
+                            - $ref: '#/components/schemas/ErrorMessage'
+                            - $ref: '#/components/schemas/WebhookError'
+                    examples:
+                        json:
+                            summary: Not valid JSON
+                            value:
+                                message: 'Invalid JSON body: expected value at line 1 column 1'
+                        contentTypes:
+                            summary: Differing Content-Type headers
+                            value:
+                                error: Send a single Content-Type header.
+                text/html:
+                    schema:
+                        type: string
         Rejected:
             description: |
                 The signature check failed. Unmissed keeps the webhook so you can see it, but doesn't
@@ -391,7 +428,9 @@ components:
                     schema:
                         type: string
         ServerError:
-            description: Something went wrong on the server, such as the database being down.
+            description: |
+                Something went wrong on the server, such as the database being down. A `503` means the
+                request took more than 30 seconds. Try again.
             content:
                 application/json:
                     schema:
@@ -400,7 +439,9 @@ components:
                     schema:
                         type: string
         ApiServerError:
-            description: Something went wrong on the server, such as the database being down.
+            description: |
+                Something went wrong on the server, such as the database being down. A `503` means the
+                request took more than 30 seconds. Try again.
             content:
                 application/json:
                     schema:
