@@ -27,7 +27,7 @@ function RoleBadge({ role }: { role: Role }) {
     return (
         <span
             className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                role === 'admin' ? 'bg-amber/15 text-amber-deep' : 'bg-ink/5 text-ink/60'
+                role === 'admin' ? 'bg-amber/15 text-amber-ink' : 'bg-ink/5 text-ink/60'
             }`}
         >
             {role === 'admin' ? 'Admin' : 'Member'}

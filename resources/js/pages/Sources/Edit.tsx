@@ -47,7 +47,7 @@ export default function Edit({
                         </div>
                     </div>
                     {unreadable_secret && (
-                        <p role="alert" className="mb-5 rounded-lg bg-amber/15 px-3 py-2 text-sm text-amber-deep">
+                        <p role="alert" className="mb-5 rounded-lg bg-amber/15 px-3 py-2 text-sm text-amber-ink">
                             This server's key can't read the signing secret, so webhooks to this source are being
                             rejected. Enter the secret from the sender again and save.
                         </p>

@@ -2,7 +2,7 @@ import { useState, type ButtonHTMLAttributes, type ComponentProps, type ReactNod
 import type { DeliveryStatus } from '@/types';
 
 const buttonVariants = {
-    primary: 'bg-amber text-ink hover:bg-amber-deep hover:text-white',
+    primary: 'bg-amber text-ink hover:bg-amber-deep',
     secondary: 'bg-white text-ink ring-1 ring-ink/15 hover:bg-paper-deep',
     danger: 'bg-white text-red-700 ring-1 ring-red-700/25 hover:bg-red-50',
 };
@@ -49,7 +49,7 @@ const statusStyles: Record<
     { label: string; className: string; dot: string }
 > = {
     pending: { label: 'Sending', className: 'bg-ink/5 text-ink/70', dot: 'bg-ink/40 animate-pulse' },
-    retrying: { label: 'Retrying', className: 'bg-amber/15 text-amber-deep', dot: 'bg-amber animate-pulse' },
+    retrying: { label: 'Retrying', className: 'bg-amber/15 text-amber-ink', dot: 'bg-amber animate-pulse' },
     delivered: { label: 'Delivered', className: 'bg-kingfisher/12 text-kingfisher-deep', dot: 'bg-kingfisher' },
     failed: { label: 'Failed', className: 'bg-red-600/10 text-red-700', dot: 'bg-red-600' },
     rejected: { label: 'Rejected', className: 'bg-red-600/10 text-red-700', dot: 'bg-red-600' },
