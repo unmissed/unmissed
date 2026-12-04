@@ -4,6 +4,8 @@ pub mod ingest;
 pub mod invites;
 pub mod joins;
 pub mod metrics;
+pub mod password;
+pub mod password_resets;
 pub mod sessions;
 pub mod setup;
 pub mod sources;

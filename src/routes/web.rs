@@ -5,12 +5,15 @@ use laravel::rate_limit::Limit;
 use laravel::routing::{Action, resource};
 
 use crate::http::handlers::{
-    alerts, invites, joins, sessions, setup, sources, team, tokens, users, webhook_resends, webhooks,
+    alerts, invites, joins, password, password_resets, sessions, setup, sources, team, tokens, users, webhook_resends,
+    webhooks,
 };
 
 pub fn routes(route: &mut Router) {
     // Opening an invite link says whether its token works, so looking counts the same as joining.
     let join = Throttle::per_minute(10).bucket("join");
+    // The same goes for reset links, and asking for one sends an email.
+    let reset = Throttle::per_minute(10).bucket("password-resets");
 
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/setup", setup::create);
@@ -19,6 +22,14 @@ pub fn routes(route: &mut Router) {
         route.post("/login", sessions::store);
         route.get("/join", joins::create).middleware(join.clone());
         route.post("/join", joins::store).middleware(join);
+        route.get("/forgot-password", password_resets::create);
+        route
+            .post("/forgot-password", password_resets::store)
+            .middleware(reset.clone());
+        route
+            .get("/reset-password", password_resets::edit)
+            .middleware(reset.clone());
+        route.post("/reset-password", password_resets::update).middleware(reset);
     });
 
     route.middleware(Authenticate).group(|route| {
@@ -34,6 +45,11 @@ pub fn routes(route: &mut Router) {
             Throttle::per_day(100).and(Limit::per_minute(10)).bucket("invites"),
         );
         resource!(users::{update, destroy});
+        resource!(users::password_resets::{store}).middleware(Throttle::per_minute(10).bucket("password-links"));
+        // Each try checks the current password, so guessing it is limited like logging in.
+        resource!(password::{edit, update})
+            .single()
+            .middleware_for([Action::Update], Throttle::per_minute(5).bucket("password"));
         route.get("/tokens", tokens::index);
         route.post("/tokens", tokens::store);
         route.delete("/tokens/{api_token}", tokens::destroy);

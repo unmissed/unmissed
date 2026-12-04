@@ -1,0 +1,90 @@
+use laravel::auth::{Auth, Passwords};
+use laravel::hash::Password;
+use laravel::inertia::{self, Page, props};
+use laravel::mail::{self, Message};
+use laravel::prelude::*;
+
+use crate::actions::{self, links};
+use crate::http::handlers::sources;
+use crate::models::User;
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct ForgotPassword {
+    #[transform(lowercase)]
+    #[validate(required, email)]
+    email: String,
+}
+
+/// The token rides in the query string, not the path, so it stays out of the access log and
+/// traces, which record only the path.
+#[laravel::query]
+pub struct ResetLink {
+    #[default]
+    token: String,
+    #[default]
+    email: String,
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct NewPassword {
+    #[validate(required, password, confirmed)]
+    password: Password,
+}
+
+/// A reset link for `email`, which must be the address the token was made for.
+pub fn link(token: &str, email: &str) -> laravel::Result<String> {
+    Ok(links::on_app_url(&route!(edit, token = token, email = email)?))
+}
+
+pub fn email(link: &str) -> Message {
+    Message::new().subject("Reset your Unmissed password").text(format!(
+        "Choose a new password for Unmissed here. The link works once, for an hour:\n\n{link}\n\nIf you didn't ask for this, ignore this email. Your password stays the same."
+    ))
+}
+
+pub async fn create() -> Page {
+    inertia::render("auth/ForgotPassword", props! { mail => actions::mailer::delivers() })
+}
+
+pub async fn store(passwords: Passwords<User>, Valid(form): Valid<ForgotPassword>) -> laravel::Result<Redirect> {
+    // Without a provider the page explains who can help instead of showing the form.
+    if !actions::mailer::delivers() {
+        return Ok(redirect!(create));
+    }
+
+    let sent = passwords
+        .send_reset_link_with(&form.email, async |user, token| {
+            let message = email(&link(&token, &form.email)?);
+            mail::to(user.email.as_str()).send(message).await.map(|_| ())
+        })
+        .await;
+    // Failing only for addresses with an account would say who has one.
+    if let Err(error) = sent {
+        tracing::warn!(%error, "Password reset email couldn't be sent");
+    }
+
+    Ok(redirect!(create).with("status", "If that email is on the team, a reset link is on its way."))
+}
+
+pub async fn edit(passwords: Passwords<User>, Query(link): Query<ResetLink>) -> laravel::Result<Page> {
+    let works = passwords.validate(&link.email, &link.token).await?.is_some();
+    let email = works.then_some(link.email);
+
+    Ok(inertia::render("auth/ResetPassword", props! { email }))
+}
+
+pub async fn update(
+    passwords: Passwords<User>,
+    auth: Auth<User>,
+    Query(link): Query<ResetLink>,
+    Valid(form): Valid<NewPassword>,
+) -> laravel::Result<Redirect> {
+    let user = passwords.reset(&link.email, &link.token, &form.password).await?;
+
+    auth.login(&user).await?;
+    inertia::flash("toast", "Password changed. You're signed in.")?;
+
+    Ok(redirect!(sources::index))
+}

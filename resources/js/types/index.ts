@@ -111,6 +111,8 @@ declare module '@inertiajs/core' {
             toast?: string;
             invite_link?: string;
             invite_email?: string;
+            reset_link?: string;
+            reset_email?: string;
             token?: string;
         };
     }

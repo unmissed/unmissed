@@ -4,6 +4,8 @@ use laravel::inertia;
 use laravel::model::update;
 use laravel::prelude::*;
 
+pub mod password_resets;
+
 use crate::http::handlers::team;
 use crate::models::{Role, TeamPolicy, User};
 

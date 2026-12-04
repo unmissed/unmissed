@@ -3,6 +3,7 @@ pub mod dedupe;
 pub mod deliveries;
 pub mod filters;
 pub mod hookdeck;
+pub mod links;
 pub mod mailer;
 pub mod metrics;
 pub mod retention;
