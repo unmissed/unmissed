@@ -1,8 +1,12 @@
+use std::time::{Duration, Instant};
+
 use laravel::console::{Console, command};
 use laravel::prelude::*;
 use laravel::task;
 
-use crate::actions::deliveries;
+use crate::actions::{deliveries, retention};
+
+const PRUNE_EVERY: Duration = Duration::from_secs(3600);
 
 /// Forward received webhooks to their destinations until stopped.
 #[command("deliveries:work", long_running)]
@@ -21,7 +25,14 @@ pub async fn work_deliveries(
 
     console.info("Forwarding webhooks...");
 
+    let mut next_prune = Instant::now();
+
     loop {
+        if Instant::now() >= next_prune {
+            next_prune = Instant::now() + PRUNE_EVERY;
+            prune(console).await;
+        }
+
         let sent = deliveries::work(batch, concurrency).await?;
 
         if once {
@@ -39,5 +50,15 @@ pub async fn work_deliveries(
                 _ = shutdown.wait() => {},
             }
         }
+    }
+}
+
+/// A failed cleanup shouldn't stop webhooks being sent, so it's logged and tried again next hour...
+async fn prune(console: &mut Console) {
+    match retention::prune().await {
+        Ok(0) => {}
+        Ok(1) => console.info("Deleted 1 webhook past its source's retention."),
+        Ok(count) => console.info(format!("Deleted {count} webhooks past their source's retention.")),
+        Err(error) => tracing::warn!(%error, "Couldn't delete old webhooks"),
     }
 }

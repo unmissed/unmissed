@@ -22,6 +22,7 @@
 - **Sent twice? Handled once.** When a sender repeats a webhook, your app gets it only once, so no customer is charged twice.
 - **Bring the whole team.** Invite as many teammates as you like, free.
 - **Your data stays yours.** Runs on your server, not someone else's.
+- **Keep history as long as you want.** Forever by default, or let each source clean up after 7, 30 or 90 days.
 - **No per-event bill.** Free to self-host.
 
 ## How it works

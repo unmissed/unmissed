@@ -1,5 +1,6 @@
 import { Deferred, Link, router, usePoll } from '@inertiajs/react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { retentionLabel } from '@/components/SourceForm';
 import { Button, buttonClass, Card, CopyField, PageHeader, StatusBadge } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { bytes, dateTime, timeAgo } from '@/lib/format';
@@ -326,6 +327,15 @@ export default function Show({
                         </Link>
                     )}
                 </div>
+            )}
+
+            {older === null && source.retention_days !== null && events.length > 0 && (
+                <p className="mt-4 text-xs text-ink/55">
+                    Webhooks older than {retentionLabel(source.retention_days)} are deleted.{' '}
+                    <Link href={`/sources/${source.id}/edit`} className="underline">
+                        Change
+                    </Link>
+                </p>
             )}
         </AppLayout>
     );

@@ -185,6 +185,31 @@ export default function SourceForm({
                         </div>
                     )}
 
+                    <label className="block">
+                        <span className="text-sm font-semibold text-ink">Keep webhooks</span>
+                        <select
+                            name="retention_days"
+                            defaultValue={source?.retention_days ?? ''}
+                            className={selectClass}
+                        >
+                            <option value="">Forever</option>
+                            {retentionOptions(source?.retention_days).map((days) => (
+                                <option key={days} value={days}>
+                                    For {retentionLabel(days)}
+                                </option>
+                            ))}
+                        </select>
+                        <span className="mt-1.5 block text-xs text-ink/60">
+                            Older webhooks are deleted to keep your database small. Ones still being retried are always
+                            kept.
+                        </span>
+                        {errors.retention_days && (
+                            <span className="mt-1.5 block text-xs font-medium text-red-700">
+                                {errors.retention_days}
+                            </span>
+                        )}
+                    </label>
+
                     <Button type="submit" disabled={processing}>
                         {submitLabel}
                     </Button>
@@ -192,4 +217,16 @@ export default function SourceForm({
             )}
         </Form>
     );
+}
+
+const RETENTION_DAYS = [7, 30, 90, 365];
+
+function retentionOptions(current: number | null | undefined): number[] {
+    return current && !RETENTION_DAYS.includes(current)
+        ? [...RETENTION_DAYS, current].sort((a, b) => a - b)
+        : RETENTION_DAYS;
+}
+
+export function retentionLabel(days: number): string {
+    return days === 365 ? '1 year' : `${days} days`;
 }
