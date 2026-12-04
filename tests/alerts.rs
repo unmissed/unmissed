@@ -1,5 +1,5 @@
 use app::actions::{deliveries, webhooks};
-use app::models::{Alert, AlertKind, Delivery, DeliveryStatus, Source, User};
+use app::models::{Alert, AlertKind, Delivery, DeliveryStatus, Destination, Source, User};
 use laravel::db;
 use laravel::http::client;
 use laravel::mail;
@@ -9,7 +9,7 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::json;
 
-use app::actions::alerts::AlertMessage;
+use app::actions::alerts::{self, AlertMessage};
 
 async fn alert_to_both() -> laravel::Result<()> {
     create!(Alert {
@@ -264,6 +264,149 @@ async fn a_try_that_failed_while_the_app_came_back_goes_again_shortly(app: Appli
     let delivery = Delivery::query().first().await?.unwrap();
     assert_eq!(delivery.attempts_count, 5);
     assert_eq!(delivery.next_attempt_at, laravel::now().timestamp().plus(10.seconds()));
+
+    Ok(())
+}
+
+/// A down app whose `count` webhooks have each failed once and now back off for hours.
+async fn held_for_hours(url: &'static str, count: usize) -> laravel::Result<Destination> {
+    let source = Source::factory().forwarding_to(url).create().await?;
+    for _ in 0..count {
+        webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
+    }
+    deliveries::work(10, 1).await?;
+
+    let now = laravel::now().timestamp();
+    let later = now.plus(8.hours());
+    db::query!("UPDATE deliveries SET next_attempt_at = {later}")
+        .statement()
+        .await?;
+    db::query!("UPDATE destinations SET alerted_at = {now}")
+        .statement()
+        .await?;
+
+    Ok(source.destinations().await?.remove(0))
+}
+
+async fn edit_destination(
+    app: &Application,
+    destination: &Destination,
+    url: &str,
+    rate_limit: &str,
+) -> laravel::Result<TestResponse> {
+    let user = User::factory().create().await?;
+
+    Ok(app
+        .put(format!("/destinations/{}", destination.id))
+        .acting_as(&user)
+        .form([("_form", "destination"), ("url", url), ("rate_limit", rate_limit)])
+        .follow_redirects()
+        .await)
+}
+
+async fn due_now() -> laravel::Result<u64> {
+    Delivery::query()
+        .filter(Delivery::next_attempt_at.le(laravel::now().timestamp()))
+        .count()
+        .await
+}
+
+async fn alert_by_email() -> laravel::Result<()> {
+    create!(Alert {
+        kind: AlertKind::Email,
+        target: "ops@example.com"
+    })
+    .await?;
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_mail)]
+async fn fixing_a_down_apps_address_sends_what_it_missed_there_now(app: Application) -> laravel::Result<()> {
+    let mail = mail::fake();
+    let http = client::fake().with("old.test/*", 503).with("new.test/*", 200);
+    alert_by_email().await?;
+    let destination = held_for_hours("https://old.test/webhooks", 2).await?;
+
+    edit_destination(&app, &destination, "https://new.test/webhooks", "")
+        .await?
+        .assert_inertia()
+        .flash(
+            "toast",
+            "Destination saved. 2 held webhooks are being sent to the new address now.",
+        );
+
+    assert_eq!(due_now().await?, 2);
+    // Still down until the new address works, so every alert still hears when it's back.
+    assert!(Destination::find_or_fail(destination.id).await?.alerted_at.is_some());
+
+    deliveries::work(10, 1).await?;
+
+    let delivered = Delivery::query()
+        .filter(Delivery::status.eq(DeliveryStatus::Delivered))
+        .count()
+        .await?;
+    assert_eq!(delivered, 2);
+    http.assert_sent_count(4);
+    http.assert_sent(|request| request.url() == "https://new.test/webhooks");
+    assert!(Destination::find_or_fail(destination.id).await?.alerted_at.is_none());
+    mail.assert_sent_times::<AlertMessage>(1);
+    mail.assert_sent_where::<AlertMessage>(|sent| {
+        sent.has_to("ops@example.com")
+            && sent.mailable().event == "destination.recovered"
+            && sent.subject() == "new.test is back"
+    });
+
+    Ok(())
+}
+
+// The test runtime is single-threaded, so the edit can't land mid-try from inside the HTTP fake.
+// These hand the alert actions the destination as the try saw it, before the address changed.
+#[laravel::test(app = app_with_mail)]
+async fn a_late_answer_from_the_old_address_leaves_the_new_one_alone(app: Application) -> laravel::Result<()> {
+    let mail = mail::fake();
+    let _http = client::fake().with("old.test/*", 503);
+    alert_by_email().await?;
+    let stale = held_for_hours("https://old.test/webhooks", 1).await?;
+    edit_destination(&app, &stale, "https://new.test/webhooks", "")
+        .await?
+        .assert_ok();
+
+    alerts::delivered(&stale).await?;
+    assert!(Destination::find_or_fail(stale.id).await?.alerted_at.is_some());
+
+    db::query!("UPDATE destinations SET alerted_at = NULL")
+        .statement()
+        .await?;
+    let mut delivery = Delivery::query().first().await?.unwrap();
+    delivery.attempts_count = alerts::DOWN_AFTER_ATTEMPTS;
+    alerts::failed(&stale, &delivery, "it answered 503").await?;
+    assert!(Destination::find_or_fail(stale.id).await?.alerted_at.is_none());
+
+    mail.assert_nothing_sent();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn other_destination_edits_leave_held_webhooks_waiting(app: Application) -> laravel::Result<()> {
+    let _http = client::fake().with("old.test/*", 503);
+    let destination = held_for_hours("https://old.test/webhooks", 1).await?;
+
+    edit_destination(&app, &destination, "https://old.test/webhooks", "60")
+        .await?
+        .assert_inertia()
+        .flash("toast", "Destination saved.");
+    assert_eq!(due_now().await?, 0);
+
+    edit_destination(&app, &destination, "https://new.test/webhooks", "60")
+        .await?
+        .assert_inertia()
+        .flash(
+            "toast",
+            "Destination saved. 1 held webhook is being sent to the new address now.",
+        );
+    assert_eq!(due_now().await?, 1);
 
     Ok(())
 }

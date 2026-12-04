@@ -145,7 +145,8 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
         .await?;
         let now = laravel::now().timestamp();
         db::query!(
-            "UPDATE destinations SET last_delivered_at = GREATEST(last_delivered_at, {now}) WHERE id = {destination.id}"
+            "UPDATE destinations SET last_delivered_at = GREATEST(last_delivered_at, {now})
+             WHERE id = {destination.id} AND url = {destination.url}"
         )
         .statement()
         .await?;
@@ -160,14 +161,16 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
         return Ok(());
     }
 
-    // Locking the destination orders this against a recovery's release. Either the release sees
-    // this backoff and clears it, or this sees the recovery and tries again shortly.
+    // Locking the destination orders this against a recovery's or an address change's release.
+    // Either the release sees this backoff and clears it, or this sees the recovery or the new
+    // address and tries again shortly.
     let gives_up = db::transaction(async |_| {
-        let recovered_at = db::query!("SELECT recovered_at FROM destinations WHERE id = {destination.id} FOR UPDATE")
-            .scalar::<Option<Timestamp>>()
-            .await?
-            .flatten();
-        let wait = if recovered_at.is_some_and(|at| at >= started_at) {
+        let (recovered_at, url) =
+            db::query!("SELECT recovered_at, url FROM destinations WHERE id = {destination.id} FOR UPDATE")
+                .select_one_as::<(Option<Timestamp>, String)>()
+                .await?
+                .unwrap_or((None, destination.url.clone()));
+        let wait = if recovered_at.is_some_and(|at| at >= started_at) || url != destination.url {
             BACKOFF_SECONDS[0]
         } else {
             backoff(delivery.id, number)
@@ -211,18 +214,17 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Once an app is back, what it missed goes now instead of waiting out a backoff that can be hours.
-/// Oldest first, as `claim` orders equal times by id, and within the destination's rate limit.
-pub async fn release_held(destination_id: i64) -> laravel::Result<()> {
+/// Once an app is back, or has a new address, what it missed goes now instead of waiting out a
+/// backoff that can be hours. Oldest first, as `claim` orders equal times by id, and within the
+/// destination's rate limit. Returns how many were released.
+pub async fn release_held(destination_id: i64) -> laravel::Result<u64> {
     let now = laravel::now().timestamp();
     db::query!(
         "UPDATE deliveries SET next_attempt_at = {now}
          WHERE destination_id = {destination_id} AND status = 'retrying' AND next_attempt_at > {now}"
     )
-    .statement()
-    .await?;
-
-    Ok(())
+    .update()
+    .await
 }
 
 /// The retry window starts at the first try, so time spent queued behind a rate limit doesn't use it up...

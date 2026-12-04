@@ -1,9 +1,10 @@
+use laravel::db;
 use laravel::inertia;
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
-use crate::actions::filters;
+use crate::actions::{deliveries, filters};
 use crate::http::handlers::sources;
 use crate::models::{Destination, FilterOn, RatePer, Source, TeamPolicy, User};
 
@@ -63,10 +64,26 @@ pub async fn store(source: Source, Valid(form): Valid<DestinationForm>) -> larav
 
 pub async fn update(mut destination: Destination, Valid(form): Valid<DestinationForm>) -> laravel::Result<Redirect> {
     let form = form.normalized()?;
+    let moved = form.url != destination.url;
 
-    update!(destination { ..form }).await?;
+    // One transaction, so a failed release doesn't save the new address and leave its held webhooks waiting.
+    let released = db::transaction(async |_| {
+        update!(destination { ..form }).await?;
 
-    inertia::flash("toast", "Destination saved.")?;
+        if moved {
+            deliveries::release_held(destination.id).await
+        } else {
+            Ok(0)
+        }
+    })
+    .await?;
+
+    let toast = match released {
+        0 => "Destination saved.".to_owned(),
+        1 => "Destination saved. 1 held webhook is being sent to the new address now.".to_owned(),
+        n => format!("Destination saved. {n} held webhooks are being sent to the new address now."),
+    };
+    inertia::flash("toast", toast)?;
 
     Ok(redirect!(sources::edit, destination.source_id))
 }
