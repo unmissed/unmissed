@@ -190,7 +190,16 @@ pub fn plan(connections: &[Connection]) -> Vec<SourcePlan> {
             // A transformation can run before the filter, so the filter may match fields the
             // original webhook doesn't have...
             [rule] if !transformed => match filter(rule) {
-                Some(filter) => destination.filter = Some(filter),
+                Some((filter, false)) => destination.filter = Some(filter),
+                Some((filter, true)) => {
+                    source.notes.push(format!(
+                        "{label}'s filter matched the {}value {}. Unmissed compares text, so the text \"{}\" matches too.",
+                        if filter.0 == FilterOn::Body { "" } else { "header " },
+                        filter.2,
+                        filter.2
+                    ));
+                    destination.filter = Some(filter);
+                }
                 None => source.notes.push(format!(
                     "{label}'s filter is too complex to import, so it gets every webhook. Set its filter by hand."
                 )),
@@ -207,6 +216,7 @@ pub fn plan(connections: &[Connection]) -> Vec<SourcePlan> {
                     "{label} had a transformation. Webhooks are sent as received here, so update your app if it relied on it."
                 )),
                 "delay" => source.notes.push(format!("{label} had a delay. Webhooks are sent right away here.")),
+                "retry" => source.notes.push(retry_note(rule, &label)),
                 _ => {}
             }
         }
@@ -296,8 +306,9 @@ fn rate_limit(config: &Value, label: &str, notes: &mut Vec<String>) -> Option<(i
     }
 }
 
-/// Imports the filters Unmissed can express exactly: one field, matched against one or more values...
-fn filter(rule: &Value) -> Option<(FilterOn, String, String)> {
+/// Imports the filters Unmissed can express: one field, matched against one value. The flag says
+/// the value was a number or true/false, which Unmissed matches as text, so a note can say so.
+fn filter(rule: &Value) -> Option<((FilterOn, String, String), bool)> {
     let parts: Vec<(&str, &Value)> = ["body", "headers", "query", "path"]
         .into_iter()
         .filter_map(|part| Some((part, rule.get(part).filter(|value| !value.is_null())?)))
@@ -315,21 +326,21 @@ fn filter(rule: &Value) -> Option<(FilterOn, String, String)> {
     let (field, leaf) = single_path(condition)?;
     // Arrays and $in mean "contains" in Hookdeck, and Unmissed has no negative match, so only
     // exact, prefix and suffix matches carry over unchanged.
-    let value = match leaf {
+    let (value, matched) = match leaf {
         Value::Object(operator) if operator.len() == 1 => {
             let (name, value) = operator.iter().next()?;
             match name.as_str() {
-                "$eq" => plain(value)?,
-                "$startsWith" => format!("{}*", plain(value)?),
-                "$endsWith" => format!("*{}", plain(value)?),
+                "$eq" => (plain(value)?, value),
+                "$startsWith" => (format!("{}*", plain(value)?), value),
+                "$endsWith" => (format!("*{}", plain(value)?), value),
                 _ => return None,
             }
         }
         Value::Object(_) | Value::Array(_) => return None,
-        value => plain(value)?,
+        value => (plain(value)?, value),
     };
 
-    Some((on, field, value))
+    Some(((on, field, value), !matched.is_string()))
 }
 
 /// Follows nested objects that each have one plain key, like {"data": {"type": ...}} → "data.type".
@@ -385,6 +396,17 @@ fn dedupe_note(rule: &Value, label: &str) -> String {
     format!("{label} dropped duplicates{by}{window}. Set duplicate checks on the source by hand.")
 }
 
+fn retry_note(rule: &Value, label: &str) -> String {
+    let times = rule["count"]
+        .as_i64()
+        .map(|count| format!(" up to {count} times"))
+        .unwrap_or_default();
+
+    format!(
+        "{label} was retried{times} in Hookdeck. Here a failing destination is retried for up to 72 hours, waiting longer each time."
+    )
+}
+
 fn destination_notes(config: &Value, label: &str, notes: &mut Vec<String>) {
     match config["auth_type"].as_str() {
         None | Some("HOOKDECK_SIGNATURE") => {}
@@ -412,7 +434,7 @@ pub async fn apply(plans: Vec<SourcePlan>) -> laravel::Result<Vec<(Source, Vec<S
         let mut created = Vec::new();
 
         for plan in plans {
-            if Source::query().filter(Source::name.eq(&plan.name)).exists().await? {
+            if Source::name_taken(&plan.name, None).await? {
                 continue;
             }
 

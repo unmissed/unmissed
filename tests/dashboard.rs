@@ -1,5 +1,6 @@
 use app::actions::webhooks;
 use app::models::{Delivery, Source, User, Webhook};
+use laravel::model::create;
 use laravel::testing::prelude::*;
 
 #[laravel::test]
@@ -42,6 +43,34 @@ async fn a_forward_url_must_be_http(app: Application) -> laravel::Result<()> {
         .assert_invalid(&["forward_url"]);
 
     app.assert_database_empty("sources").await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn source_names_are_unique_ignoring_case(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let stripe = create!(Source::factory() { name: "Stripe" }).await?;
+    let github = create!(Source::factory() { name: "GitHub" }).await?;
+
+    app.post("/sources")
+        .acting_as(&user)
+        .form([("name", "stripe"), ("forward_url", "https://app.test/stripe")])
+        .await
+        .assert_invalid(&["name"]);
+
+    app.put(format!("/sources/{}", github.id))
+        .acting_as(&user)
+        .form([("name", "STRIPE")])
+        .await
+        .assert_invalid(&["name"]);
+
+    app.put(format!("/sources/{}", stripe.id))
+        .acting_as(&user)
+        .form([("name", "stripe")])
+        .await
+        .assert_redirect();
+    assert_eq!(Source::find(stripe.id).await?.unwrap().name, "stripe");
 
     Ok(())
 }
