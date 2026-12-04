@@ -8,7 +8,7 @@ services:
         volumes:
             - postgres:/var/lib/postgresql
         healthcheck:
-            test: ['CMD', 'pg_isready', '-U', 'unmissed']
+            test: ['CMD', 'pg_isready', '-U', 'unmissed', '-h', '127.0.0.1']
             interval: 2s
             retries: 30
         restart: unless-stopped
