@@ -239,3 +239,29 @@ async fn webhooks_held_for_a_down_app_go_as_soon_as_it_is_back(app: Application)
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_try_that_failed_while_the_app_came_back_goes_again_shortly(app: Application) -> laravel::Result<()> {
+    let _http = client::fake().with("app.test/*", 503);
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
+    deliveries::work(10, 1).await?;
+    retry(&app, 3).await?;
+
+    // Another worker's success brought the app back while this try was still in flight.
+    app.travel(30.minutes());
+    let now = laravel::now().timestamp();
+    db::query!("UPDATE destinations SET recovered_at = {now}")
+        .statement()
+        .await?;
+    deliveries::work(10, 1).await?;
+
+    let delivery = Delivery::query().first().await?.unwrap();
+    assert_eq!(delivery.attempts_count, 5);
+    assert_eq!(delivery.next_attempt_at, laravel::now().timestamp().plus(10.seconds()));
+
+    Ok(())
+}

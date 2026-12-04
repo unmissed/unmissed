@@ -69,18 +69,27 @@ pub async fn failed(destination: &Destination, delivery: &Delivery, problem: &st
 }
 
 pub async fn delivered(destination: &Destination) -> laravel::Result<()> {
-    let closed = db::query!(
-        "UPDATE destinations SET alerted_at = NULL WHERE id = {destination.id} AND alerted_at IS NOT NULL RETURNING id"
-    )
-    .update_returning_all_as::<i64>()
+    // One transaction, so a failed release leaves the app down and the next success tries again.
+    // The alert goes after the commit, when "being delivered now" is true.
+    let recovered = db::transaction(async |_| {
+        let now = laravel::now().timestamp();
+        let closed = db::query!(
+            "UPDATE destinations SET alerted_at = NULL, recovered_at = {now}
+             WHERE id = {destination.id} AND alerted_at IS NOT NULL RETURNING id"
+        )
+        .update_returning_all_as::<i64>()
+        .await?;
+        if !closed.is_empty() {
+            deliveries::release_held(destination.id).await?;
+        }
+
+        Ok(!closed.is_empty())
+    })
     .await?;
 
-    if closed.is_empty() {
+    if !recovered {
         return Ok(());
     }
-
-    // Before the alert, so "being delivered now" is already true when it arrives.
-    deliveries::release_held(destination.id).await?;
 
     let source = Source::find_or_fail(destination.source_id).await?;
     let host = host(&destination.url);
