@@ -1,7 +1,7 @@
 use laravel::db;
 use laravel::model::{create, update};
 
-use crate::actions::signatures;
+use crate::actions::{filters, signatures};
 use crate::models::{Delivery, DeliveryStatus, Destination, Source, Webhook};
 
 pub async fn receive(
@@ -17,8 +17,21 @@ pub async fn receive(
         .find(|(name, _)| name == "content-type")
         .map(|(_, value)| value.clone());
     let size = body.len() as i64;
+    let targets: Vec<i64> = match rejection {
+        Some(_) => Vec::new(),
+        None => {
+            let event = filters::Event::new(&headers, &body);
+
+            source
+                .destinations()
+                .await?
+                .iter()
+                .filter(|destination| filters::matches(destination, &event))
+                .map(|destination| destination.id)
+                .collect()
+        }
+    };
     let headers = serde_json::to_value(&headers)?;
-    let destinations = source.destinations().await?;
 
     db::transaction(async |_| {
         let webhook = create!(Webhook {
@@ -32,16 +45,14 @@ pub async fn receive(
         })
         .await?;
 
-        if webhook.rejection.is_none() {
-            for destination in &destinations {
-                create!(Delivery {
-                    webhook_id: webhook.id,
-                    destination_id: destination.id,
-                    status: DeliveryStatus::Pending,
-                    next_attempt_at: laravel::now(),
-                })
-                .await?;
-            }
+        for destination_id in &targets {
+            create!(Delivery {
+                webhook_id: webhook.id,
+                destination_id: *destination_id,
+                status: DeliveryStatus::Pending,
+                next_attempt_at: laravel::now(),
+            })
+            .await?;
         }
 
         Ok(webhook)

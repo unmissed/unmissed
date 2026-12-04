@@ -10,7 +10,7 @@ interface Props {
     headers: [string, string][];
     body: string | null;
     body_truncated: boolean;
-    destinations: Destination[];
+    destinations: (Destination & { matches: boolean })[];
     deliveries: Delivery[];
 }
 
@@ -26,11 +26,12 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
         (delivery) => delivery.status === 'pending' || delivery.status === 'retrying',
     );
     const multiple = destinations.length > 1;
-    const unsent = latest
-        ? destinations.filter(
-              (destination) => !deliveries.some((delivery) => delivery.destination_id === destination.id),
-          )
-        : [];
+    const unsent =
+        !webhook.rejection || latest
+            ? destinations.filter(
+                  (destination) => !deliveries.some((delivery) => delivery.destination_id === destination.id),
+              )
+            : [];
 
     function isFirst(delivery: Delivery, index: number) {
         return !deliveries.slice(index + 1).some((other) => other.destination_id === delivery.destination_id);
@@ -60,7 +61,15 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                 <Form action={`/webhooks/${webhook.id}/resends`} method="post">
                     {({ processing }) => (
                         <Button type="submit" disabled={processing}>
-                            {active ? 'Send now' : latest ? (multiple ? 'Resend to all' : 'Resend') : 'Forward anyway'}
+                            {active
+                                ? 'Send now'
+                                : latest
+                                  ? multiple
+                                      ? 'Resend to all'
+                                      : 'Resend'
+                                  : webhook.rejection
+                                    ? 'Forward anyway'
+                                    : 'Send anyway'}
                         </Button>
                     )}
                 </Form>
@@ -133,7 +142,9 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                                         {destination.url}
                                     </div>
                                     <div className="text-sm text-ink/70">
-                                        Added after this webhook arrived. Not sent here yet.
+                                        {destination.matches
+                                            ? 'Added after this webhook arrived. Not sent here yet.'
+                                            : "Skipped: it didn't match this destination's filter."}
                                     </div>
                                 </div>
                                 <Form action={`/webhooks/${webhook.id}/resends`} method="post">
@@ -145,7 +156,7 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                                                 disabled={processing}
                                                 className="text-xs font-semibold text-kingfisher-deep hover:underline"
                                             >
-                                                Send
+                                                {destination.matches ? 'Send' : 'Send anyway'}
                                             </button>
                                         </>
                                     )}

@@ -1,8 +1,9 @@
 import { Form, Link, router } from '@inertiajs/react';
+import { useState } from 'react';
 import SourceForm from '@/components/SourceForm';
 import { Button, Card, CopyField, PageHeader } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
-import type { Destination, Source } from '@/types';
+import type { Destination, FilterOn, SignatureScheme, Source } from '@/types';
 
 export default function Edit({
     source,
@@ -53,6 +54,7 @@ export default function Edit({
                             <DestinationRow
                                 key={destination.id}
                                 destination={destination}
+                                scheme={source.signature_scheme}
                                 removable={destinations.length > 1}
                             />
                         ))}
@@ -80,6 +82,7 @@ export default function Edit({
                                     </Button>
                                 </div>
                                 {errors.url && <FieldError message={errors.url} />}
+                                <FilterFields scheme={source.signature_scheme} errors={errors} />
                             </>
                         )}
                     </Form>
@@ -101,7 +104,15 @@ export default function Edit({
     );
 }
 
-function DestinationRow({ destination, removable }: { destination: Destination; removable: boolean }) {
+function DestinationRow({
+    destination,
+    scheme,
+    removable,
+}: {
+    destination: Destination;
+    scheme: SignatureScheme | null;
+    removable: boolean;
+}) {
     const bag = `destination-${destination.id}`;
 
     function remove() {
@@ -122,7 +133,7 @@ function DestinationRow({ destination, removable }: { destination: Destination; 
                 <>
                     <input type="hidden" name="_form" value={bag} />
                     <div className="flex gap-2">
-                        <UrlInput defaultValue={destination.url} aria-label="Destination URL" />
+                        <UrlInput defaultValue={destination.url} aria-label={`Destination ${destination.url}`} />
                         {isDirty && (
                             <Button type="submit" variant="secondary" disabled={processing}>
                                 Save
@@ -135,9 +146,90 @@ function DestinationRow({ destination, removable }: { destination: Destination; 
                         )}
                     </div>
                     {errors.url && <FieldError message={errors.url} />}
+                    <FilterFields destination={destination} scheme={scheme} errors={errors} />
                 </>
             )}
         </Form>
+    );
+}
+
+const suggestedFilters: Partial<Record<SignatureScheme, { on: FilterOn; field: string; example: string }>> = {
+    stripe: { on: 'body', field: 'type', example: 'invoice.*' },
+    github: { on: 'header', field: 'x-github-event', example: 'push' },
+    shopify: { on: 'header', field: 'x-shopify-topic', example: 'orders/*' },
+    slack: { on: 'body', field: 'event.type', example: 'message' },
+    standard_webhooks: { on: 'body', field: 'type', example: 'user.created' },
+};
+
+function FilterFields({
+    destination,
+    scheme,
+    errors,
+}: {
+    destination?: Destination;
+    scheme: SignatureScheme | null;
+    errors: Record<string, string | undefined>;
+}) {
+    const suggestion = (scheme && suggestedFilters[scheme]) || { on: 'body', field: 'type', example: 'invoice.*' };
+    const hasFilter = Boolean(destination?.filter_field);
+    const [open, setOpen] = useState(hasFilter || Boolean(errors.filter_field || errors.filter_values));
+
+    if (!open) {
+        return (
+            <button
+                type="button"
+                onClick={() => setOpen(true)}
+                className="mt-2 text-xs font-semibold text-kingfisher-deep hover:underline"
+            >
+                Only send some webhooks here…
+            </button>
+        );
+    }
+
+    return (
+        <div className="mt-3 space-y-3 rounded-lg bg-paper/60 p-3">
+            <div className="flex flex-wrap gap-2">
+                <select
+                    name="filter_on"
+                    defaultValue={destination?.filter_on ?? suggestion.on}
+                    aria-label="Match on"
+                    className="rounded-lg border border-ink/20 bg-white px-2 py-2 text-sm text-ink"
+                >
+                    <option value="body">Body field</option>
+                    <option value="header">Header</option>
+                </select>
+                <input
+                    name="filter_field"
+                    defaultValue={destination?.filter_field ?? (hasFilter ? '' : suggestion.field)}
+                    placeholder={suggestion.field}
+                    aria-label="Field"
+                    className="block min-w-0 flex-1 rounded-lg border border-ink/20 bg-white px-3 py-2 font-mono text-[13px] text-ink"
+                />
+            </div>
+            {errors.filter_field && <FieldError message={errors.filter_field} />}
+            <textarea
+                name="filter_values"
+                defaultValue={destination?.filter_values ?? ''}
+                placeholder={suggestion.example}
+                rows={2}
+                aria-label="Matching values"
+                className="block w-full rounded-lg border border-ink/20 bg-white px-3 py-2 font-mono text-[13px] text-ink"
+            />
+            {errors.filter_values && <FieldError message={errors.filter_values} />}
+            {!hasFilter && (
+                <button
+                    type="button"
+                    onClick={() => setOpen(false)}
+                    className="text-xs font-semibold text-ink/60 hover:text-ink"
+                >
+                    Cancel, send every webhook
+                </button>
+            )}
+            <p className="text-xs text-ink/60">
+                Only webhooks whose value matches are sent here, like {suggestion.example}. One per line, * matches
+                anything, and a line starting with ! leaves matches out. Clear the field to send everything.
+            </p>
+        </div>
     );
 }
 
