@@ -60,10 +60,10 @@ Open port 8080 and create your account, then invite your team from the Team page
 | `METRICS_TOKEN` | Off | Turns on Prometheus metrics at `/metrics`, for scrapers that send it as a bearer token. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Off | Sends traces to your OpenTelemetry collector. See [Tracing](#tracing). |
 | `MAIL_MAILER` | `log` | Set `resend` to send email through [Resend](https://resend.com). `log` only writes emails to the log. |
-| `RESEND_API_KEY` | None | Your Resend API key. |
+| `RESEND_API_KEY` | None | Your Resend API key. Without it, emails fail to send. |
 | `MAIL_FROM_ADDRESS` | `alerts@example.com` | Who emails come from. Use an address on a domain you've verified in Resend. |
 
-Email alerts, invites and password reset emails need the three mail settings. Without them, alerts go only to Slack, Discord or a URL, and you send invite and reset links yourself from the Team page.
+Set all three to send email alerts, invites and password reset emails. Until then, email alerts are only written to the log, and an admin copies invite and reset links from the Team page. Slack, Discord and URL alerts work either way.
 
 Keep your settings in a `.env` file next to `docker-compose.yml`, one `NAME=value` per line, then run `docker compose up -d` again. Settings typed on the command line last only for that run.
 
@@ -164,7 +164,7 @@ Your app receives each webhook with its original method, body and headers, so th
 
 Reply with any `2xx` status to accept it.
 
-Order isn't guaranteed. Webhooks go out several at a time and a retry can land after a newer one. Senders such as Stripe don't promise order either. Use the event's own timestamp, or `x-unmissed-webhook-id`, which rises in the order webhooks arrived.
+Order isn't guaranteed. Webhooks go out several at a time and a retry can land after a newer one. Senders such as Stripe don't promise order either, so use the event's own timestamp.
 
 Some senders sign a timestamp and reject old ones; Stripe allows 5 minutes by default. If webhooks may reach your app late, raise that tolerance in your app.
 

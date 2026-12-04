@@ -204,3 +204,42 @@ async fn a_bulk_resend_queues_the_oldest_webhook_first(app: Application) -> lara
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_capped_bulk_resend_queues_the_oldest_of_the_newest_first(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    let source_id = source.id;
+    let now = laravel::now().timestamp();
+    laravel::db::query!(
+        "INSERT INTO webhooks (source_id, method, headers, body, size, created_at, updated_at)
+         SELECT {source_id}, 'POST', '[]'::jsonb, ''::bytea, 0, {now}, {now} FROM generate_series(1, 1001)"
+    )
+    .insert()
+    .await?;
+    let oldest: Vec<i64> = Webhook::query()
+        .order_by(Webhook::id)
+        .limit(2)
+        .pluck(Webhook::id)
+        .await?;
+
+    app.post(format!("/sources/{}/replays?status=skipped", source.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+
+    app.assert_database_count("deliveries", 1000).await;
+    app.assert_database_missing("deliveries", json!({ "webhook_id": oldest[0] }))
+        .await;
+    let next = Delivery::query()
+        .order_by(Delivery::next_attempt_at)
+        .order_by(Delivery::id)
+        .first_or_fail()
+        .await?;
+    assert_eq!(next.webhook_id, oldest[1]);
+
+    Ok(())
+}
