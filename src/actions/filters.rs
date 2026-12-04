@@ -5,6 +5,8 @@ use serde_json::Value;
 use crate::models::{Destination, FilterOn, SignatureScheme};
 
 const MAX_EVENT_TYPE_CHARS: usize = 80;
+/// Above this, a label isn't worth parsing the whole body on every request; header labels still work.
+const MAX_LABELLED_BODY: usize = 1024 * 1024;
 
 /// What filters and the event type read from a webhook; the body is parsed at most once, and only when needed...
 pub struct Event<'a> {
@@ -42,26 +44,37 @@ impl<'a> Event<'a> {
     /// What happened, like `invoice.paid` or `issues.opened`, read from where the sender's scheme
     /// puts it. Only text counts, so a numeric `type` never becomes a label.
     pub fn event_type(&self, scheme: Option<SignatureScheme>) -> Option<String> {
+        let body_text = |field: &str| {
+            if self.body.len() > MAX_LABELLED_BODY {
+                return None;
+            }
+            self.body_text(field)
+        };
+
         let event_type = match scheme {
-            Some(SignatureScheme::Stripe | SignatureScheme::StandardWebhooks) => self.body_text("type"),
+            Some(SignatureScheme::Stripe | SignatureScheme::StandardWebhooks) => body_text("type"),
             Some(SignatureScheme::Github) => {
                 let event = self
                     .header("x-github-event")
                     .map(str::trim)
                     .filter(|event| !event.is_empty())?;
-                match self.body_text("action") {
+                match body_text("action") {
                     Some(action) => Some(format!("{event}.{action}")),
                     None => Some(event.to_owned()),
                 }
             }
             Some(SignatureScheme::Shopify) => self.header("x-shopify-topic").map(str::to_owned),
-            Some(SignatureScheme::Slack) => self.body_text("event.type").or_else(|| self.body_text("type")),
-            Some(SignatureScheme::Hmac) | None => ["type", "event", "event_type"]
-                .into_iter()
-                .find_map(|field| self.body_text(field)),
+            Some(SignatureScheme::Slack) => body_text("event.type").or_else(|| body_text("type")),
+            Some(SignatureScheme::Hmac) | None => ["type", "event", "event_type"].into_iter().find_map(body_text),
         }?;
 
-        let event_type: String = event_type.trim().chars().take(MAX_EVENT_TYPE_CHARS).collect();
+        // Postgres refuses NUL in text, and no real event type has control characters.
+        let event_type = event_type.trim();
+        if event_type.chars().any(char::is_control) {
+            return None;
+        }
+
+        let event_type: String = event_type.chars().take(MAX_EVENT_TYPE_CHARS).collect();
         let event_type = event_type.trim_end();
 
         (!event_type.is_empty()).then(|| event_type.to_owned())
@@ -279,5 +292,41 @@ mod tests {
         let cut = event_type(None, &[], &format!(r#"{{"type":"{long}"}}"#)).unwrap();
         assert_eq!(cut.chars().count(), 80);
         assert_eq!(cut, "é".repeat(80));
+    }
+
+    #[test]
+    fn control_characters_drop_the_whole_label() {
+        assert_eq!(event_type(None, &[], r#"{"type":"a\u0000b"}"#), None);
+        assert_eq!(
+            event_type(
+                Some(SignatureScheme::Github),
+                &[("x-github-event", "issues")],
+                r#"{"action":"open\u0000ed"}"#
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn bodies_over_1_mb_only_get_header_labels() {
+        let body = format!(
+            r#"{{"type":"invoice.paid","action":"opened","pad":"{}"}}"#,
+            "a".repeat(1024 * 1024)
+        );
+
+        assert_eq!(event_type(Some(SignatureScheme::Stripe), &[], &body), None);
+        assert_eq!(
+            event_type(Some(SignatureScheme::Github), &[("x-github-event", "issues")], &body).as_deref(),
+            Some("issues")
+        );
+        assert_eq!(
+            event_type(
+                Some(SignatureScheme::Shopify),
+                &[("x-shopify-topic", "orders/create")],
+                &body
+            )
+            .as_deref(),
+            Some("orders/create")
+        );
     }
 }

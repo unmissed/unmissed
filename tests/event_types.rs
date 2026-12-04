@@ -1,6 +1,10 @@
+use app::actions::deliveries;
 use app::models::{Delivery, Destination, SignatureScheme, Source, User, Webhook};
+use laravel::http::client;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
+
+const NUL_TYPE: &str = r#"{"type":"a\u0000b"}"#;
 
 async fn source_signed_by(scheme: SignatureScheme) -> laravel::Result<Source> {
     let mut source = Source::factory()
@@ -133,6 +137,67 @@ async fn the_webhook_list_shows_event_types_and_tries(app: Application) -> larav
         .await
         .assert_inertia()
         .equals("webhook.event_type", "invoice.paid");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_type_with_a_nul_character_is_left_out(app: Application) -> laravel::Result<()> {
+    let http = client::fake().with("app.test/*", 200);
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+
+    app.post(format!("/in/{}", source.token))
+        .header("content-type", "application/json")
+        .body(NUL_TYPE)
+        .await
+        .assert_ok();
+
+    assert_eq!(latest_webhook(&source).await?.event_type, None);
+
+    deliveries::work(10, 1).await?;
+    http.assert_sent(|request| request.body() == NUL_TYPE.as_bytes());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_rejected_webhook_with_a_nul_character_in_its_type_is_kept(app: Application) -> laravel::Result<()> {
+    let source = source_signed_by(SignatureScheme::Stripe).await?;
+
+    app.post(format!("/in/{}", source.token))
+        .header("content-type", "application/json")
+        .body(NUL_TYPE)
+        .await
+        .assert_unauthorized();
+
+    let webhook = latest_webhook(&source).await?;
+    assert!(webhook.rejection.is_some());
+    assert_eq!(webhook.event_type, None);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_body_over_1_mb_gets_no_type(app: Application) -> laravel::Result<()> {
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    let body = format!(r#"{{"type":"invoice.paid","pad":"{}"}}"#, "a".repeat(1024 * 1024));
+
+    app.post(format!("/in/{}", source.token))
+        .header("content-type", "application/json")
+        .body(body.clone())
+        .await
+        .assert_ok();
+
+    let webhook = latest_webhook(&source).await?;
+    assert_eq!(webhook.event_type, None);
+    assert_eq!(webhook.size, body.len() as i64);
+    app.assert_database_count("deliveries", 1).await;
 
     Ok(())
 }
