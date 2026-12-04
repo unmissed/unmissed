@@ -48,24 +48,36 @@ async fn webhooks_received_and_attempts_are_counted(app: Application) -> laravel
             .to_owned()
     };
 
-    assert!(line(r#"source="Stripe \"live\"",outcome="accepted""#).ends_with(" 2"));
-    assert!(line(r#"source="Stripe \"live\"",outcome="duplicate""#).ends_with(" 1"));
-    assert!(line(r#"source="GitHub",outcome="rejected""#).ends_with(" 1"));
-    assert!(
-        line(&format!(r#"unmissed_delivery_attempts_total{{destination_id="{up}""#))
-            .contains(r#"destination="app.test""#)
-    );
+    let (stripe, github) = (source.id, signed.id);
+    assert!(rendered.contains(&format!(
+        r#"unmissed_source_info{{source_id="{stripe}",source="Stripe \"live\""}} 1"#
+    )));
+    assert!(rendered.contains(&format!(
+        r#"unmissed_destination_info{{destination_id="{up}",source_id="{stripe}",destination="app.test"}} 1"#
+    )));
     assert!(!rendered.contains("secret"), "destination URLs stay out of labels");
-    assert!(line(r#"destination="app.test",source="Stripe \"live\"",result="success""#).ends_with(" 2"));
-    assert!(line(r#"destination="down.test",source="Stripe \"live\"",result="failure""#).ends_with(" 2"));
-    assert!(line(&format!(r#"unmissed_deliveries_waiting{{destination_id="{down}""#)).ends_with(" 2"));
-    assert!(line(&format!(r#"unmissed_deliveries_waiting{{destination_id="{up}""#)).ends_with(" 0"));
+    assert!(line(&format!(r#"{{source_id="{stripe}",outcome="accepted"}}"#)).ends_with(" 2"));
+    assert!(line(&format!(r#"{{source_id="{stripe}",outcome="duplicate"}}"#)).ends_with(" 1"));
+    assert!(line(&format!(r#"{{source_id="{github}",outcome="rejected"}}"#)).ends_with(" 1"));
+    assert!(
+        line(&format!(r#"{{source_id="{github}",outcome="accepted"}}"#)).ends_with(" 0"),
+        "every series starts at 0"
+    );
+    assert!(line(&format!(r#"{{destination_id="{up}",result="success"}}"#)).ends_with(" 2"));
+    assert!(line(&format!(r#"{{destination_id="{up}",result="failure"}}"#)).ends_with(" 0"));
+    assert!(line(&format!(r#"{{destination_id="{down}",result="failure"}}"#)).ends_with(" 2"));
+    assert!(line(&format!(r#"unmissed_deliveries_waiting{{destination_id="{down}"}}"#)).ends_with(" 2"));
+    assert!(line(&format!(r#"unmissed_deliveries_waiting{{destination_id="{up}"}}"#)).ends_with(" 0"));
 
     app.travel(1.hours());
     let rendered = metrics::render().await?;
     let oldest = rendered
         .lines()
-        .find(|line| line.starts_with(&format!(r#"unmissed_oldest_waiting_seconds{{destination_id="{down}""#)))
+        .find(|line| {
+            line.starts_with(&format!(
+                r#"unmissed_oldest_waiting_seconds{{destination_id="{down}"}}"#
+            ))
+        })
         .and_then(|line| line.rsplit(' ').next()?.parse::<i64>().ok())
         .unwrap_or_default();
     assert!(oldest > 0, "the backlog's age shows while webhooks wait");
@@ -76,11 +88,14 @@ async fn webhooks_received_and_attempts_are_counted(app: Application) -> laravel
     }
 
     let rendered = metrics::render().await?;
-    assert!(rendered.contains(&format!(r#"unmissed_deliveries_given_up_total{{destination_id="{down}",destination="down.test",source="Stripe \"live\""}} 2"#)), "{rendered}");
     assert!(
         rendered.contains(&format!(
-            r#"unmissed_destination_down{{destination_id="{down}",destination="down.test",source="Stripe \"live\""}} 1"#
+            r#"unmissed_deliveries_given_up_total{{destination_id="{down}"}} 2"#
         )),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains(&format!(r#"unmissed_destination_down{{destination_id="{down}"}} 1"#)),
         "{rendered}"
     );
 
@@ -102,6 +117,28 @@ async fn the_endpoint_only_exists_with_a_token_and_needs_it(app: Application) ->
         .assert_ok()
         .assert_header("content-type", "text/plain; version=0.0.4; charset=utf-8")
         .assert_see("# TYPE unmissed_webhooks_received_total counter");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn counts_are_written_by_the_flush_tick_and_add_up(app: Application) -> laravel::Result<()> {
+    let source = Source::factory().create().await?;
+    receive(&source, "one").await?;
+    receive(&source, "two").await?;
+
+    app.assert_database_count("metric_counts", 0).await;
+    app.tick("unmissed:flush-metrics").await?;
+    app.assert_database_has(
+        "metric_counts",
+        serde_json::json!({ "metric": "webhooks_received", "subject_id": source.id, "label": "accepted", "value": 2 }),
+    )
+    .await;
+
+    receive(&source, "three").await?;
+    app.tick("unmissed:flush-metrics").await?;
+    app.assert_database_has("metric_counts", serde_json::json!({ "value": 3 }))
+        .await;
 
     Ok(())
 }

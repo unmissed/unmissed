@@ -10,9 +10,12 @@ pub async fn show(request: Request) -> laravel::Result<Response> {
         laravel::abort!(404);
     };
 
-    // Comparing hashes keeps the comparison from leaking how much of the token was right...
-    let given = request.bearer_token().unwrap_or_default();
-    if Sha256::digest(given.as_bytes()) != Sha256::digest(expected.as_bytes()) {
+    // Hashing first makes both sides the same length, and the comparison looks at every byte
+    // whatever it finds, so timing says nothing about how much of the token was right.
+    let given = Sha256::digest(request.bearer_token().unwrap_or_default().as_bytes());
+    let expected = Sha256::digest(expected.as_bytes());
+    let differences = given.iter().zip(expected.iter()).fold(0, |acc, (a, b)| acc | (a ^ b));
+    if differences != 0 {
         laravel::abort!(401);
     }
 

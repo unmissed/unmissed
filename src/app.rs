@@ -1,7 +1,9 @@
 use laravel::foundation::ApplicationBuilder;
 use laravel::http::middleware::SpoofMethods;
+use laravel::prelude::*;
 use laravel::{Application, inertia, model};
 
+use crate::actions::metrics::{self, PendingCounts};
 use crate::http::middleware::{HandleInertiaRequests, same_origin_referrer};
 use crate::models::User;
 use crate::routes;
@@ -10,6 +12,15 @@ pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_migrations(laravel::db::migrations!("database/migrations"))
         .with_schema(laravel::db::schema!("database/schema"))
+        .with_services(|services| {
+            services.instance(PendingCounts::default());
+        })
+        .with_ticks(|ticks, _| {
+            ticks
+                .every(1.seconds(), metrics::flush)
+                .name("unmissed:flush-metrics")
+                .run_on_shutdown();
+        })
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
         })
