@@ -1,5 +1,6 @@
 import { Form, Link, router } from '@inertiajs/react';
 import { type Ref, useRef, useState } from 'react';
+import ConfirmDialog from '@/components/ConfirmDialog';
 import { LocalhostHint } from '@/components/LocalhostHint';
 import SourceForm from '@/components/SourceForm';
 import { Button, Card, CopyField, PageHeader } from '@/components/ui';
@@ -20,12 +21,6 @@ export default function Edit({
     destinations: Destination[];
 }) {
     const newUrl = useRef<HTMLInputElement>(null);
-
-    function destroy() {
-        if (confirm(`Delete ${source.name}? Its receiving URL stops working and its webhooks are deleted.`)) {
-            router.delete(`/sources/${source.id}`);
-        }
-    }
 
     return (
         <AppLayout title={`Edit ${source.name}`}>
@@ -109,9 +104,15 @@ export default function Edit({
                             The receiving URL stops working and its webhooks are deleted.
                         </p>
                     </div>
-                    <Button variant="danger" onClick={destroy}>
+                    <ConfirmDialog
+                        destructive
+                        title={`Delete ${source.name}?`}
+                        description="Its receiving URL stops working and its webhooks are deleted."
+                        action="Delete source"
+                        onConfirm={(visit) => router.delete(`/sources/${source.id}`, visit)}
+                    >
                         Delete source
-                    </Button>
+                    </ConfirmDialog>
                 </Card>
             </div>
         </AppLayout>
@@ -129,12 +130,6 @@ function DestinationRow({
 }) {
     const bag = `destination-${destination.id}`;
     const url = useRef<HTMLInputElement>(null);
-
-    function remove() {
-        if (confirm(`Stop sending webhooks to ${destination.url}? Its delivery history is deleted too.`)) {
-            router.delete(`/destinations/${destination.id}`, { preserveScroll: true });
-        }
-    }
 
     return (
         <Form
@@ -159,9 +154,17 @@ function DestinationRow({
                             </Button>
                         )}
                         {removable && (
-                            <Button type="button" variant="danger" onClick={remove}>
+                            <ConfirmDialog
+                                destructive
+                                title="Remove this destination?"
+                                description={`Webhooks stop going to ${destination.url}, and its delivery history is deleted.`}
+                                action="Remove destination"
+                                onConfirm={(visit) =>
+                                    router.delete(`/destinations/${destination.id}`, { ...visit, preserveScroll: true })
+                                }
+                            >
                                 Remove
-                            </Button>
+                            </ConfirmDialog>
                         )}
                     </div>
                     <LocalhostHint input={url} />

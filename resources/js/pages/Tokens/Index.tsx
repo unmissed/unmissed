@@ -1,4 +1,5 @@
 import { Form, router, usePage } from '@inertiajs/react';
+import ConfirmDialog from '@/components/ConfirmDialog';
 import { Button, Card, CopyField, PageHeader } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { timeAgo } from '@/lib/format';
@@ -23,12 +24,6 @@ const codeClass =
 export default function Index({ tokens, source, server }: Props) {
     const { token } = usePage().flash;
     const sourceName = source ? quoted(source.name) : '"My source"';
-
-    function revoke(revoked: Token) {
-        if (confirm(`Revoke ${revoked.name}? The CLI using it stops working.`)) {
-            router.delete(`/tokens/${revoked.id}`, { preserveScroll: true });
-        }
-    }
 
     return (
         <AppLayout title="CLI">
@@ -77,9 +72,20 @@ export default function Index({ tokens, source, server }: Props) {
                                                     : 'never used'}
                                             </span>
                                         </span>
-                                        <Button variant="danger" onClick={() => revoke(existing)}>
+                                        <ConfirmDialog
+                                            destructive
+                                            title={`Revoke ${existing.name}?`}
+                                            description="The CLI using it stops working."
+                                            action="Revoke token"
+                                            onConfirm={(visit) =>
+                                                router.delete(`/tokens/${existing.id}`, {
+                                                    ...visit,
+                                                    preserveScroll: true,
+                                                })
+                                            }
+                                        >
                                             Revoke
-                                        </Button>
+                                        </ConfirmDialog>
                                     </li>
                                 ))}
                             </ul>

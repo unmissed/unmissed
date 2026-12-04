@@ -6,6 +6,7 @@ const buttonVariants = {
     primary: 'bg-amber text-ink hover:bg-amber-deep',
     secondary: 'bg-white text-ink ring-1 ring-ink/15 hover:bg-paper-deep',
     danger: 'bg-white text-red-700 ring-1 ring-red-700/25 hover:bg-red-50',
+    destructive: 'bg-red-700 text-white hover:bg-red-800',
 };
 
 export function buttonClass(variant: keyof typeof buttonVariants = 'primary') {
