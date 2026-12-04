@@ -19,13 +19,15 @@ function toastFrom(flash: FlashData): Toast | null {
 
 export default function Toaster() {
     const { flash } = usePage();
-    const [toast, setToast] = useState(() => toastFrom(flash));
+    const [toast, setToast] = useState<Toast | null>(null);
     const [hovered, setHovered] = useState(false);
     const [focused, setFocused] = useState(false);
     const clock = useRef({ id: 0, left: SHOW_FOR_MS });
 
     // Polls and deferred loads swap the page's flash too, so only a fresh visit's flash shows a toast.
     useEffect(() => {
+        const first = toastFrom(flash);
+        if (first) setToast(first);
         shownFlash = flash;
 
         return router.on('flash', (event) => {
@@ -57,11 +59,23 @@ export default function Toaster() {
         };
     }, [toast, hovered, focused]);
 
+    useEffect(() => {
+        if (!toast || !(hovered || focused)) return;
+
+        const escape = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') dismiss();
+        };
+        document.addEventListener('keydown', escape);
+
+        return () => document.removeEventListener('keydown', escape);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [toast, hovered, focused]);
+
     const blur = (event: FocusEvent<HTMLDivElement>) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
     };
 
-    // The live region stays mounted so screen readers announce each message as it lands.
+    // The live region stays mounted and each toast is a new node, so screen readers announce repeats too.
     return (
         <div
             onMouseEnter={() => setHovered(true)}
@@ -76,7 +90,7 @@ export default function Toaster() {
         >
             {toast && <span aria-hidden className="size-2 shrink-0 rounded-full bg-amber" />}
             <p role="status" className="min-w-0 flex-1 py-1 wrap-anywhere">
-                {toast?.text}
+                {toast && <span key={toast.id}>{toast.text}</span>}
             </p>
             {toast && (
                 <button
