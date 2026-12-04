@@ -5,7 +5,7 @@ labels: [enhancement]
 body:
     - type: markdown
       attributes:
-          value: Unmissed already checks signatures from Stripe, GitHub, Shopify, Slack, senders that follow [Standard Webhooks](https://www.standardwebhooks.com) (such as Clerk), and senders that put a plain HMAC-SHA256 of the body in a header. Ask here for a source that signs its webhooks another way.
+          value: Unmissed already checks signatures from Stripe, GitHub, Shopify, Slack, senders that follow [Standard Webhooks](https://www.standardwebhooks.com) with HMAC signatures (such as Clerk), and senders that put a plain HMAC-SHA256 of the body in a header. Ask here for a source that signs its webhooks another way.
     - type: input
       id: name
       attributes:
@@ -30,8 +30,8 @@ body:
     - type: textarea
       id: sample
       attributes:
-          label: Sample headers
-          description: The headers of one real webhook. Replace secrets, API keys, tokens and cookies with REDACTED first.
+          label: Sample signature headers
+          description: Only the headers used for signing, from one webhook. Made-up values in the same format are fine. Leave out secrets, API keys, tokens and anything that names a customer.
           render: text
       validations:
           required: true

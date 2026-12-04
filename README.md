@@ -40,16 +40,16 @@ Stripe and Svix show the signing secret only after you add the URL. Create the s
 
 ## How it compares
 
-| | Unmissed | [Hookdeck](https://hookdeck.com) | [Svix](https://www.svix.com) | [Convoy](https://getconvoy.io) | [Hook0](https://www.hook0.com) |
+| | Unmissed | [Hookdeck Event Gateway](https://hookdeck.com) | [Svix](https://www.svix.com) | [Convoy](https://getconvoy.io) | [Hook0](https://www.hook0.com) |
 | --- | --- | --- | --- | --- | --- |
 | Self-hosted | Yes | – | Yes | Yes | Yes |
 | Licence | AGPL-3.0, CLI MIT | – | MIT | Elastic License 2.0 | SSPL-1.0 |
-| Per-event pricing | No | Yes | Hosted plans | – | Hosted plans |
+| Per-event pricing | No | Yes | Hosted only | No | Hosted only |
 | Resend past webhooks | Yes | Yes | Yes | Yes | Yes |
 | One webhook to several destinations | Yes | Yes | Yes | Yes | Yes |
-| CLI that sends webhooks to your laptop | Yes | Yes | Yes | – | Yes |
+| CLI that sends webhooks to your laptop | Yes | Yes | Yes | [Archived](https://github.com/frain-dev/convoy-cli) | Yes |
 
-Svix and Hook0 are mainly for sending webhooks to your own customers. Unmissed receives webhooks from the services you use. A dash means the project's own docs and repo don't say. Last checked December 2026.
+Hook0 and Svix's open-source server are for sending webhooks to your own customers. Svix also has Svix Ingest, a managed service for receiving them. Unmissed receives webhooks from the services you use. A dash means the project's own docs and repo don't say. Last checked December 2026.
 
 ## Run it
 
