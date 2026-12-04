@@ -169,9 +169,57 @@ async fn a_made_up_reset_link_does_nothing(app: Application) -> laravel::Result<
     let path = format!("/reset-password?token=guess&email={}", user.email);
 
     app.get(&path).await.assert_inertia().equals("email", Value::Null);
-    reset(&app, &path, "new-password-1").await.assert_invalid(&["email"]);
+    reset(&app, &path, "new-password-1")
+        .await
+        .assert_invalid_messages(&[("email", "This reset link no longer works. Ask for a new one.")]);
 
     assert_logs_in(&app, &user, "old-password").await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_reset_link_opened_while_signed_in_waits_until_you_sign_out(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let user = create!(User::factory().member() { password: "old-password" }).await?;
+    let path = link_from_team_page(&app, &admin, &user).await?;
+
+    app.get(&path)
+        .acting_as(&user)
+        .await
+        .assert_redirect_contains("/password");
+    app.get(&path)
+        .acting_as(&user)
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .component("Password/Edit")
+        .flash("toast", "You're already signed in. Change your password here.");
+
+    // Signed in, the form isn't for you, and the link stays unused.
+    app.post(&path)
+        .acting_as(&user)
+        .form([
+            ("password", "new-password-1"),
+            ("password_confirmation", "new-password-1"),
+        ])
+        .await
+        .assert_redirect();
+    assert_logs_in(&app, &user, "old-password").await;
+
+    app.delete("/logout").acting_as(&user).await.assert_redirect();
+
+    app.get(&path)
+        .await
+        .assert_inertia()
+        .component("auth/ResetPassword")
+        .equals("email", user.email.as_str());
+    reset(&app, &path, "new-password-1")
+        .await
+        .assert_redirect_contains("/sources")
+        .assert_authenticated_as(&user);
+    assert_logs_in(&app, &user, "new-password-1").await;
+    assert_cant_log_in(&app, &user, "old-password").await;
 
     Ok(())
 }

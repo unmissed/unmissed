@@ -33,6 +33,7 @@ export default function ResetPassword({ email }: { email: string | null }) {
                             label="New password"
                             name="password"
                             type="password"
+                            maxLength={72}
                             autoComplete="new-password"
                             required
                             autoFocus
@@ -43,6 +44,7 @@ export default function ResetPassword({ email }: { email: string | null }) {
                             label="Confirm password"
                             name="password_confirmation"
                             type="password"
+                            maxLength={72}
                             autoComplete="new-password"
                             required
                             error={errors.password_confirmation}

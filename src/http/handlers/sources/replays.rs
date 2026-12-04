@@ -25,7 +25,7 @@ pub async fn store(
     Query(filters): Query<EventFilters>,
 ) -> laravel::Result<Redirect> {
     if !filters.any() {
-        laravel::abort!(422);
+        laravel::abort!(422, "Choose a filter before resending webhooks.");
     }
     // Only admins forward webhooks that failed their signature check, as with a single resend.
     if filters.status == Some(EventStatus::Rejected) {

@@ -12,10 +12,22 @@ use crate::models::{Role, User};
 #[validate(anyone)]
 pub struct NewAdmin {
     #[transform(lowercase)]
-    #[validate(required, email, max_length(255))]
+    #[validate(
+        required.message("Enter your email."),
+        email.message("Enter an email address, like you@example.com."),
+        max_length(255).message("Keep this under :max characters.")
+    )]
     email: String,
-    #[validate(required, password, confirmed)]
+    #[validate(
+        required.message("Enter a password."),
+        password.message("Use at least :min characters.")
+    )]
     password: Password,
+    #[validate(
+        required.message("Confirm your password."),
+        same(password).message("The two passwords don't match.")
+    )]
+    password_confirmation: Password,
 }
 
 pub async fn create() -> laravel::Result<Response> {

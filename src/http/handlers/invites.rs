@@ -14,8 +14,13 @@ use crate::models::{Invite, Role, TeamPolicy, User};
 #[validate(authorize(TeamPolicy::manage))]
 pub struct InviteForm {
     #[transform(lowercase)]
-    #[validate(required, email, max_length(255))]
+    #[validate(
+        required.message("Enter their email."),
+        email.message("Enter an email address, like you@example.com."),
+        max_length(255).message("Keep this under :max characters.")
+    )]
     pub email: String,
+    #[validate(invalid = "Choose admin or member.")]
     pub role: Option<Role>,
 }
 
@@ -31,7 +36,7 @@ pub async fn store(
         User::lock_team().await?;
 
         if !User::still_admin(me.id).await? {
-            laravel::abort!(403);
+            laravel::abort!(403, "{}", TeamPolicy::ADMINS_ONLY);
         }
         if User::query().filter(User::email.eq(&form.email)).exists().await? {
             invalid!(email => "They're already on the team.");

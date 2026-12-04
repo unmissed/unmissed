@@ -263,6 +263,8 @@ function RateFields({
 }) {
     const hasLimit = destination?.rate_limit != null;
     const [open, setOpen] = useState(hasLimit || Boolean(errors.rate_limit));
+    const [limit, setLimit] = useState(String(destination?.rate_limit ?? ''));
+    const webhooks = limit.trim() === '1' ? 'webhook' : 'webhooks';
 
     if (!open) {
         return (
@@ -285,7 +287,8 @@ function RateFields({
                     type="number"
                     min={1}
                     max={100000}
-                    defaultValue={destination?.rate_limit ?? ''}
+                    value={limit}
+                    onChange={(event) => setLimit(event.target.value)}
                     placeholder="10"
                     aria-label="Most webhooks"
                     className="block w-24 rounded-lg border border-ink/20 bg-white px-3 py-2 text-sm text-ink"
@@ -296,15 +299,18 @@ function RateFields({
                     aria-label="Per"
                     className="rounded-lg border border-ink/20 bg-white px-2 py-2 text-sm text-ink"
                 >
-                    <option value="second">webhooks per second</option>
-                    <option value="minute">webhooks per minute</option>
+                    <option value="second">{webhooks} per second</option>
+                    <option value="minute">{webhooks} per minute</option>
                 </select>
             </div>
             {errors.rate_limit && <FieldError message={errors.rate_limit} />}
             {!hasLimit && (
                 <button
                     type="button"
-                    onClick={() => setOpen(false)}
+                    onClick={() => {
+                        setLimit('');
+                        setOpen(false);
+                    }}
                     className="text-xs font-semibold text-ink/60 hover:text-ink"
                 >
                     Cancel, no limit

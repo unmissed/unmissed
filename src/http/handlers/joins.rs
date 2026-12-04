@@ -20,8 +20,16 @@ pub struct JoinToken {
 #[laravel::input]
 #[validate(anyone)]
 pub struct Join {
-    #[validate(required, password, confirmed)]
+    #[validate(
+        required.message("Enter a password."),
+        password.message("Use at least :min characters.")
+    )]
     password: Password,
+    #[validate(
+        required.message("Confirm your password."),
+        same(password).message("The two passwords don't match.")
+    )]
+    password_confirmation: Password,
 }
 
 pub fn link(token: &str) -> laravel::Result<String> {

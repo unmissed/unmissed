@@ -11,18 +11,28 @@ use crate::models::{Destination, FilterOn, RatePer, Source, TeamPolicy, User};
 #[laravel::input(fills = Destination)]
 #[validate(authorize(TeamPolicy::manage))]
 pub struct DestinationForm {
-    #[validate(required, url, max_length(2048))]
+    #[validate(
+        required.message("Enter a full URL, like https://your-app.com/webhooks."),
+        url.message("Enter a full URL, like https://your-app.com/webhooks."),
+        max_length(2048).message("Keep this under :max characters.")
+    )]
     pub url: String,
+    #[validate(invalid = "Choose the body or a header.")]
     pub filter_on: Option<FilterOn>,
     #[validate(
         required_with(filter_values).message("Enter the field to match on, like type."),
-        max_length(200)
+        max_length(200).message("Keep this under :max characters.")
     )]
     pub filter_field: Option<String>,
-    #[validate(max_length(2000))]
+    #[validate(max_length(2000).message("Keep this under :max characters."))]
     pub filter_values: Option<String>,
-    #[validate(min_value(1).message("Enter at least 1, or clear it for no limit."), max_value(100000))]
+    #[validate(
+        min_value(1).message("Enter at least 1, or clear it for no limit."),
+        max_value(100000).message("Enter 100,000 or less."),
+        invalid = "Enter a whole number, like 10."
+    )]
     pub rate_limit: Option<i32>,
+    #[validate(invalid = "Choose per second or per minute.")]
     pub rate_limit_per: Option<RatePer>,
 }
 
