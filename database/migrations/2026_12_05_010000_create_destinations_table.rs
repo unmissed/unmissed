@@ -41,6 +41,18 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         .await?;
 
     tx.schema()
+        .alter("deliveries", |table| {
+            table.index("destination_id");
+        })
+        .await?;
+
+    tx.schema()
+        .alter("delivery_attempts", |table| {
+            table.index("delivery_id");
+        })
+        .await?;
+
+    tx.schema()
         .alter("sources", |table| {
             table.drop_column("forward_url");
         })

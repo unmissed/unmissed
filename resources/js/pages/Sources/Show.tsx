@@ -90,7 +90,13 @@ export default function Show({ source, receiving_url, destinations, events, olde
                                             className="absolute inset-0"
                                             aria-label={`Webhook ${event.id}`}
                                         />
-                                        <StatusBadge status={event.status ?? 'rejected'} />
+                                        {event.status ? (
+                                            <StatusBadge status={event.status} />
+                                        ) : event.rejection ? (
+                                            <StatusBadge status="rejected" />
+                                        ) : (
+                                            <span className="text-xs text-ink/55">Not sent</span>
+                                        )}
                                     </td>
                                     <td className="px-5 py-3 text-ink" title={dateTime(event.created_at)}>
                                         {timeAgo(event.created_at)}

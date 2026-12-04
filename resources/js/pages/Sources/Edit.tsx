@@ -111,7 +111,13 @@ function DestinationRow({ destination, removable }: { destination: Destination; 
     }
 
     return (
-        <Form action={`/destinations/${destination.id}`} method="put" errorBag={bag} options={{ preserveScroll: true }}>
+        <Form
+            action={`/destinations/${destination.id}`}
+            method="put"
+            errorBag={bag}
+            options={{ preserveScroll: true }}
+            setDefaultsOnSuccess
+        >
             {({ errors, processing, isDirty }) => (
                 <>
                     <input type="hidden" name="_form" value={bag} />

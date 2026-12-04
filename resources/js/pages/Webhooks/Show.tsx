@@ -2,7 +2,7 @@ import { Form, Link, usePoll } from '@inertiajs/react';
 import { Button, Card, PageHeader, StatusBadge } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { bytes, dateTime, prettyBody, timeAgo } from '@/lib/format';
-import type { Delivery, DeliveryAttempt, DeliveryStatus, Source, Webhook } from '@/types';
+import type { Delivery, DeliveryAttempt, DeliveryStatus, Destination, Source, Webhook } from '@/types';
 
 interface Props {
     webhook: Webhook;
@@ -10,12 +10,13 @@ interface Props {
     headers: [string, string][];
     body: string | null;
     body_truncated: boolean;
+    destinations: Destination[];
     deliveries: Delivery[];
 }
 
 const statusRank: Record<DeliveryStatus, number> = { failed: 0, retrying: 1, pending: 2, delivered: 3 };
 
-export default function Show({ webhook, source, headers, body, body_truncated, deliveries }: Props) {
+export default function Show({ webhook, source, headers, body, body_truncated, destinations, deliveries }: Props) {
     const latestPerDestination = deliveries.filter(
         (delivery, index) =>
             deliveries.findIndex((other) => other.destination_id === delivery.destination_id) === index,
@@ -24,7 +25,12 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
     const active = latestPerDestination.some(
         (delivery) => delivery.status === 'pending' || delivery.status === 'retrying',
     );
-    const multiple = latestPerDestination.length > 1;
+    const multiple = destinations.length > 1;
+    const unsent = latest
+        ? destinations.filter(
+              (destination) => !deliveries.some((delivery) => delivery.destination_id === destination.id),
+          )
+        : [];
 
     function isFirst(delivery: Delivery, index: number) {
         return !deliveries.slice(index + 1).some((other) => other.destination_id === delivery.destination_id);
@@ -117,6 +123,35 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                                 )}
                             </Card>
                         )}
+                        {unsent.map((destination) => (
+                            <Card
+                                key={`unsent-${destination.id}`}
+                                className="flex items-center justify-between gap-3 px-4 py-3"
+                            >
+                                <div className="min-w-0">
+                                    <div className="truncate font-mono text-xs text-ink/60" title={destination.url}>
+                                        {destination.url}
+                                    </div>
+                                    <div className="text-sm text-ink/70">
+                                        Added after this webhook arrived. Not sent here yet.
+                                    </div>
+                                </div>
+                                <Form action={`/webhooks/${webhook.id}/resends`} method="post">
+                                    {({ processing }) => (
+                                        <>
+                                            <input type="hidden" name="destination_id" value={destination.id} />
+                                            <button
+                                                type="submit"
+                                                disabled={processing}
+                                                className="text-xs font-semibold text-kingfisher-deep hover:underline"
+                                            >
+                                                Send
+                                            </button>
+                                        </>
+                                    )}
+                                </Form>
+                            </Card>
+                        ))}
                         {deliveries.map((delivery, index) => (
                             <Card key={delivery.id} className="overflow-hidden">
                                 <div className="flex items-center justify-between gap-3 border-b border-ink/10 px-4 py-3">
@@ -202,7 +237,10 @@ function Stat({ label, value, title, mono }: { label: string; value: string; tit
 function DeliverySummary({ delivery }: { delivery: Delivery }) {
     const text = {
         pending: 'Sending to your app…',
-        retrying: `Your app didn't accept it. Trying again ${timeAgo(delivery.next_attempt_at)}.`,
+        retrying:
+            new Date(delivery.next_attempt_at) > new Date()
+                ? `Your app didn't accept it. Trying again ${timeAgo(delivery.next_attempt_at)}.`
+                : "Your app didn't accept it. Trying again shortly.",
         delivered: delivery.delivered_at
             ? `Your app accepted it ${timeAgo(delivery.delivered_at)}.`
             : 'Your app accepted it.',
