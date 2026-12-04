@@ -158,6 +158,28 @@ struct SourceSummary {
     destinations: Vec<String>,
     webhooks_count: i64,
     last_received_at: Option<Timestamp>,
+    health: Option<Health>,
+    signatures_unchecked: bool,
+}
+
+/// The worst thing happening to a source right now, so a struggling one stands out in the list.
+#[derive(Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+enum Health {
+    /// The app is down; `count` deliveries are waiting for it.
+    Down {
+        count: i64,
+    },
+    GaveUp {
+        count: i64,
+    },
+    Retrying {
+        count: i64,
+    },
+    Rejected {
+        count: i64,
+    },
+    Healthy,
 }
 
 #[derive(db::FromRow)]
@@ -165,6 +187,36 @@ struct SourceStats {
     source_id: i64,
     webhooks_count: i64,
     last_received_at: Option<Timestamp>,
+    waiting_count: i64,
+    retrying_count: i64,
+    gave_up_count: i64,
+    rejected_count: i64,
+}
+
+impl SourceStats {
+    fn health(&self, down: bool) -> Option<Health> {
+        Some(if down {
+            Health::Down {
+                count: self.waiting_count,
+            }
+        } else if self.gave_up_count > 0 {
+            Health::GaveUp {
+                count: self.gave_up_count,
+            }
+        } else if self.retrying_count > 0 {
+            Health::Retrying {
+                count: self.retrying_count,
+            }
+        } else if self.rejected_count > 0 {
+            Health::Rejected {
+                count: self.rejected_count,
+            }
+        } else if self.webhooks_count > 0 {
+            Health::Healthy
+        } else {
+            return None;
+        })
+    }
 }
 
 #[derive(Serialize, db::FromRow)]
@@ -188,31 +240,80 @@ struct EventRow {
 
 const EVENTS_PER_PAGE: i64 = 50;
 
+/// Every source's counts in one query, however many sources there are.
+async fn source_stats() -> laravel::Result<Vec<SourceStats>> {
+    let now = laravel::now().timestamp();
+    let day_ago = now.minus(24.hours());
+    let week_ago = now.minus((24 * 7).hours());
+
+    // Gave-up counts start from the few failed deliveries rather than a week of webhooks. A
+    // delivery is never due before its webhook arrived, so `next_attempt_at` bounds that scan.
+    let stats = db::query!(
+        "SELECT s.id AS source_id, received.webhooks_count, received.last_received_at,
+                COALESCE(waiting.waiting_count, 0) AS waiting_count,
+                COALESCE(waiting.retrying_count, 0) AS retrying_count,
+                COALESCE(gave_up.gave_up_count, 0) AS gave_up_count,
+                rejected.rejected_count
+         FROM sources s
+         CROSS JOIN LATERAL (
+             SELECT COUNT(*) AS webhooks_count, MAX(created_at) AS last_received_at
+             FROM webhooks WHERE source_id = s.id
+         ) received
+         CROSS JOIN LATERAL (
+             SELECT COUNT(*) AS rejected_count
+             FROM webhooks
+             WHERE source_id = s.id AND created_at >= {day_ago} AND rejection IS NOT NULL
+         ) rejected
+         LEFT JOIN (
+             SELECT dst.source_id,
+                    COUNT(*) AS waiting_count,
+                    COUNT(*) FILTER (WHERE d.status = 'retrying') AS retrying_count
+             FROM deliveries d
+             JOIN destinations dst ON dst.id = d.destination_id
+             WHERE d.status IN ('pending', 'retrying')
+             GROUP BY dst.source_id
+         ) waiting ON waiting.source_id = s.id
+         LEFT JOIN (
+             SELECT w.source_id, COUNT(DISTINCT w.id) AS gave_up_count
+             FROM deliveries d
+             JOIN webhooks w ON w.id = d.webhook_id
+             WHERE d.status = 'failed' AND d.next_attempt_at >= {week_ago} AND w.created_at >= {week_ago}
+               AND NOT EXISTS (
+                   SELECT 1 FROM deliveries newer
+                   WHERE newer.webhook_id = d.webhook_id AND newer.destination_id = d.destination_id
+                     AND newer.id > d.id
+               )
+             GROUP BY w.source_id
+         ) gave_up ON gave_up.source_id = s.id"
+    )
+    .select_as::<SourceStats>()
+    .await?;
+
+    Ok(stats)
+}
+
 #[laravel::auth::page(home)]
 pub async fn index() -> laravel::Result<Page> {
     let sources = Source::query().order_by(Source::name).get().await?;
     let destinations = Destination::query().order_by(Destination::id).get().await?;
-    let stats = db::query!(
-        "SELECT source_id, COUNT(*) AS webhooks_count, MAX(created_at) AS last_received_at
-         FROM webhooks GROUP BY source_id"
-    )
-    .select_as::<SourceStats>()
-    .await?;
+    let stats = source_stats().await?;
 
     let sources = sources
         .into_iter()
         .map(|source| {
             let stats = stats.iter().find(|stats| stats.source_id == source.id);
+            let destinations = destinations
+                .iter()
+                .filter(|destination| destination.source_id == source.id);
+            let down = destinations.clone().any(|destination| destination.alerted_at.is_some());
 
             Ok(SourceSummary {
                 receiving_url: route!(ingest::store, &source)?,
-                destinations: destinations
-                    .iter()
-                    .filter(|destination| destination.source_id == source.id)
-                    .map(|destination| destination.url.clone())
-                    .collect(),
+                destinations: destinations.map(|destination| destination.url.clone()).collect(),
                 webhooks_count: stats.map_or(0, |stats| stats.webhooks_count),
                 last_received_at: stats.and_then(|stats| stats.last_received_at),
+                health: stats.and_then(|stats| stats.health(down)),
+                signatures_unchecked: source.signatures_unchecked(),
                 source,
             })
         })
