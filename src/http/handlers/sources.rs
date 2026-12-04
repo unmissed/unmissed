@@ -53,16 +53,22 @@ impl SourceForm {
         self.dedupe_by == Some(DedupeBy::Id)
     }
 
-    fn signing_secret(&self, current: Option<&str>) -> laravel::Result<Option<String>> {
+    /// The sealed secret to store. Left blank, the saved one stays, even one this server can't
+    /// read, so it keeps rejecting webhooks until the secret is entered again.
+    fn sealed_secret(&self, saved: Option<String>) -> laravel::Result<Option<String>> {
         if self.signature_scheme.is_none() {
             return Ok(None);
         }
 
-        match (&self.signing_secret, current) {
-            (Some(secret), _) => Ok(Some(secret.clone())),
-            (None, Some(current)) => Ok(Some(current.to_owned())),
-            (None, None) => invalid!(signing_secret => "Enter the signing secret from the sender."),
+        match &self.signing_secret {
+            Some(secret) => Source::seal(secret).map(Some),
+            None => Ok(saved),
         }
+    }
+
+    /// A signature check is picked but its secret is left for later.
+    fn awaits_secret(&self) -> Option<SignatureScheme> {
+        self.signature_scheme.filter(|_| self.signing_secret.is_none())
     }
 }
 
@@ -201,7 +207,7 @@ pub async fn create(Authenticated(me): Authenticated<User>) -> laravel::Result<P
 
 pub async fn store(Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> {
     form.check_name(None).await?;
-    let signing_secret = form.signing_secret(None)?;
+    let signing_secret = form.sealed_secret(None)?;
     let Some(url) = form.forward_url.clone() else {
         invalid!(forward_url => "Enter where to forward webhooks.");
     };
@@ -209,7 +215,7 @@ pub async fn store(Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> 
     let source = db::transaction(async |_| {
         let source = create!(Source {
             token: Source::new_token(),
-            signing_secret: signing_secret.as_deref().map(Source::seal).transpose()?,
+            signing_secret: signing_secret.clone(),
             dedupe_on: form.dedupe_on.filter(|_| form.dedupes_by_id()),
             dedupe_field: form.dedupe_field.clone().filter(|_| form.dedupes_by_id()),
             ..&form
@@ -226,7 +232,16 @@ pub async fn store(Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> 
     })
     .await?;
 
-    inertia::flash("toast", "Source created. Point your provider at the receiving URL.")?;
+    match form.awaits_secret() {
+        Some(scheme) => inertia::flash(
+            "toast",
+            format!(
+                "Source created. Give {} the receiving URL, then paste its signing secret here.",
+                scheme.sender()
+            ),
+        )?,
+        None => inertia::flash("toast", "Source created. Point your provider at the receiving URL.")?,
+    }
 
     Ok(redirect!(show, &source))
 }
@@ -303,13 +318,14 @@ pub async fn show(source: Source, Query(filters): Query<EventFilters>) -> larave
     let destinations = source.destinations().await?;
     let paged = filters.before.is_some();
     let filtered = filters.any();
+    let signatures_unchecked = source.signatures_unchecked();
     let source_id = source.id;
     let matching_filters = filters.clone();
 
     Ok(inertia::render(
         "Sources/Show",
         props! {
-            source, receiving_url, destinations, events, older, paged, filtered, filters,
+            source, receiving_url, destinations, events, older, paged, filtered, filters, signatures_unchecked,
             matching => inertia::defer(async move || replays::matching(source_id, &matching_filters).await),
         },
     ))
@@ -335,18 +351,23 @@ pub async fn edit(Authenticated(me): Authenticated<User>, source: Source) -> lar
 
 pub async fn update(mut source: Source, Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> {
     form.check_name(Some(source.id)).await?;
-    let current = source.secret().readable();
-    let signing_secret = form.signing_secret(current.as_deref())?;
+    let signing_secret = form.sealed_secret(source.signing_secret.clone())?;
+    let secret_added =
+        form.signature_scheme.is_some() && form.signing_secret.is_some() && matches!(source.secret(), Secret::None);
 
     update!(source {
-        signing_secret: signing_secret.as_deref().map(Source::seal).transpose()?,
+        signing_secret,
         dedupe_on: form.dedupe_on.filter(|_| form.dedupes_by_id()),
         dedupe_field: form.dedupe_field.clone().filter(|_| form.dedupes_by_id()),
         ..&form
     })
     .await?;
 
-    inertia::flash("toast", "Source saved.")?;
+    if secret_added {
+        inertia::flash("toast", "Signing secret saved. Fake webhooks are now blocked.")?;
+    } else {
+        inertia::flash("toast", "Source saved.")?;
+    }
 
     Ok(redirect!(show, &source))
 }

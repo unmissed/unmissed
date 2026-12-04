@@ -1,6 +1,6 @@
 import { Deferred, Link, router, usePage, usePoll } from '@inertiajs/react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { retentionLabel } from '@/components/SourceForm';
+import { retentionLabel, senderName } from '@/components/SourceForm';
 import { Button, buttonClass, Card, CopyField, PageHeader, StatusBadge } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { bytes, dateTime, timeAgo } from '@/lib/format';
@@ -15,7 +15,29 @@ interface Props {
     paged: boolean;
     filtered: boolean;
     filters: EventFilters;
+    signatures_unchecked: boolean;
     matching?: number | null;
+}
+
+function UncheckedBanner({ source, admin }: { source: Source; admin: boolean }) {
+    const sender = senderName(source.signature_scheme);
+
+    return (
+        <div
+            role="alert"
+            className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-amber/15 px-4 py-3 text-sm text-amber-deep"
+        >
+            <p>
+                Signatures aren't checked yet, so a fake webhook would get through.{' '}
+                {admin ? `Paste ${sender}'s signing secret to block them.` : 'Ask an admin to add the signing secret.'}
+            </p>
+            {admin && (
+                <Link href={`/sources/${source.id}/edit`} className={buttonClass('secondary')}>
+                    Add signing secret
+                </Link>
+            )}
+        </div>
+    );
 }
 
 const MAX_REPLAY = 1000;
@@ -141,6 +163,7 @@ export default function Show({
     paged,
     filtered,
     filters,
+    signatures_unchecked,
     matching,
 }: Props) {
     usePoll(3000, { only: ['events', 'older'] });
@@ -162,6 +185,8 @@ export default function Show({
                     </Link>
                 )}
             </PageHeader>
+
+            {signatures_unchecked && <UncheckedBanner source={source} admin={admin} />}
 
             <Card className="mt-6 grid gap-5 p-5 md:grid-cols-2">
                 <div className="min-w-0">
