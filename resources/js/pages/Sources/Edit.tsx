@@ -83,7 +83,7 @@ export default function Edit({
                                 </div>
                                 {errors.url && <FieldError message={errors.url} />}
                                 <FilterFields scheme={source.signature_scheme} errors={errors} />
-                                <RateFields errors={errors} />
+                                <RateFields key={destinations.length} errors={errors} />
                             </>
                         )}
                     </Form>
@@ -260,13 +260,14 @@ function RateFields({
     return (
         <div className="mt-3 space-y-3 rounded-lg bg-paper/60 p-3">
             <div className="flex flex-wrap items-center gap-2 text-sm text-ink">
-                <span>At most</span>
+                <span>Up to</span>
                 <input
                     name="rate_limit"
                     type="number"
                     min={1}
                     max={100000}
-                    defaultValue={destination?.rate_limit ?? 10}
+                    defaultValue={destination?.rate_limit ?? ''}
+                    placeholder="10"
                     aria-label="Most webhooks"
                     className="block w-24 rounded-lg border border-ink/20 bg-white px-3 py-2 text-sm text-ink"
                 />
@@ -276,8 +277,8 @@ function RateFields({
                     aria-label="Per"
                     className="rounded-lg border border-ink/20 bg-white px-2 py-2 text-sm text-ink"
                 >
-                    <option value="second">a second</option>
-                    <option value="minute">a minute</option>
+                    <option value="second">webhooks per second</option>
+                    <option value="minute">webhooks per minute</option>
                 </select>
             </div>
             {errors.rate_limit && <FieldError message={errors.rate_limit} />}
@@ -291,8 +292,7 @@ function RateFields({
                 </button>
             )}
             <p className="text-xs text-ink/60">
-                Traffic spikes queue up here instead of overwhelming your app. Nothing is dropped. Clear the number for
-                no limit.
+                Extra webhooks wait their turn. None are dropped. Leave blank for no limit.
             </p>
         </div>
     );

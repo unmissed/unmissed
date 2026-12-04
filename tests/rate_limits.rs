@@ -120,3 +120,22 @@ async fn the_limit_is_set_on_the_destination_form(app: Application) -> laravel::
 
     Ok(())
 }
+
+#[laravel::test]
+async fn time_spent_waiting_does_not_use_up_the_retries(app: Application) -> laravel::Result<()> {
+    let _http = client::fake().with("app.test/*", 503);
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    limited(&source, 1, RatePer::Minute).await?;
+    receive(&source, 1).await?;
+
+    app.travel(80.hours());
+    assert_eq!(deliveries::work(10, 1).await?, 1);
+
+    let delivery = app::models::Delivery::query().first_or_fail().await?;
+    assert_eq!(delivery.status, app::models::DeliveryStatus::Retrying);
+
+    Ok(())
+}

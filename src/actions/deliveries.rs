@@ -127,8 +127,9 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
         return Ok(());
     }
 
-    let next_attempt_at = laravel::now().timestamp().plus(backoff(delivery.id, number).seconds());
-    let gives_up = next_attempt_at > delivery.created_at.plus(RETRY_WINDOW_HOURS.hours());
+    let now = laravel::now().timestamp();
+    let next_attempt_at = now.plus(backoff(delivery.id, number).seconds());
+    let gives_up = next_attempt_at > first_attempt_at(&delivery, now).await?.plus(RETRY_WINDOW_HOURS.hours());
 
     update!(delivery {
         status: if gives_up {
@@ -145,6 +146,17 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
     .await?;
 
     Ok(())
+}
+
+/// The retry window starts at the first try, so time spent queued behind a rate limit doesn't use it up...
+async fn first_attempt_at(delivery: &Delivery, now: Timestamp) -> laravel::Result<Timestamp> {
+    let first = DeliveryAttempt::query()
+        .filter(DeliveryAttempt::delivery_id.eq(delivery.id))
+        .order_by(DeliveryAttempt::id)
+        .value(DeliveryAttempt::created_at)
+        .await?;
+
+    Ok(first.unwrap_or(now))
 }
 
 /// Sends every due delivery once, returning how many were sent...

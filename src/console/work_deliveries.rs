@@ -16,7 +16,8 @@ pub async fn work_deliveries(
     console: &mut Console,
 ) -> laravel::Result<u8> {
     let shutdown = console.trap_shutdown()?;
-    let batch = concurrency as i64 * 2;
+    // Claim only what can be sent right away, so no lease runs down while waiting for a free slot...
+    let batch = concurrency as i64;
 
     console.info("Forwarding webhooks...");
 

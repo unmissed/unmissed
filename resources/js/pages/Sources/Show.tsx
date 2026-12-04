@@ -176,7 +176,8 @@ export default function Show({
                                 </div>
                                 {destination.rate_limit && (
                                     <div className="truncate text-xs text-ink/55">
-                                        At most {destination.rate_limit} a {destination.rate_limit_per ?? 'second'}
+                                        Up to {destination.rate_limit} webhooks per{' '}
+                                        {destination.rate_limit_per ?? 'second'}
                                     </div>
                                 )}
                                 {destination.filter_field && (
