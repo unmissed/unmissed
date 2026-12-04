@@ -9,7 +9,7 @@ use serde::Serialize;
 pub mod destinations;
 
 use crate::http::handlers::ingest;
-use crate::models::{DeliveryStatus, Destination, SignatureScheme, Source};
+use crate::models::{DedupeBy, DeliveryStatus, Destination, FilterOn, SignatureScheme, Source};
 
 #[laravel::input(fills = Source)]
 #[validate(authenticated)]
@@ -25,9 +25,20 @@ pub struct SourceForm {
     pub signing_secret: Option<String>,
     #[validate(required_if(signature_scheme, "hmac"), max_length(100), regex("^[A-Za-z0-9-]+$"))]
     pub signature_header: Option<String>,
+    pub dedupe_by: Option<DedupeBy>,
+    pub dedupe_on: Option<FilterOn>,
+    #[validate(
+        required_if(dedupe_by, "id").message("Enter where the event ID is, like id."),
+        max_length(200)
+    )]
+    pub dedupe_field: Option<String>,
 }
 
 impl SourceForm {
+    fn dedupes_by_id(&self) -> bool {
+        self.dedupe_by == Some(DedupeBy::Id)
+    }
+
     fn signing_secret(&self, current: Option<&str>) -> laravel::Result<Option<String>> {
         if self.signature_scheme.is_none() {
             return Ok(None);
@@ -71,6 +82,7 @@ struct EventRow {
     content_type: Option<String>,
     created_at: Timestamp,
     rejection: Option<String>,
+    duplicate_of: Option<i64>,
     status: Option<DeliveryStatus>,
     destinations_count: i64,
     delivered_count: i64,
@@ -128,6 +140,8 @@ pub async fn store(Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> 
         let source = create!(Source {
             token: Source::new_token(),
             signing_secret: signing_secret.clone(),
+            dedupe_on: form.dedupe_on.filter(|_| form.dedupes_by_id()),
+            dedupe_field: form.dedupe_field.clone().filter(|_| form.dedupes_by_id()),
             ..&form
         })
         .await?;
@@ -153,7 +167,7 @@ pub async fn show(source: Source, Query(filters): Query<EventFilters>) -> larave
 
     // The worst outcome across destinations leads, so one failing destination is never hidden...
     let mut events = db::query!(
-        "SELECT w.id, w.method, w.size, w.content_type, w.created_at, w.rejection,
+        "SELECT w.id, w.method, w.size, w.content_type, w.created_at, w.rejection, w.duplicate_of,
                 d.status, d.destinations_count, d.delivered_count, d.attempts_count,
                 d.next_attempt_at, d.last_status_code
          FROM webhooks w
@@ -210,7 +224,9 @@ pub async fn update(mut source: Source, Valid(form): Valid<SourceForm>) -> larav
 
     update!(source {
         signing_secret: signing_secret,
-        ..form
+        dedupe_on: form.dedupe_on.filter(|_| form.dedupes_by_id()),
+        dedupe_field: form.dedupe_field.clone().filter(|_| form.dedupes_by_id()),
+        ..&form
     })
     .await?;
 

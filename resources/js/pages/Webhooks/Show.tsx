@@ -27,7 +27,7 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
     );
     const multiple = destinations.length > 1;
     const unsent =
-        !webhook.rejection || latest
+        (!webhook.rejection && !webhook.duplicate_of) || latest
             ? destinations.filter(
                   (destination) => !deliveries.some((delivery) => delivery.destination_id === destination.id),
               )
@@ -128,6 +128,24 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                                 {!latest && (
                                     <p className="mt-1 text-ink/70">
                                         It wasn't sent to your app. If you trust it, forward it anyway.
+                                    </p>
+                                )}
+                            </Card>
+                        )}
+                        {webhook.duplicate_of && (
+                            <Card className="px-4 py-3 text-sm">
+                                <div className="font-semibold text-ink">
+                                    Duplicate of{' '}
+                                    <Link
+                                        href={`/webhooks/${webhook.duplicate_of}`}
+                                        className="text-kingfisher-deep hover:underline"
+                                    >
+                                        webhook #{webhook.duplicate_of}
+                                    </Link>
+                                </div>
+                                {!latest && (
+                                    <p className="mt-1 text-ink/70">
+                                        The sender sent it again, so it wasn't passed on twice.
                                     </p>
                                 )}
                             </Card>

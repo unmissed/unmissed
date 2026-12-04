@@ -109,6 +109,8 @@ export default function Show({ source, receiving_url, destinations, events, olde
                                             <StatusBadge status={event.status} />
                                         ) : event.rejection ? (
                                             <StatusBadge status="rejected" />
+                                        ) : event.duplicate_of ? (
+                                            <StatusBadge status="duplicate" />
                                         ) : (
                                             <span className="text-xs text-ink/55">Filtered out</span>
                                         )}
@@ -119,7 +121,11 @@ export default function Show({ source, receiving_url, destinations, events, olde
                                     <td className="hidden px-5 py-3 text-ink/70 sm:table-cell">{bytes(event.size)}</td>
                                     <td className="hidden px-5 py-3 text-ink/70 md:table-cell">
                                         {event.status === null ? (
-                                            <span className="text-ink/50">Not forwarded</span>
+                                            <span className="text-ink/50">
+                                                {event.duplicate_of
+                                                    ? `Duplicate of #${event.duplicate_of}`
+                                                    : 'Not forwarded'}
+                                            </span>
                                         ) : (
                                             <>
                                                 {event.attempts_count}

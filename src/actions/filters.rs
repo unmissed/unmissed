@@ -26,7 +26,7 @@ impl<'a> Event<'a> {
             .as_ref()
     }
 
-    fn value(&self, on: FilterOn, field: &str) -> Option<String> {
+    pub fn value(&self, on: FilterOn, field: &str) -> Option<String> {
         match on {
             FilterOn::Header => self
                 .headers

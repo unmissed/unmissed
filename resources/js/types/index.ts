@@ -8,6 +8,9 @@ export interface Source {
     token: string;
     signature_scheme: SignatureScheme | null;
     signature_header: string | null;
+    dedupe_by: 'content' | 'id' | null;
+    dedupe_on: FilterOn | null;
+    dedupe_field: string | null;
     created_at: string;
     updated_at: string;
 }
@@ -37,6 +40,7 @@ export interface EventRow {
     content_type: string | null;
     created_at: string;
     rejection: string | null;
+    duplicate_of: number | null;
     status: DeliveryStatus | null;
     destinations_count: number;
     delivered_count: number;
@@ -52,6 +56,7 @@ export interface Webhook {
     content_type: string | null;
     size: number;
     rejection: string | null;
+    duplicate_of: number | null;
     created_at: string;
 }
 

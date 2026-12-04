@@ -40,5 +40,9 @@ pub async fn store(source: Source, request: Request) -> laravel::Result<Response
             .into_response());
     }
 
+    if webhook.duplicate_of.is_some() {
+        return Ok(Json(serde_json::json!({ "received": true, "duplicate": true })).into_response());
+    }
+
     Ok(Json(serde_json::json!({ "received": true })).into_response())
 }

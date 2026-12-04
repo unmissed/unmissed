@@ -2,6 +2,7 @@ use laravel::inertia;
 use laravel::prelude::*;
 
 use crate::actions;
+use crate::actions::filters;
 use crate::http::handlers::webhooks;
 use crate::models::{Delivery, Destination, Source, Webhook};
 
@@ -20,7 +21,7 @@ pub async fn store(webhook: Webhook, Valid(form): Valid<ResendForm>) -> laravel:
         .filter(|destination| form.destination_id.is_none_or(|id| id == destination.id))
         .collect();
 
-    // Resending to all keeps to the destinations it already went to, so filters still apply...
+    // Resending to all keeps to the destinations it went to, or would go to, so filters still apply...
     if form.destination_id.is_none() {
         let sent_to: Vec<i64> = Delivery::query()
             .filter(Delivery::webhook_id.eq(webhook.id))
@@ -32,6 +33,16 @@ pub async fn store(webhook: Webhook, Valid(form): Valid<ResendForm>) -> laravel:
 
         if !sent_to.is_empty() {
             destinations.retain(|destination| sent_to.contains(&destination.id));
+        } else {
+            let headers = webhook.header_pairs();
+            let event = filters::Event::new(&headers, &webhook.body);
+
+            if destinations
+                .iter()
+                .any(|destination| filters::matches(destination, &event))
+            {
+                destinations.retain(|destination| filters::matches(destination, &event));
+            }
         }
     }
 

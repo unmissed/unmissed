@@ -1,7 +1,7 @@
 use laravel::db;
 use laravel::model::{create, update};
 
-use crate::actions::{filters, signatures};
+use crate::actions::{dedupe, filters, signatures};
 use crate::models::{Delivery, DeliveryStatus, Destination, Source, Webhook};
 
 pub async fn receive(
@@ -17,23 +17,30 @@ pub async fn receive(
         .find(|(name, _)| name == "content-type")
         .map(|(_, value)| value.clone());
     let size = body.len() as i64;
-    let targets: Vec<i64> = match rejection {
-        Some(_) => Vec::new(),
+    let (dedupe_key, targets) = match rejection {
+        Some(_) => (None, Vec::new()),
         None => {
             let event = filters::Event::new(&headers, &body);
+            let destinations = source.destinations().await?;
 
-            source
-                .destinations()
-                .await?
-                .iter()
-                .filter(|destination| filters::matches(destination, &event))
-                .map(|destination| destination.id)
-                .collect()
+            (
+                dedupe::key(source, &event, &body),
+                destinations
+                    .iter()
+                    .filter(|destination| filters::matches(destination, &event))
+                    .map(|destination| destination.id)
+                    .collect::<Vec<i64>>(),
+            )
         }
     };
     let headers = serde_json::to_value(&headers)?;
 
     db::transaction(async |_| {
+        let duplicate_of = match &dedupe_key {
+            Some(key) => dedupe::original(source, key).await?,
+            None => None,
+        };
+
         let webhook = create!(Webhook {
             source_id: source.id,
             method: method,
@@ -42,8 +49,14 @@ pub async fn receive(
             content_type: content_type.clone(),
             size: size,
             rejection: rejection,
+            dedupe_key: dedupe_key.clone(),
+            duplicate_of: duplicate_of,
         })
         .await?;
+
+        if webhook.duplicate_of.is_some() {
+            return Ok(webhook);
+        }
 
         for destination_id in &targets {
             create!(Delivery {
