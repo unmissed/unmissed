@@ -1,5 +1,5 @@
 use app::actions::hookdeck::{self, Connection};
-use app::models::{DedupeBy, Destination, FilterOn, RatePer, SignatureScheme, Source};
+use app::models::{Destination, FilterOn, RatePer, SignatureScheme, Source};
 use laravel::http::client;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
@@ -15,7 +15,7 @@ fn connections() -> Value {
             },
             "rules": [
                 { "type": "filter", "body": { "type": { "$startsWith": "invoice." } } },
-                { "type": "deduplicate", "include_fields": ["body.id"], "window": 300 }
+                { "type": "deduplicate", "include_fields": ["body.id"], "window": 300000 }
             ]
         },
         {
@@ -40,7 +40,7 @@ fn connections() -> Value {
                 "name": "ci", "type": "HTTP",
                 "config": { "url": "https://ci.test/github", "delivery_policy": { "rate": 5, "period": "second" } }
             },
-            "rules": [{ "type": "filter", "headers": { "x-github-event": ["push", "pull_request"] } }]
+            "rules": [{ "type": "filter", "headers": { "x-github-event": "push" } }]
         }
     ])
 }
@@ -62,8 +62,12 @@ fn fake_hookdeck() -> client::HttpFake {
             client::response().json(json!({ "models": connections(), "pagination": { "next": null } })),
         )
         .with(
-            "api.hookdeck.com/2026-09-01/sources*",
-            client::response().json(json!({ "models": sources(), "pagination": { "next": null } })),
+            "api.hookdeck.com/2026-09-01/sources/src_1*",
+            client::response().json(&sources()[0]),
+        )
+        .with(
+            "api.hookdeck.com/2026-09-01/sources/src_2*",
+            client::response().json(&sources()[1]),
         )
 }
 
@@ -86,9 +90,12 @@ async fn connections_become_sources_with_their_settings(_app: Application) -> la
 
     assert_eq!(stripe.signature_scheme, Some(SignatureScheme::Stripe));
     assert_eq!(stripe.signing_secret.as_deref(), Some("whsec_test"));
-    assert_eq!(
-        stripe.dedupe,
-        Some((DedupeBy::Id, Some(FilterOn::Body), Some("id".to_owned())))
+    assert!(
+        stripe
+            .notes
+            .iter()
+            .any(|note| note.contains("dropped duplicates by body.id within 300s")),
+        "duplicate checks aren't guessed at, only described"
     );
     assert_eq!(stripe.destinations.len(), 2);
     assert_eq!(
@@ -110,7 +117,7 @@ async fn connections_become_sources_with_their_settings(_app: Application) -> la
         stripe
             .notes
             .iter()
-            .any(|note| note.contains("stripe-app's filter is too complex"))
+            .any(|note| note.contains("stripe-app's filter couldn't be imported"))
     );
     assert!(stripe.notes.iter().any(|note| note.contains("transformation")));
 
@@ -119,11 +126,7 @@ async fn connections_become_sources_with_their_settings(_app: Application) -> la
     assert_eq!(github.destinations.len(), 1);
     assert_eq!(
         github.destinations[0].filter,
-        Some((
-            FilterOn::Header,
-            "x-github-event".to_owned(),
-            "push\npull_request".to_owned()
-        ))
+        Some((FilterOn::Header, "x-github-event".to_owned(), "push".to_owned()))
     );
     assert_eq!(github.destinations[0].rate_limit, Some((5, RatePer::Second)));
     assert!(github.notes.iter().any(|note| note.contains("Skipped github-cli")));
@@ -142,7 +145,9 @@ async fn the_import_command_creates_sources_once(app: Application) -> laravel::R
         .assert_error_output_contains("Imported 2 sources.");
 
     http.assert_sent(|request| {
-        request.url().starts_with("https://api.hookdeck.com/2026-09-01/sources")
+        request
+            .url()
+            .starts_with("https://api.hookdeck.com/2026-09-01/sources/src_1")
             && request.url().contains("include=config.auth")
             && request.header("authorization") == Some("Bearer hk_test")
     });
@@ -180,8 +185,12 @@ async fn a_dry_run_reads_every_page_and_creates_nothing(app: Application) -> lar
                 .push(client::response().json(json!({ "models": rest, "pagination": { "next": null } }))),
         )
         .with(
-            "api.hookdeck.com/2026-09-01/sources*",
-            client::response().json(json!({ "models": sources(), "pagination": {} })),
+            "api.hookdeck.com/2026-09-01/sources/src_1*",
+            client::response().json(&sources()[0]),
+        )
+        .with(
+            "api.hookdeck.com/2026-09-01/sources/src_2*",
+            client::response().json(&sources()[1]),
         );
 
     app.command("import hookdeck --api-key hk_test --dry-run")
@@ -203,6 +212,69 @@ async fn a_bad_api_key_is_explained(app: Application) -> laravel::Result<()> {
         .await
         .assert_failed()
         .assert_error_output_contains("Hookdeck didn't accept that API key");
+
+    Ok(())
+}
+
+fn connection(rules: Value, destination: Value, source_config: Value) -> Connection {
+    serde_json::from_value(json!({
+        "name": "orders",
+        "source": { "id": "src_9", "name": "Shop", "type": "WEBHOOK", "authenticated": true, "config": source_config },
+        "destination": { "name": "app", "type": "HTTP", "config": destination },
+        "rules": rules
+    }))
+    .unwrap()
+}
+
+#[laravel::test]
+async fn anything_that_would_change_behaviour_is_left_out_and_explained(_app: Application) -> laravel::Result<()> {
+    let url = json!({ "url": "https://shop.test/hooks" });
+    let filter_of = |condition: Value| {
+        let rules = json!([{ "type": "filter", "body": condition }]);
+        hookdeck::plan(&[connection(rules, url.clone(), json!({}))])[0].destinations[0]
+            .filter
+            .clone()
+    };
+
+    assert_eq!(filter_of(json!({ "kind": { "$eq": "paid" } })).unwrap().2, "paid");
+    assert_eq!(
+        filter_of(json!({ "kind": { "$endsWith": ".paid" } })).unwrap().2,
+        "*.paid"
+    );
+    for condition in [
+        json!({ "tags": ["vip", "rush"] }),
+        json!({ "kind": { "$in": ["paid", "refunded"] } }),
+        json!({ "kind": { "$neq": "test" } }),
+        json!({ "kind": "!test" }),
+        json!({ "kind": " paid" }),
+        json!({ "kind": "" }),
+        json!({ "data.kind": "paid" }),
+    ] {
+        assert_eq!(filter_of(condition.clone()), None, "{condition}");
+    }
+
+    let plan = &hookdeck::plan(&[connection(
+        Value::Null,
+        json!({
+            "url": "https://shop.test/hooks",
+            "auth_type": "BEARER_TOKEN",
+            "http_method": "PUT",
+            "delivery_policy": { "rate": 2, "period": "second", "groups": ["body.shop_id"] }
+        }),
+        json!({ "auth_type": "HMAC", "auth": { "encoding": "base64url", "webhook_secret_key": "s" } }),
+    )])[0];
+    assert_eq!(plan.destinations.len(), 1, "rules can be null");
+    assert_eq!(plan.signature_scheme, None);
+    for expected in ["HMAC signatures", "bearer token credentials", "as PUT", "per group"] {
+        assert!(
+            plan.notes.iter().any(|note| note.contains(expected)),
+            "{expected}: {:?}",
+            plan.notes
+        );
+    }
+
+    let unknown_auth = &hookdeck::plan(&[connection(json!([]), url.clone(), json!({}))])[0];
+    assert!(unknown_auth.notes.iter().any(|note| note.contains("can't be imported")));
 
     Ok(())
 }

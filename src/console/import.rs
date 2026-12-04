@@ -79,10 +79,13 @@ pub async fn import(
         rows.push([source.name.clone(), route!(ingest::store, source)?, notes.join("\n")]);
     }
     console.table(["Source", "New receiving URL", "Notes"], rows);
-    console.success(format!("Imported {} sources.", created.len()));
+    console.success(match created.len() {
+        1 => "Imported 1 source.".to_owned(),
+        count => format!("Imported {count} sources."),
+    });
     console.note(
         "Next",
-        "Point each sender at its new receiving URL. Until you do, webhooks keep going to Hookdeck, so nothing is lost while you switch.",
+        "Point each sender at its new receiving URL. Until you do, webhooks keep going to Hookdeck, so nothing is lost while you switch. If your app checks Hookdeck's own signature (x-hookdeck-signature), turn that check off: Unmissed doesn't send it.",
     );
 
     Ok(0)

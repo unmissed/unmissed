@@ -8,7 +8,7 @@ use laravel::model::create;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::models::{DedupeBy, Destination, FilterOn, RatePer, SignatureScheme, Source};
+use crate::models::{Destination, FilterOn, RatePer, SignatureScheme, Source};
 
 const API: &str = "https://api.hookdeck.com/2026-09-01";
 
@@ -19,7 +19,7 @@ pub struct Connection {
     pub source: HookdeckSource,
     pub destination: HookdeckDestination,
     #[serde(default)]
-    pub rules: Vec<Value>,
+    pub rules: Option<Vec<Value>>,
     #[serde(default)]
     pub disabled_at: Option<String>,
     #[serde(default)]
@@ -30,6 +30,8 @@ pub struct Connection {
 pub struct HookdeckSource {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub authenticated: bool,
     #[serde(default, rename = "type")]
     pub kind: Option<String>,
     #[serde(default)]
@@ -62,12 +64,22 @@ struct Pagination {
 /// shares them.
 pub async fn fetch(api_key: &str) -> laravel::Result<Vec<Connection>> {
     let mut connections: Vec<Connection> = list(api_key, "connections", &[]).await?;
-    let sources: Vec<HookdeckSource> = list(api_key, "sources", &[("include", "config.auth")]).await?;
+    let mut configs: BTreeMap<String, HookdeckSource> = BTreeMap::new();
 
     for connection in &mut connections {
-        if let Some(source) = sources.iter().find(|source| source.id == connection.source.id) {
-            connection.source.config = source.config.clone();
+        let id = connection.source.id.clone();
+        if !configs.contains_key(&id) {
+            // Only a single source comes back with its signing secret...
+            let response = client::get(format!("{API}/sources/{id}"))
+                .token(api_key)
+                .query(vec![("include", "config.auth")])
+                .await?;
+            let source: HookdeckSource = response.ensure_successful()?.json()?;
+            configs.insert(id.clone(), source);
         }
+        let source = &configs[&id];
+        connection.source.config = source.config.clone();
+        connection.source.authenticated = source.authenticated;
     }
 
     Ok(connections)
@@ -115,7 +127,6 @@ pub struct SourcePlan {
     pub signature_scheme: Option<SignatureScheme>,
     pub signing_secret: Option<String>,
     pub signature_header: Option<String>,
-    pub dedupe: Option<(DedupeBy, Option<FilterOn>, Option<String>)>,
     pub destinations: Vec<DestinationPlan>,
     pub notes: Vec<String>,
 }
@@ -167,22 +178,31 @@ pub fn plan(connections: &[Connection]) -> Vec<SourcePlan> {
             rate_limit: rate_limit(&connection.destination.config, &label, &mut source.notes),
             ..Default::default()
         };
+        destination_notes(&connection.destination.config, &label, &mut source.notes);
 
-        for rule in &connection.rules {
-            match rule["type"].as_str().unwrap_or_default() {
-                "filter" => match filter(rule) {
-                    Some(filter) => destination.filter = Some(filter),
-                    None => source.notes.push(format!(
-                        "{label}'s filter is too complex to import, so it gets every webhook. Set its filter by hand."
-                    )),
-                },
-                "deduplicate" => match (dedupe(rule), &source.dedupe) {
-                    (Some(found), None) => source.dedupe = Some(found),
-                    (Some(found), Some(existing)) if &found == existing => {}
-                    _ => source
-                        .notes
-                        .push(format!("{label}'s deduplication couldn't be imported. Set it on the source by hand.")),
-                },
+        let rules = connection.rules.as_deref().unwrap_or_default();
+        let kind_of = |rule: &Value| rule["type"].as_str().unwrap_or_default().to_owned();
+        let filters: Vec<&Value> = rules.iter().filter(|rule| kind_of(rule) == "filter").collect();
+        let transformed = rules.iter().any(|rule| kind_of(rule) == "transform");
+
+        match filters.as_slice() {
+            [] => {}
+            // A transformation can run before the filter, so the filter may match fields the
+            // original webhook doesn't have...
+            [rule] if !transformed => match filter(rule) {
+                Some(filter) => destination.filter = Some(filter),
+                None => source.notes.push(format!(
+                    "{label}'s filter is too complex to import, so it gets every webhook. Set its filter by hand."
+                )),
+            },
+            _ => source.notes.push(format!(
+                "{label}'s filter couldn't be imported, so it gets every webhook. Set its filter by hand."
+            )),
+        }
+
+        for rule in rules {
+            match kind_of(rule).as_str() {
+                "deduplicate" => source.notes.push(dedupe_note(rule, &label)),
                 "transform" => source.notes.push(format!(
                     "{label} had a transformation. Webhooks are sent as received here, so update your app if it relied on it."
                 )),
@@ -214,7 +234,12 @@ fn source_plan(source: &HookdeckSource) -> SourcePlan {
         "SHOPIFY" => Some(SignatureScheme::Shopify),
         "SLACK" => Some(SignatureScheme::Slack),
         "STANDARD_WEBHOOKS" | "SVIX" | "CLERK" | "RESEND" => Some(SignatureScheme::StandardWebhooks),
-        "HMAC" if auth["algorithm"].as_str().unwrap_or("sha256") == "sha256" => Some(SignatureScheme::Hmac),
+        "HMAC"
+            if auth["algorithm"].as_str().unwrap_or("sha256") == "sha256"
+                && matches!(auth["encoding"].as_str().unwrap_or("base64"), "base64" | "hex") =>
+        {
+            Some(SignatureScheme::Hmac)
+        }
         "WEBHOOK" | "HTTP" | "HOOKDECK_SIGNATURE" => None,
         _ if auth.is_null() || auth.as_object().is_some_and(|auth| auth.is_empty()) => None,
         other => {
@@ -236,6 +261,10 @@ fn source_plan(source: &HookdeckSource) -> SourcePlan {
         }
         (Some(_), None) => plan.notes.push(
             "Hookdeck didn't share the signing secret, so signatures aren't checked yet. Add the secret on the source."
+                .to_owned(),
+        ),
+        (None, _) if source.authenticated && plan.notes.is_empty() => plan.notes.push(
+            "Hookdeck checked this source's signatures in a way that can't be imported. Pick a signature check on the source by hand."
                 .to_owned(),
         ),
         (None, _) => {}
@@ -284,27 +313,23 @@ fn filter(rule: &Value) -> Option<(FilterOn, String, String)> {
     };
 
     let (field, leaf) = single_path(condition)?;
-    let values = match leaf {
+    // Arrays and $in mean "contains" in Hookdeck, and Unmissed has no negative match, so only
+    // exact, prefix and suffix matches carry over unchanged.
+    let value = match leaf {
         Value::Object(operator) if operator.len() == 1 => {
             let (name, value) = operator.iter().next()?;
-            match (name.as_str(), value) {
-                ("$eq", value) => vec![plain(value)?],
-                ("$neq", value) => vec![format!("!{}", plain(value)?)],
-                ("$in", Value::Array(items)) => items.iter().map(plain).collect::<Option<_>>()?,
-                ("$nin", Value::Array(items)) => items
-                    .iter()
-                    .map(|item| Some(format!("!{}", plain(item)?)))
-                    .collect::<Option<_>>()?,
-                ("$startsWith", prefix) => vec![format!("{}*", plain(prefix)?)],
-                ("$endsWith", suffix) => vec![format!("*{}", plain(suffix)?)],
+            match name.as_str() {
+                "$eq" => plain(value)?,
+                "$startsWith" => format!("{}*", plain(value)?),
+                "$endsWith" => format!("*{}", plain(value)?),
                 _ => return None,
             }
         }
-        Value::Array(items) => items.iter().map(plain).collect::<Option<_>>()?,
-        value => vec![plain(value)?],
+        Value::Object(_) | Value::Array(_) => return None,
+        value => plain(value)?,
     };
 
-    Some((on, field, values.join("\n")))
+    Some((on, field, value))
 }
 
 /// Follows nested objects that each have one plain key, like {"data": {"type": ...}} → "data.type".
@@ -317,6 +342,9 @@ fn single_path(condition: &Value) -> Option<(String, &Value)> {
             Some(entry) if map.len() == 1 && !entry.0.starts_with('$') => entry,
             _ => break,
         };
+        if key.contains('.') {
+            return None;
+        }
         path.push(key.as_str());
         current = value;
     }
@@ -333,53 +361,67 @@ fn plain(value: &Value) -> Option<String> {
         _ => return None,
     };
 
-    (!text.contains(['*', ',', '\n'])).then_some(text)
+    let usable = !text.is_empty() && text.trim() == text && !text.starts_with('!') && !text.contains(['*', ',', '\n']);
+    usable.then_some(text)
 }
 
-fn dedupe(rule: &Value) -> Option<(DedupeBy, Option<FilterOn>, Option<String>)> {
-    let include = rule["include_fields"].as_array().map(Vec::as_slice).unwrap_or_default();
-    let exclude = rule["exclude_fields"].as_array().map(Vec::as_slice).unwrap_or_default();
+fn dedupe_note(rule: &Value, label: &str) -> String {
+    let fields = |key: &str| {
+        rule[key]
+            .as_array()
+            .map(|fields| fields.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
+            .filter(|fields| !fields.is_empty())
+    };
+    let by = match (fields("include_fields"), fields("exclude_fields")) {
+        (Some(fields), _) => format!(" by {fields}"),
+        (None, Some(fields)) => format!(" ignoring {fields}"),
+        (None, None) => String::new(),
+    };
+    let window = rule["window"]
+        .as_i64()
+        .map(|ms| format!(" within {}s", ms / 1000))
+        .unwrap_or_default();
 
-    match (include, exclude) {
-        ([], []) => Some((DedupeBy::Content, None, None)),
-        ([field], []) => {
-            let field = field.as_str()?;
-            if let Some(path) = field.strip_prefix("body.") {
-                Some((DedupeBy::Id, Some(FilterOn::Body), Some(path.to_owned())))
-            } else {
-                field
-                    .strip_prefix("headers.")
-                    .map(|name| (DedupeBy::Id, Some(FilterOn::Header), Some(name.to_owned())))
-            }
-        }
-        _ => None,
+    format!("{label} dropped duplicates{by}{window}. Set duplicate checks on the source by hand.")
+}
+
+fn destination_notes(config: &Value, label: &str, notes: &mut Vec<String>) {
+    match config["auth_type"].as_str() {
+        None | Some("HOOKDECK_SIGNATURE") => {}
+        Some(other) => notes.push(format!(
+            "Hookdeck sent {label} {} credentials. Unmissed doesn't, so it will reject webhooks until your app stops requiring them.",
+            other.to_lowercase().replace('_', " ")
+        )),
+    }
+    if let Some(method) = config["http_method"].as_str() {
+        notes.push(format!(
+            "Hookdeck sent {label} every webhook as {method}. Unmissed keeps the method each webhook arrived with."
+        ));
+    }
+    if !config["delivery_policy"]["groups"].is_null() {
+        notes.push(format!(
+            "{label} limited webhooks per group in Hookdeck. Here the limit covers the whole destination."
+        ));
     }
 }
 
 /// Creates the planned sources, skipping any whose name is already taken. Returns each new source
 /// with its notes...
 pub async fn apply(plans: Vec<SourcePlan>) -> laravel::Result<Vec<(Source, Vec<String>)>> {
-    let mut created = Vec::new();
+    db::transaction(async |_| {
+        let mut created = Vec::new();
 
-    for plan in plans {
-        if Source::query().filter(Source::name.eq(&plan.name)).exists().await? {
-            continue;
-        }
+        for plan in plans {
+            if Source::query().filter(Source::name.eq(&plan.name)).exists().await? {
+                continue;
+            }
 
-        let source = db::transaction(async |_| {
-            let (dedupe_by, dedupe_on, dedupe_field) = match plan.dedupe.clone() {
-                Some((by, on, field)) => (Some(by), on, field),
-                None => (None, None, None),
-            };
             let source = create!(Source {
                 name: &plan.name,
                 token: Source::new_token(),
                 signature_scheme: plan.signature_scheme,
                 signing_secret: plan.signing_secret.clone(),
                 signature_header: plan.signature_header.clone(),
-                dedupe_by: dedupe_by,
-                dedupe_on: dedupe_on,
-                dedupe_field: dedupe_field,
             })
             .await?;
 
@@ -400,12 +442,10 @@ pub async fn apply(plans: Vec<SourcePlan>) -> laravel::Result<Vec<(Source, Vec<S
                 .await?;
             }
 
-            Ok(source)
-        })
-        .await?;
+            created.push((source, plan.notes));
+        }
 
-        created.push((source, plan.notes));
-    }
-
-    Ok(created)
+        Ok(created)
+    })
+    .await
 }

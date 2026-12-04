@@ -73,14 +73,15 @@ You get webhooks received per source (accepted, rejected or duplicate), send att
 
 ### Coming from Hookdeck
 
-Bring your sources and destinations over in one command. Signing secrets, simple filters, rate limits and deduplication come with them:
+Bring your sources and destinations over in one command. Signing secrets, simple filters and rate limits come with them:
 
 ```sh
-docker compose run --rm app import hookdeck --api-key <key> --dry-run   # see the plan first
-docker compose run --rm app import hookdeck --api-key <key>
+export HOOKDECK_API_KEY=...   # Project settings → Secrets in Hookdeck
+docker compose run --rm -e HOOKDECK_API_KEY app import hookdeck --dry-run   # see the plan first
+docker compose run --rm -e HOOKDECK_API_KEY app import hookdeck
 ```
 
-It prints each source's new receiving URL, and anything it couldn't bring over, like transformations. Point each sender at its new URL when you're ready. Until then, webhooks keep going to Hookdeck, so nothing is lost while you switch.
+It prints each source's new receiving URL, and anything it couldn't bring over, like transformations. Point each sender at its new URL when you're ready. Until then, webhooks keep going to Hookdeck, so nothing is lost while you switch. If your app checks Hookdeck's own signature header, turn that check off: Unmissed doesn't send it.
 
 ## In your app
 
