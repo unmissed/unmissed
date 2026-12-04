@@ -1,4 +1,4 @@
-use laravel::auth::{Authenticatable, RememberToken, policy};
+use laravel::auth::{Access, Authenticatable, RememberToken, policy};
 use laravel::db;
 use laravel::hash::PasswordHash;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
@@ -65,11 +65,20 @@ impl User {
 
 pub struct TeamPolicy;
 
+impl TeamPolicy {
+    /// What a member sees when they try something only admins can do.
+    pub const ADMINS_ONLY: &str = "Only admins can do that. Ask an admin on your team.";
+}
+
 #[policy]
 impl TeamPolicy {
     /// Sources, destinations, alerts and the team itself.
-    pub fn manage(user: &User) -> bool {
-        user.role == Role::Admin
+    pub fn manage(user: &User) -> Access {
+        if user.role == Role::Admin {
+            Access::allow()
+        } else {
+            Access::deny(Self::ADMINS_ONLY)
+        }
     }
 }
 

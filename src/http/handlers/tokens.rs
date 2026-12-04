@@ -7,7 +7,10 @@ use crate::models::{ApiToken, Source, User};
 #[laravel::input]
 #[validate(authenticated)]
 pub struct TokenForm {
-    #[validate(required, max_length(100))]
+    #[validate(
+        required.message("Enter a name."),
+        max_length(100).message("Keep this under :max characters.")
+    )]
     pub name: String,
 }
 

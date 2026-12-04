@@ -9,10 +9,18 @@ use crate::models::User;
 #[laravel::input]
 #[validate(authenticated)]
 pub struct UpdatePassword {
-    #[validate(required, current_password)]
+    #[validate(
+        required.message("Enter your current password."),
+        current_password.message("That's not your current password.")
+    )]
     current_password: Password,
-    #[validate(required, password, confirmed)]
+    #[validate(
+        required.message("Enter a new password."),
+        password.message("Use at least :min characters.")
+    )]
     password: Password,
+    #[validate(same(password).message("The two passwords don't match."))]
+    password_confirmation: Password,
 }
 
 pub async fn edit() -> Page {

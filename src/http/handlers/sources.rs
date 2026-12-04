@@ -17,25 +17,39 @@ use crate::models::{
 #[laravel::input(fills = Source)]
 #[validate(authorize(TeamPolicy::manage))]
 pub struct SourceForm {
-    #[validate(required, max_length(255))]
+    #[validate(
+        required.message("Enter a name."),
+        max_length(255).message("Keep this under :max characters.")
+    )]
     pub name: String,
     #[fill(skip)]
-    #[validate(url, max_length(2048))]
+    #[validate(url.message("Enter a full URL, like https://your-app.com/webhooks."), max_length(2048).message("Keep this under :max characters."))]
     pub forward_url: Option<String>,
+    #[validate(invalid = "Choose a sender from the list.")]
     pub signature_scheme: Option<SignatureScheme>,
     #[fill(skip)]
-    #[validate(max_length(1000))]
+    #[validate(max_length(1000).message("Keep this under :max characters."))]
     pub signing_secret: Option<String>,
-    #[validate(required_if(signature_scheme, "hmac"), max_length(100), regex("^[A-Za-z0-9-]+$"))]
+    #[validate(
+        required_if(signature_scheme, "hmac").message("Enter a signature header, like X-Signature."),
+        max_length(100).message("Keep this under :max characters."),
+        regex("^[A-Za-z0-9-]+$").message("Use letters, numbers and dashes, like X-Signature.")
+    )]
     pub signature_header: Option<String>,
+    #[validate(invalid = "Choose how to drop copies.")]
     pub dedupe_by: Option<DedupeBy>,
+    #[validate(invalid = "Choose the body or a header.")]
     pub dedupe_on: Option<FilterOn>,
     #[validate(
         required_if(dedupe_by, "id").message("Enter where the event ID is, like id."),
-        max_length(200)
+        max_length(200).message("Keep this under :max characters.")
     )]
     pub dedupe_field: Option<String>,
-    #[validate(min_value(7).message("Keep webhooks for at least 7 days, or forever."), max_value(3650))]
+    #[validate(
+        min_value(7).message("Keep webhooks for at least 7 days, or forever."),
+        max_value(3650).message("Keep webhooks for up to 3650 days, or forever."),
+        invalid = "Enter a number of days, like 30."
+    )]
     pub retention_days: Option<i32>,
 }
 
@@ -183,6 +197,13 @@ enum Health {
         count: i64,
     },
     Healthy,
+}
+
+#[derive(Serialize)]
+struct DestinationSummary {
+    #[serde(flatten)]
+    destination: Destination,
+    rate: Option<String>,
 }
 
 #[derive(db::FromRow)]
@@ -448,7 +469,15 @@ pub async fn show(source: Source, Query(filters): Query<EventFilters>) -> larave
     };
 
     let receiving_url = route!(ingest::store, &source)?;
-    let destinations = source.destinations().await?;
+    let destinations: Vec<_> = source
+        .destinations()
+        .await?
+        .into_iter()
+        .map(|destination| DestinationSummary {
+            rate: destination.rate(),
+            destination,
+        })
+        .collect();
     let paged = filters.before.is_some();
     let filtered = filters.any();
     let signatures_unchecked = source.signatures_unchecked();

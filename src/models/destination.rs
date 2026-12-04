@@ -35,3 +35,17 @@ pub struct Destination {
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
+
+impl Destination {
+    /// The rate limit in words, like "Up to 1 webhook per second".
+    pub fn rate(&self) -> Option<String> {
+        let limit = self.rate_limit?;
+        let webhooks = if limit == 1 { "webhook" } else { "webhooks" };
+        let per = match self.rate_limit_per.unwrap_or(RatePer::Second) {
+            RatePer::Second => "second",
+            RatePer::Minute => "minute",
+        };
+
+        Some(format!("Up to {limit} {webhooks} per {per}"))
+    }
+}

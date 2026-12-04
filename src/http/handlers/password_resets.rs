@@ -3,16 +3,20 @@ use laravel::hash::Password;
 use laravel::inertia::{self, Page, props};
 use laravel::mail::{self, Message};
 use laravel::prelude::*;
+use laravel::validation::{InvalidInput, invalid};
 
 use crate::actions::{self, links};
-use crate::http::handlers::sources;
+use crate::http::handlers::{password, sources};
 use crate::models::User;
 
 #[laravel::input]
 #[validate(anyone)]
 pub struct ForgotPassword {
     #[transform(lowercase)]
-    #[validate(required, email)]
+    #[validate(
+        required.message("Enter your email."),
+        email.message("Enter an email address, like you@example.com.")
+    )]
     email: String,
 }
 
@@ -29,8 +33,13 @@ pub struct ResetLink {
 #[laravel::input]
 #[validate(anyone)]
 pub struct NewPassword {
-    #[validate(required, password, confirmed)]
+    #[validate(
+        required.message("Enter a new password."),
+        password.message("Use at least :min characters.")
+    )]
     password: Password,
+    #[validate(same(password).message("The two passwords don't match."))]
+    password_confirmation: Password,
 }
 
 /// A reset link for `email`, which must be the address the token was made for.
@@ -65,11 +74,22 @@ pub async fn store(passwords: Passwords<User>, Valid(form): Valid<ForgotPassword
     Ok(redirect!(create).with("status", "If that email is on the team, a reset link is on its way."))
 }
 
-pub async fn edit(passwords: Passwords<User>, Query(link): Query<ResetLink>) -> laravel::Result<Page> {
+/// Signed in already, there's nothing to reset: the Password page changes it. The link is left
+/// unused, so it still works after signing out.
+pub async fn edit(
+    passwords: Passwords<User>,
+    auth: Auth<User>,
+    Query(link): Query<ResetLink>,
+) -> laravel::Result<Response> {
+    if auth.check().await? {
+        inertia::flash("toast", "You're already signed in. Change your password here.")?;
+        return Ok(redirect!(password::edit).into_response());
+    }
+
     let works = passwords.validate(&link.email, &link.token).await?.is_some();
     let email = works.then_some(link.email);
 
-    Ok(inertia::render("auth/ResetPassword", props! { email }))
+    Ok(inertia::render("auth/ResetPassword", props! { email }).into_response())
 }
 
 pub async fn update(
@@ -78,7 +98,12 @@ pub async fn update(
     Query(link): Query<ResetLink>,
     Valid(form): Valid<NewPassword>,
 ) -> laravel::Result<Redirect> {
-    let user = passwords.reset(&link.email, &link.token, &form.password).await?;
+    let user = match passwords.reset(&link.email, &link.token, &form.password).await {
+        Err(error) if error.is::<InvalidInput>() => {
+            invalid!(email => "This reset link no longer works. Ask for a new one.")
+        }
+        user => user?,
+    };
 
     auth.login(&user).await?;
     inertia::flash("toast", "Password changed. You're signed in.")?;

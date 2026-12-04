@@ -6,6 +6,17 @@ use crate::http::middleware::MultipartContentType;
 use crate::models::Source;
 use laravel::http::header;
 
+/// People paste a receiving URL into a browser to check it, so a `GET` says what the URL is for.
+/// Any token gets the same answer, so it doesn't tell which ones exist.
+pub async fn show() -> Response {
+    (
+        StatusCode::METHOD_NOT_ALLOWED,
+        [(header::ALLOW, "PATCH, POST, PUT")],
+        "This URL receives webhooks. Send it a POST and it shows up in Unmissed.",
+    )
+        .into_response()
+}
+
 pub async fn store(source: Source, request: Request) -> laravel::Result<Response> {
     let body = request.content().cloned().unwrap_or_default();
     let multipart = request.extension::<MultipartContentType>();

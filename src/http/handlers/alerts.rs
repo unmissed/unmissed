@@ -11,8 +11,12 @@ use crate::models::{Alert, AlertKind, TeamPolicy, User};
 #[laravel::input(fills = Alert)]
 #[validate(authorize(TeamPolicy::manage))]
 pub struct AlertForm {
+    #[validate(invalid = "Choose email or webhook.")]
     pub kind: AlertKind,
-    #[validate(required, max_length(2048))]
+    #[validate(
+        required.message("Enter an email address or URL."),
+        max_length(2048).message("Keep this under :max characters.")
+    )]
     pub target: String,
 }
 

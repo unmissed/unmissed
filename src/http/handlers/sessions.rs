@@ -3,7 +3,7 @@ use laravel::hash::Password;
 use laravel::inertia::{self, Inertia, props};
 use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
-use laravel::validation::ValidRequest;
+use laravel::validation::{ValidRequest, invalid};
 
 use crate::http::handlers::{setup, sources};
 use crate::models::User;
@@ -12,9 +12,12 @@ use crate::models::User;
 #[validate(anyone)]
 pub struct Login {
     #[transform(lowercase)]
-    #[validate(required, email)]
+    #[validate(
+        required.message("Enter your email."),
+        email.message("Enter an email address, like you@example.com.")
+    )]
     email: String,
-    #[validate(required)]
+    #[validate(required.message("Enter your password."))]
     password: Password,
     #[serde(default)]
     remember: bool,
@@ -35,16 +38,13 @@ pub async fn store(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Res
 
     rate_limit::check(&key, limit).await??;
 
-    if let Err(error) = auth
-        .attempt(&login.email, &login.password)
-        .remember(login.remember)
-        .await
-    {
+    let Some(user) = auth.validate(&login.email, &login.password).await? else {
         rate_limit::hit(&key, limit).await?;
-        return Err(error);
-    }
+        invalid!(email => "Wrong email or password.");
+    };
 
     rate_limit::clear(&key).await?;
+    auth.login(&user).remember(login.remember).await?;
 
     Ok(Redirect::intended(sources::index, ()))
 }

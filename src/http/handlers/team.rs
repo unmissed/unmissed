@@ -15,7 +15,6 @@ pub async fn index(Authenticated(me): Authenticated<User>) -> laravel::Result<Pa
                 "id": user.id,
                 "email": user.email,
                 "role": user.role,
-                "verified": user.email_verified_at.is_some(),
                 "created_at": user.created_at,
                 "you": user.id == me.id,
             })

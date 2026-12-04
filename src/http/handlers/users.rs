@@ -12,6 +12,7 @@ use crate::models::{Role, TeamPolicy, User};
 #[laravel::input]
 #[validate(authorize(TeamPolicy::manage))]
 pub struct RoleForm {
+    #[validate(invalid = "Choose admin or member.")]
     pub role: Role,
 }
 
@@ -36,7 +37,7 @@ async fn refusal(me: &User, user: &User) -> laravel::Result<Option<Refusal>> {
 
 fn refused(refusal: Refusal) -> laravel::Result<Redirect> {
     match refusal {
-        Refusal::NotAdmin => laravel::abort!(403),
+        Refusal::NotAdmin => laravel::abort!(403, "{}", TeamPolicy::ADMINS_ONLY),
         Refusal::LastAdmin => inertia::flash("toast", "The team needs at least one admin.")?,
     }
 

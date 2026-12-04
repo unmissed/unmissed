@@ -9,7 +9,7 @@ import type { Destination, EventFilters, EventRow, Source } from '@/types';
 interface Props {
     source: Source;
     receiving_url: string;
-    destinations: Destination[];
+    destinations: (Destination & { rate: string | null })[];
     events: EventRow[];
     older: number | null;
     paged: boolean;
@@ -218,11 +218,8 @@ export default function Show({
                                 <div className="truncate font-mono text-[13px]" title={destination.url}>
                                     {destination.url}
                                 </div>
-                                {destination.rate_limit && (
-                                    <div className="truncate text-xs text-ink/55">
-                                        Up to {destination.rate_limit} webhooks per{' '}
-                                        {destination.rate_limit_per ?? 'second'}
-                                    </div>
+                                {destination.rate && (
+                                    <div className="truncate text-xs text-ink/55">{destination.rate}</div>
                                 )}
                                 {destination.filter_field && (
                                     <div className="truncate text-xs text-ink/55">

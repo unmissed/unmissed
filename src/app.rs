@@ -10,7 +10,7 @@ use serde_json::json;
 use crate::actions::metrics::{self, PendingCounts};
 use crate::http::handlers::{invites, joins};
 use crate::http::middleware::{HandleInertiaRequests, same_origin_referrer};
-use crate::models::User;
+use crate::models::{TeamPolicy, User};
 use crate::routes;
 
 pub fn configure() -> ApplicationBuilder {
@@ -64,6 +64,7 @@ pub fn configure() -> ApplicationBuilder {
                         .with_status(status),
                 )
             });
+            errors.respond(plain_error_page);
         })
         .with_middleware(|middleware, _| {
             // Behind a proxy every visitor shares its address, so rate limits would too. Trusting it
@@ -100,6 +101,41 @@ fn too_many_attempts(request: &Request, seconds: u128) -> String {
         format!("Too many tries. Wait {wait} and open your invite link again.")
     } else {
         format!("Too many tries. Try again in {wait}.")
+    }
+}
+
+/// Error pages say what happened and what to do, where the framework shows the status's reason,
+/// like "Not Found". JSON keeps its messages for the CLI, and debug mode keeps its debug page.
+fn plain_error_page(response: Response, error: &laravel::Error, request: &Request) -> Response {
+    let status = response.status();
+    if request.expects_json() || (status.is_server_error() && laravel::config().app.debug) {
+        return response;
+    }
+    let Some(message) = error_message(status, error) else {
+        return response;
+    };
+    let error = json!({ "status": status.as_u16(), "message": message });
+
+    // CSRF protection runs before Inertia, so an expired page has no Inertia to render with...
+    match request.inertia() {
+        Some(inertia) => inertia
+            .render("Error", props! { error })
+            .with_status(status)
+            .into_response(),
+        None => (status, view("errors.page", data! { error })).into_response(),
+    }
+}
+
+fn error_message(status: StatusCode, error: &laravel::Error) -> Option<&'static str> {
+    match status.as_u16() {
+        // A denial that gives its own message keeps it...
+        403 if matches!(error.to_string().as_str(), "This action is unauthorized." | "Forbidden") => {
+            Some(TeamPolicy::ADMINS_ONLY)
+        }
+        404 | 405 => Some("This page doesn't exist."),
+        419 => Some("This page expired. Reload and try again."),
+        500.. => Some("Something went wrong. Try again in a moment."),
+        _ => None,
     }
 }
 

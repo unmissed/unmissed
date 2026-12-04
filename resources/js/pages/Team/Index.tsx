@@ -8,7 +8,6 @@ interface Member {
     id: number;
     email: string;
     role: Role;
-    verified: boolean;
     created_at: string;
     you: boolean;
 }
@@ -74,11 +73,6 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                                 {member.email}
                                 {member.you && <span className="text-ink/50"> (you)</span>}
                             </span>
-                            {!member.verified && (
-                                <span className="rounded-full bg-ink/5 px-2.5 py-0.5 text-xs font-medium text-ink/60">
-                                    Email not confirmed
-                                </span>
-                            )}
                             {admin && !member.you ? (
                                 <>
                                     <select

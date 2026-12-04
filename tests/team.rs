@@ -386,7 +386,7 @@ async fn invite_links_always_use_the_public_address(app: Application) -> laravel
 }
 
 #[laravel::test]
-async fn the_team_page_shows_who_confirmed_their_email_and_how_each_invite_was_sent(
+async fn the_team_page_shows_how_each_invite_was_sent_but_not_who_confirmed_their_email(
     app: Application,
 ) -> laravel::Result<()> {
     let admin = User::factory().create().await?;
@@ -410,8 +410,7 @@ async fn the_team_page_shows_who_confirmed_their_email_and_how_each_invite_was_s
         .acting_as(&admin)
         .await
         .assert_inertia()
-        .equals("users.0.verified", true)
-        .equals("users.1.verified", false)
+        .missing("users.1.verified")
         .equals("invites.0.email", "emailed@example.com")
         .equals("invites.0.emailed", true)
         .equals("invites.1.email", "linked@example.com")

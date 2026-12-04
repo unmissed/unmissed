@@ -27,10 +27,12 @@ pub fn routes(route: &mut Router) {
             .post("/forgot-password", password_resets::store)
             .middleware(reset.clone());
         route
-            .get("/reset-password", password_resets::edit)
+            .post("/reset-password", password_resets::update)
             .middleware(reset.clone());
-        route.post("/reset-password", password_resets::update).middleware(reset);
     });
+
+    // Opened while signed in, a reset link points to the Password page instead.
+    route.get("/reset-password", password_resets::edit).middleware(reset);
 
     route.middleware(Authenticate).group(|route| {
         route.get("/", async || redirect!(sources::index));
