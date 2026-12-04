@@ -23,9 +23,11 @@ pub async fn prune(batches: usize) -> laravel::Result<Pruned> {
     // Small batches keep each delete short, so incoming webhooks never wait on a long lock.
     // SKIP LOCKED passes over a webhook that's being resent right now...
     for _ in 0..batches {
-        let batch = db::query!(
-            "DELETE FROM webhooks WHERE id IN (
-                 SELECT w.id FROM webhooks w
+        let (locked, batch) = db::transaction(async |_| {
+            // Lock first, then check again with a fresh snapshot: a resend that committed after the
+            // lookup started is seen by the second statement, and one that comes later waits.
+            let locked = db::query!(
+                "SELECT w.id FROM webhooks w
                  JOIN sources s ON s.id = w.source_id
                  WHERE s.retention_days IS NOT NULL
                    AND w.created_at < {now} - make_interval(days => s.retention_days)
@@ -36,15 +38,31 @@ pub async fn prune(batches: usize) -> laravel::Result<Pruned> {
                    )
                    AND NOT EXISTS (SELECT 1 FROM webhooks dup WHERE dup.duplicate_of = w.id)
                  LIMIT {BATCH}
-                 FOR UPDATE OF w SKIP LOCKED
-             )"
-        )
-        .delete()
+                 FOR UPDATE OF w SKIP LOCKED"
+            )
+            .select_as::<i64>()
+            .await?;
+
+            let ids = locked.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+            let deleted = db::query!(
+                "DELETE FROM webhooks w WHERE w.id = ANY(string_to_array({ids}, ',')::bigint[])
+                   AND NOT EXISTS (
+                       SELECT 1 FROM deliveries d
+                       WHERE d.webhook_id = w.id
+                         AND (d.status IN ('pending', 'retrying') OR d.updated_at > {recently})
+                   )
+                   AND NOT EXISTS (SELECT 1 FROM webhooks dup WHERE dup.duplicate_of = w.id)"
+            )
+            .delete()
+            .await?;
+
+            Ok((locked.len(), deleted))
+        })
         .await?;
 
         deleted += batch;
 
-        if batch < BATCH as u64 {
+        if (locked as i64) < BATCH {
             return Ok(Pruned { deleted, more: false });
         }
     }

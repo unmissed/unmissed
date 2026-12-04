@@ -29,6 +29,9 @@ pub struct Destination {
     pub rate_limit_per: Option<RatePer>,
     #[serde(skip)]
     pub alerted_at: Option<Timestamp>,
+    /// Kept apart from deliveries, which retention deletes, so a down alert always knows the
+    /// app's latest success.
+    pub last_delivered_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

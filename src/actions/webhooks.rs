@@ -106,33 +106,46 @@ pub async fn resend_targets(webhook: &Webhook, destinations: Vec<Destination>) -
         .collect())
 }
 
-pub async fn resend(webhook: &Webhook, destinations: &[Destination]) -> laravel::Result<()> {
-    for destination in destinations {
-        let active = Delivery::query()
-            .filter(Delivery::webhook_id.eq(webhook.id))
-            .filter(Delivery::destination_id.eq(destination.id))
-            .filter(Delivery::status.is_in([DeliveryStatus::Pending, DeliveryStatus::Retrying]))
-            .first()
-            .await?;
+/// Sends a webhook again. Returns false when retention deleted it a moment ago.
+pub async fn resend(webhook: &Webhook, destinations: &[Destination]) -> laravel::Result<bool> {
+    db::transaction(async |_| {
+        // Held until the deliveries are saved, so retention waits for this or has already won.
+        if db::query!("SELECT id FROM webhooks WHERE id = {webhook.id} FOR KEY SHARE")
+            .scalar::<i64>()
+            .await?
+            .is_none()
+        {
+            return Ok(false);
+        }
 
-        match active {
-            Some(mut delivery) => {
-                update!(delivery {
-                    next_attempt_at: laravel::now()
-                })
+        for destination in destinations {
+            let active = Delivery::query()
+                .filter(Delivery::webhook_id.eq(webhook.id))
+                .filter(Delivery::destination_id.eq(destination.id))
+                .filter(Delivery::status.is_in([DeliveryStatus::Pending, DeliveryStatus::Retrying]))
+                .first()
                 .await?;
-            }
-            None => {
-                create!(Delivery {
-                    webhook_id: webhook.id,
-                    destination_id: destination.id,
-                    status: DeliveryStatus::Pending,
-                    next_attempt_at: laravel::now(),
-                })
-                .await?;
+
+            match active {
+                Some(mut delivery) => {
+                    update!(delivery {
+                        next_attempt_at: laravel::now()
+                    })
+                    .await?;
+                }
+                None => {
+                    create!(Delivery {
+                        webhook_id: webhook.id,
+                        destination_id: destination.id,
+                        status: DeliveryStatus::Pending,
+                        next_attempt_at: laravel::now(),
+                    })
+                    .await?;
+                }
             }
         }
-    }
 
-    Ok(())
+        Ok(true)
+    })
+    .await
 }

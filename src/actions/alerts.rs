@@ -40,10 +40,7 @@ pub async fn failed(destination: &Destination, delivery: &Delivery, problem: &st
     let opened = db::query!(
         "UPDATE destinations SET alerted_at = {now}
          WHERE id = {destination.id} AND alerted_at IS NULL
-           AND NOT EXISTS (
-               SELECT 1 FROM deliveries
-               WHERE destination_id = {destination.id} AND delivered_at > {delivery.created_at}
-           )
+           AND (last_delivered_at IS NULL OR last_delivered_at <= {delivery.created_at})
          RETURNING id"
     )
     .update_returning_all_as::<i64>()
