@@ -56,6 +56,8 @@ Open port 8080 and create your account, then invite your team from the Team page
 | `METRICS_TOKEN` | Off | Turns on Prometheus metrics at `/metrics`, for scrapers that send it as a bearer token. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Off | Sends traces to your OpenTelemetry collector. See [Tracing](#tracing). |
 
+Keep your settings in a `.env` file next to `docker-compose.yml`, one `NAME=value` per line, then run `docker compose up -d` again. Settings typed on the command line last only for that run.
+
 ### Monitoring
 
 Set `METRICS_TOKEN` and point Prometheus at `/metrics`:
@@ -80,10 +82,10 @@ sum by (source) (rate(unmissed_webhooks_received_total[5m]) * on (job, instance,
 
 ### Tracing
 
-See where each webhook spent its time, from the moment it arrived to your app's answer. Set an OTLP endpoint, such as Jaeger, Grafana or Honeycomb, and traces start flowing:
+See where each webhook spent its time, from the moment it arrived to your app's answer. Add an OTLP endpoint, such as Jaeger, Grafana or Honeycomb, to `.env` and traces start flowing:
 
-```sh
-OTEL_EXPORTER_OTLP_ENDPOINT=https://otel.example.com:4318 docker compose up -d
+```ini
+OTEL_EXPORTER_OTLP_ENDPOINT=https://otel.example.com:4318
 ```
 
 A hosted collector that needs a key takes it in `OTEL_EXPORTER_OTLP_HEADERS`, such as `x-honeycomb-team=your-key`. `OTEL_SERVICE_NAME` defaults to `unmissed`. Inside Docker, `localhost` is the container itself: for a collector on the same machine, use `http://host.docker.internal:4318` on Docker Desktop, or the machine's own address on Linux.
