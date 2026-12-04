@@ -25,7 +25,15 @@ pub async fn store(source: Source, request: Request) -> laravel::Result<Response
 
     let method = request.method().as_str().to_owned();
 
-    actions::webhooks::receive(&source, &method, headers, body.to_vec()).await?;
+    let webhook = actions::webhooks::receive(&source, &method, headers, body.to_vec()).await?;
+
+    if let Some(rejection) = webhook.rejection {
+        return Ok((
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "error": rejection })),
+        )
+            .into_response());
+    }
 
     Ok(Json(serde_json::json!({ "received": true })).into_response())
 }

@@ -1,0 +1,318 @@
+use app::actions::signatures::{MISMATCH, MISSING, STALE};
+use app::models::{Delivery, SignatureScheme, Source, User, Webhook};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use hmac::{Hmac, KeyInit, Mac};
+use laravel::model::update;
+use laravel::testing::prelude::*;
+use sha2::Sha256;
+
+const BODY: &str = r#"{"type":"invoice.paid"}"#;
+
+#[laravel::test]
+async fn a_correctly_signed_stripe_webhook_is_forwarded(app: Application) -> laravel::Result<()> {
+    let source = signed_source(SignatureScheme::Stripe, "whsec_test").await?;
+    let t = now();
+    let signature = hex::encode(sign(b"whsec_test", format!("{t}.{BODY}")));
+
+    app.post(format!("/in/{}", source.token))
+        .header("stripe-signature", format!("t={t},v1=deadbeef,v1={signature}"))
+        .body(BODY)
+        .await
+        .assert_ok();
+
+    let webhook = latest_webhook(&source).await?;
+    assert_eq!(webhook.rejection, None);
+    app.assert_database_count("deliveries", 1).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_tampered_webhook_is_kept_but_not_forwarded(app: Application) -> laravel::Result<()> {
+    let source = signed_source(SignatureScheme::Stripe, "whsec_test").await?;
+    let t = now();
+    let signature = hex::encode(sign(b"whsec_test", format!("{t}.{BODY}")));
+
+    app.post(format!("/in/{}", source.token))
+        .header("stripe-signature", format!("t={t},v1={signature}"))
+        .body(r#"{"type":"invoice.paid","amount":1}"#)
+        .await
+        .assert_unauthorized()
+        .assert_json_path("error", MISMATCH);
+
+    let webhook = latest_webhook(&source).await?;
+    assert_eq!(webhook.rejection.as_deref(), Some(MISMATCH));
+    app.assert_database_empty("deliveries").await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_old_stripe_signature_is_rejected(app: Application) -> laravel::Result<()> {
+    let source = signed_source(SignatureScheme::Stripe, "whsec_test").await?;
+    let t = now() - 600;
+    let signature = hex::encode(sign(b"whsec_test", format!("{t}.{BODY}")));
+
+    app.post(format!("/in/{}", source.token))
+        .header("stripe-signature", format!("t={t},v1={signature}"))
+        .body(BODY)
+        .await
+        .assert_unauthorized();
+
+    assert_eq!(latest_webhook(&source).await?.rejection.as_deref(), Some(STALE));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_missing_signature_is_rejected(app: Application) -> laravel::Result<()> {
+    let source = signed_source(SignatureScheme::Github, "secret").await?;
+
+    app.post(format!("/in/{}", source.token))
+        .body(BODY)
+        .await
+        .assert_unauthorized();
+
+    assert_eq!(latest_webhook(&source).await?.rejection.as_deref(), Some(MISSING));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn github_shopify_and_slack_signatures_are_checked(app: Application) -> laravel::Result<()> {
+    let github = signed_source(SignatureScheme::Github, "gh-secret").await?;
+    app.post(format!("/in/{}", github.token))
+        .header(
+            "x-hub-signature-256",
+            format!("sha256={}", hex::encode(sign(b"gh-secret", BODY))),
+        )
+        .body(BODY)
+        .await
+        .assert_ok();
+    app.post(format!("/in/{}", github.token))
+        .header(
+            "x-hub-signature-256",
+            format!("sha256={}", hex::encode(sign(b"wrong", BODY))),
+        )
+        .body(BODY)
+        .await
+        .assert_unauthorized();
+
+    let shopify = signed_source(SignatureScheme::Shopify, "shop-secret").await?;
+    app.post(format!("/in/{}", shopify.token))
+        .header("x-shopify-hmac-sha256", BASE64.encode(sign(b"shop-secret", BODY)))
+        .body(BODY)
+        .await
+        .assert_ok();
+
+    let slack = signed_source(SignatureScheme::Slack, "slack-secret").await?;
+    let t = now();
+    app.post(format!("/in/{}", slack.token))
+        .header("x-slack-request-timestamp", t.to_string())
+        .header(
+            "x-slack-signature",
+            format!("v0={}", hex::encode(sign(b"slack-secret", format!("v0:{t}:{BODY}")))),
+        )
+        .body(BODY)
+        .await
+        .assert_ok();
+
+    app.assert_database_count("deliveries", 3).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn standard_webhooks_signatures_are_checked(app: Application) -> laravel::Result<()> {
+    let key = b"a-32-byte-standard-webhooks-key!";
+    let secret = format!("whsec_{}", BASE64.encode(key));
+    let source = signed_source(SignatureScheme::StandardWebhooks, &secret).await?;
+    let t = now();
+    let signature = BASE64.encode(sign(key, format!("msg_1.{t}.{BODY}")));
+
+    app.post(format!("/in/{}", source.token))
+        .header("webhook-id", "msg_1")
+        .header("webhook-timestamp", t.to_string())
+        .header("webhook-signature", format!("v1,bm90LWl0 v1,{signature}"))
+        .body(BODY)
+        .await
+        .assert_ok();
+
+    app.post(format!("/in/{}", source.token))
+        .header("svix-id", "msg_1")
+        .header("svix-timestamp", t.to_string())
+        .header("svix-signature", format!("v1,{signature}"))
+        .body(BODY)
+        .await
+        .assert_ok();
+
+    app.post(format!("/in/{}", source.token))
+        .header("webhook-id", "msg_2")
+        .header("webhook-timestamp", t.to_string())
+        .header("webhook-signature", format!("v1,{signature}"))
+        .body(BODY)
+        .await
+        .assert_unauthorized();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_custom_hmac_header_accepts_hex_or_base64(app: Application) -> laravel::Result<()> {
+    let mut source = signed_source(SignatureScheme::Hmac, "custom").await?;
+    update!(source {
+        signature_header: Some("X-Signature".to_owned())
+    })
+    .await?;
+    let digest = sign(b"custom", BODY);
+
+    for value in [
+        hex::encode(&digest),
+        format!("sha256={}", hex::encode(&digest)),
+        BASE64.encode(&digest),
+    ] {
+        app.post(format!("/in/{}", source.token))
+            .header("x-signature", value)
+            .body(BODY)
+            .await
+            .assert_ok();
+    }
+
+    app.post(format!("/in/{}", source.token))
+        .header("x-signature", hex::encode(sign(b"other", BODY)))
+        .body(BODY)
+        .await
+        .assert_unauthorized();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_rejected_webhook_can_be_forwarded_anyway(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let source = signed_source(SignatureScheme::Github, "secret").await?;
+
+    app.post(format!("/in/{}", source.token))
+        .body(BODY)
+        .await
+        .assert_unauthorized();
+    let webhook = latest_webhook(&source).await?;
+
+    app.get(format!("/sources/{}", source.id))
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .first("events", |event| {
+            event
+                .equals("rejection", MISSING)
+                .equals("status", serde_json::Value::Null)
+                .etc()
+        });
+
+    app.post(format!("/webhooks/{}/resends", webhook.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+
+    assert!(
+        Delivery::first_where(Delivery::webhook_id.eq(webhook.id))
+            .await?
+            .is_some()
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_signing_secret_is_required_kept_and_encrypted(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let fields = |secret: &'static str| {
+        [
+            ("name", "Stripe"),
+            ("forward_url", "https://app.test/stripe"),
+            ("signature_scheme", "stripe"),
+            ("signing_secret", secret),
+        ]
+    };
+
+    app.post("/sources")
+        .acting_as(&user)
+        .form(fields(""))
+        .await
+        .assert_invalid(&["signing_secret"]);
+
+    app.post("/sources")
+        .acting_as(&user)
+        .form(fields("whsec_first"))
+        .await
+        .assert_redirect();
+
+    let source = Source::first_where(Source::name.eq("Stripe")).await?.unwrap();
+    assert_eq!(
+        source.signing_secret.as_deref().map(String::as_str),
+        Some("whsec_first")
+    );
+    app.assert_database_missing("sources", serde_json::json!({ "signing_secret": "whsec_first" }))
+        .await;
+
+    app.put(format!("/sources/{}", source.id))
+        .acting_as(&user)
+        .form(fields(""))
+        .await
+        .assert_redirect();
+
+    let source = Source::find_or_fail(source.id).await?;
+    assert_eq!(
+        source.signing_secret.as_deref().map(String::as_str),
+        Some("whsec_first")
+    );
+
+    app.put(format!("/sources/{}", source.id))
+        .acting_as(&user)
+        .form([
+            ("name", "Stripe"),
+            ("forward_url", "https://app.test/stripe"),
+            ("signature_scheme", ""),
+            ("signing_secret", ""),
+        ])
+        .await
+        .assert_redirect();
+
+    let source = Source::find_or_fail(source.id).await?;
+    assert_eq!(source.signature_scheme, None);
+    assert!(source.signing_secret.is_none());
+
+    Ok(())
+}
+
+async fn signed_source(scheme: SignatureScheme, secret: &str) -> laravel::Result<Source> {
+    let mut source = Source::factory().create().await?;
+
+    update!(source {
+        signature_scheme: Some(scheme),
+        signing_secret: Some(secret.to_owned()),
+    })
+    .await?;
+
+    Ok(source)
+}
+
+async fn latest_webhook(source: &Source) -> laravel::Result<Webhook> {
+    Ok(Webhook::query()
+        .filter(Webhook::source_id.eq(source.id))
+        .order_by(Webhook::id.desc())
+        .first()
+        .await?
+        .unwrap())
+}
+
+fn sign(key: &[u8], message: impl AsRef<[u8]>) -> Vec<u8> {
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).unwrap();
+    mac.update(message.as_ref());
+    mac.finalize().into_bytes().to_vec()
+}
+
+fn now() -> i64 {
+    laravel::now().timestamp().as_second()
+}

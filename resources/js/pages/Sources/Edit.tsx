@@ -4,7 +4,15 @@ import { Button, Card, CopyField, PageHeader } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import type { Source } from '@/types';
 
-export default function Edit({ source, receiving_url }: { source: Source; receiving_url: string }) {
+export default function Edit({
+    source,
+    receiving_url,
+    has_signing_secret,
+}: {
+    source: Source;
+    receiving_url: string;
+    has_signing_secret: boolean;
+}) {
     function destroy() {
         if (confirm(`Delete ${source.name}? Its receiving URL stops working and its webhooks are deleted.`)) {
             router.delete(`/sources/${source.id}`);
@@ -30,7 +38,7 @@ export default function Edit({ source, receiving_url }: { source: Source; receiv
                             <CopyField value={receiving_url} label="Copy receiving URL" />
                         </div>
                     </div>
-                    <SourceForm source={source} submitLabel="Save" />
+                    <SourceForm source={source} hasSigningSecret={has_signing_secret} submitLabel="Save" />
                 </Card>
 
                 <Card className="flex flex-wrap items-center justify-between gap-4 p-6">

@@ -30,14 +30,18 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                 title={
                     <span className="flex items-center gap-3">
                         Webhook #{webhook.id}
-                        {latest && <StatusBadge status={latest.status} />}
+                        {latest ? (
+                            <StatusBadge status={latest.status} />
+                        ) : (
+                            webhook.rejection && <StatusBadge status="rejected" />
+                        )}
                     </span>
                 }
             >
                 <Form action={`/webhooks/${webhook.id}/resends`} method="post">
                     {({ processing }) => (
                         <Button type="submit" disabled={processing}>
-                            {active ? 'Send now' : 'Resend'}
+                            {active ? 'Send now' : latest ? 'Resend' : 'Forward anyway'}
                         </Button>
                     )}
                 </Form>
@@ -90,11 +94,21 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                 <section className="min-w-0 lg:col-span-2">
                     <h2 className="text-lg font-bold text-ink">Deliveries</h2>
                     <div className="mt-3 space-y-4">
+                        {webhook.rejection && (
+                            <Card className="px-4 py-3 text-sm ring-red-600/25">
+                                <div className="font-semibold text-red-700">Rejected: {webhook.rejection}</div>
+                                <p className="mt-1 text-ink/70">
+                                    It wasn't sent to your app. If you trust it, forward it anyway.
+                                </p>
+                            </Card>
+                        )}
                         {deliveries.map((delivery, index) => (
                             <Card key={delivery.id} className="overflow-hidden">
                                 <div className="flex items-center justify-between gap-3 border-b border-ink/10 px-4 py-3">
                                     <div className="text-sm font-semibold text-ink">
-                                        {index === deliveries.length - 1 ? 'First delivery' : 'Resent'}
+                                        {index === deliveries.length - 1 && !webhook.rejection
+                                            ? 'First delivery'
+                                            : 'Resent'}
                                         <span
                                             className="ml-2 font-normal text-ink/55"
                                             title={dateTime(delivery.created_at)}
