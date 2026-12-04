@@ -1,7 +1,7 @@
 name: Request a source integration
 description: Ask for signature checks on webhooks from a service that isn't supported yet.
 title: 'Source: '
-labels: [enhancement]
+labels: [source]
 body:
     - type: markdown
       attributes:
