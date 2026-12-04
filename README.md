@@ -51,12 +51,50 @@ Open port 8080 and create your account, then invite your team from the Team page
 | `APP_URL` | `http://localhost:8080` | The public address. Receiving URLs start with it. |
 | `PORT` | `8080` | The port on your machine. |
 | `BIND_ADDRESS` | `0.0.0.0` | Set `127.0.0.1` to accept connections from this machine only. |
-| `APP_KEY` | Generated | Encrypts sessions. If you leave it empty, one is generated and kept in the `data` volume. |
+| `APP_KEY` | Generated | Encrypts sessions and signing secrets. If you leave it empty, one is generated and kept in the `data` volume. |
 | `TRUSTED_PROXIES` | None | The addresses of your HTTPS proxy, comma-separated (`10.0.0.2`, `172.16.0.0/12`). Without it, everyone behind the proxy shares one rate limit. `*` trusts any proxy: only use it with `BIND_ADDRESS=127.0.0.1`, or visitors could fake their address. |
 | `METRICS_TOKEN` | Off | Turns on Prometheus metrics at `/metrics`, for scrapers that send it as a bearer token. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Off | Sends traces to your OpenTelemetry collector. See [Tracing](#tracing). |
 
 Keep your settings in a `.env` file next to `docker-compose.yml`, one `NAME=value` per line, then run `docker compose up -d` again. Settings typed on the command line last only for that run.
+
+### Back up
+
+Everything lives in Postgres, except the key that unlocks your signing secrets. Save both:
+
+```sh
+docker compose exec -T postgres pg_dump -U unmissed -Fc unmissed > unmissed.dump
+docker compose exec -T app cat /data/app_key > app_key   # not needed if you set APP_KEY yourself
+```
+
+Keep `app_key` somewhere other than the dump. Without it, sources that check signatures stop accepting webhooks after a restore.
+
+To restore on a new server, put the key in `.env` as `APP_KEY=...`, then:
+
+```sh
+docker compose up -d postgres
+docker compose exec -T postgres pg_restore -U unmissed -d unmissed --no-owner < unmissed.dump
+docker compose up -d
+```
+
+### Upgrade
+
+Back up first, then get the new version and restart:
+
+```sh
+git pull
+docker compose up -d --build
+```
+
+The database updates itself on start. Receiving URLs are down for the few seconds the restart takes, and webhooks already received are sent once the worker is back.
+
+### Forgot your password?
+
+Use "Forgot password?" on the login page. Without mail set up, an admin can make you a reset link from the Team page. If you're the only admin, run this on the server:
+
+```sh
+docker compose exec app unmissed users:password you@example.com
+```
 
 ### Monitoring
 
