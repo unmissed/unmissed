@@ -12,6 +12,24 @@ pub struct TokenForm {
 }
 
 pub async fn index(Authenticated(me): Authenticated<User>) -> laravel::Result<Page> {
+    page(&me).await
+}
+
+/// The new token is flashed to this one response: never stored in the session, and kept out of
+/// browser history, so Back can't bring it up again.
+pub async fn store(Authenticated(me): Authenticated<User>, Valid(form): Valid<TokenForm>) -> laravel::Result<Page> {
+    let token = ApiToken::new_token();
+    create!(ApiToken {
+        user_id: me.id,
+        name: &form.name,
+        token_hash: ApiToken::hash(&token),
+    })
+    .await?;
+
+    Ok(page(&me).await?.flash("token", token))
+}
+
+async fn page(me: &User) -> laravel::Result<Page> {
     let tokens = ApiToken::query()
         .filter(ApiToken::user_id.eq(me.id))
         .order_by(ApiToken::id)
@@ -21,21 +39,6 @@ pub async fn index(Authenticated(me): Authenticated<User>) -> laravel::Result<Pa
     let server = laravel::url::to("/").trim_end_matches('/').to_owned();
 
     Ok(inertia::render("Tokens/Index", props! { tokens, source, server }))
-}
-
-pub async fn store(Authenticated(me): Authenticated<User>, Valid(form): Valid<TokenForm>) -> laravel::Result<Redirect> {
-    let token = ApiToken::new_token();
-    create!(ApiToken {
-        user_id: me.id,
-        name: &form.name,
-        token_hash: ApiToken::hash(&token),
-    })
-    .await?;
-
-    inertia::flash("token", token)?;
-    inertia::flash("toast", "Token created. Copy it now.")?;
-
-    Ok(redirect!(index))
 }
 
 pub async fn destroy(Authenticated(me): Authenticated<User>, token: ApiToken) -> laravel::Result<Redirect> {
