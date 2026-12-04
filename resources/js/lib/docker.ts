@@ -10,9 +10,11 @@ function parse(url: string): URL | null {
 
 /** Whether the URL points at this machine's loopback, which inside Docker is the container itself. */
 export function isLoopback(url: string): boolean {
-    const host = parse(url)?.hostname.toLowerCase();
+    const parsed = parse(url);
 
-    if (!host) return false;
+    if (parsed?.protocol !== 'http:' && parsed?.protocol !== 'https:') return false;
+
+    const host = parsed.hostname;
 
     return host === 'localhost' || host === '[::1]' || host === '0.0.0.0' || /^127\.\d+\.\d+\.\d+$/.test(host);
 }

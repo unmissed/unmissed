@@ -25,8 +25,6 @@ export function LocalhostHint({ input }: { input: RefObject<HTMLInputElement | n
         };
     }, [input]);
 
-    if (!in_docker || !isLoopback(url)) return null;
-
     function swapHost() {
         const field = input.current;
         if (!field) return;
@@ -36,19 +34,24 @@ export function LocalhostHint({ input }: { input: RefObject<HTMLInputElement | n
         field.focus();
     }
 
+    // The live region stays mounted so screen readers announce the hint when it appears...
     return (
-        <div role="status" className="mt-2 rounded-lg bg-amber/15 px-3 py-2 text-xs text-amber-deep">
-            <p>
-                Inside Docker, localhost is Unmissed itself, not your machine. Use host.docker.internal to reach an app
-                on this computer.
-            </p>
-            <button
-                type="button"
-                onClick={swapHost}
-                className="mt-1.5 font-semibold underline underline-offset-2 hover:no-underline"
-            >
-                Use host.docker.internal
-            </button>
+        <div role="status">
+            {in_docker && isLoopback(url) && (
+                <div className="mt-2 rounded-lg bg-amber/15 px-3 py-2 text-xs text-amber-ink">
+                    <p>
+                        Inside Docker, localhost is Unmissed itself, not your machine. Use host.docker.internal to reach
+                        an app on this computer.
+                    </p>
+                    <button
+                        type="button"
+                        onClick={swapHost}
+                        className="mt-1.5 font-semibold underline underline-offset-2 hover:no-underline"
+                    >
+                        Use host.docker.internal
+                    </button>
+                </div>
+            )}
         </div>
     );
 }
@@ -61,8 +64,8 @@ export function LocalhostAttemptHint({ attempt }: { attempt: DeliveryAttempt }) 
     if (!in_docker || !couldNotConnect || !isLoopback(attempt.url)) return null;
 
     return (
-        <p className="rounded-md bg-amber/15 px-3 py-2 text-amber-deep">
-            Couldn't connect. Inside Docker, localhost is Unmissed itself. Change this destination to
+        <p className="rounded-md bg-amber/15 px-3 py-2 text-amber-ink">
+            Inside Docker, localhost is Unmissed itself. If your app runs on this computer, change this destination to
             host.docker.internal.
         </p>
     );
