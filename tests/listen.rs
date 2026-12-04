@@ -11,16 +11,16 @@ async fn token_for(app: &Application, user: &User) -> laravel::Result<String> {
         .await
         .assert_inertia();
 
-    let token = serde_json::to_value(page.page())?["props"]["new_token"]
+    let token = serde_json::to_value(page.page())?["flash"]["token"]
         .as_str()
         .unwrap_or_default()
         .to_owned();
     assert!(token.starts_with("unm_"), "the new token is shown once");
-    app.get("/tokens")
-        .acting_as(user)
-        .await
-        .assert_inertia()
-        .equals("new_token", serde_json::Value::Null);
+    let again = app.get("/tokens").acting_as(user).await.assert_inertia();
+    assert!(
+        serde_json::to_value(again.page())?["flash"]["token"].is_null(),
+        "and never again"
+    );
 
     Ok(token)
 }
@@ -115,17 +115,17 @@ async fn the_stream_reads_each_new_webhook_once_in_order(_app: Application) -> l
     webhooks::receive(&other, "POST", vec![], b"{}".to_vec()).await?;
     let second = webhooks::receive(&source, "PUT", vec![], vec![0, 159, 255]).await?;
 
-    let ids: Vec<i64> = received_after(source.id, 0).await?.iter().map(|w| w.id).collect();
+    let ids: Vec<i64> = received_after(source.id, 0, 10).await?.iter().map(|w| w.id).collect();
     assert_eq!(ids, [first.id, second.id]);
-    assert!(received_after(source.id, second.id).await?.is_empty());
+    assert!(received_after(source.id, second.id, 10).await?.is_empty());
 
     let streamed = serde_json::to_value(StreamedWebhook::from(
-        received_after(source.id, first.id).await?.remove(0),
+        received_after(source.id, first.id, 10).await?.remove(0),
     ))?;
     assert_eq!(streamed["method"], "PUT");
     assert_eq!(streamed["body"], "AJ//", "binary bodies survive as base64");
 
-    let streamed = serde_json::to_value(StreamedWebhook::from(received_after(source.id, 0).await?.remove(0)))?;
+    let streamed = serde_json::to_value(StreamedWebhook::from(received_after(source.id, 0, 10).await?.remove(0)))?;
     assert_eq!(streamed["headers"][0], serde_json::json!(["x-test", "1"]));
 
     Ok(())
@@ -141,9 +141,10 @@ async fn reserve_an_id() -> laravel::Result<i64> {
 /// Commits a webhook with an id that was handed out earlier, like a slow insert finishing.
 async fn commit_late(source: &Source, id: i64) -> laravel::Result<()> {
     let source_id = source.id;
+    let now = laravel::now().timestamp();
     laravel::db::query!(
         "INSERT INTO webhooks (id, source_id, method, headers, body, size, created_at, updated_at)
-         VALUES ({id}, {source_id}, 'POST', '[]'::jsonb, ''::bytea, 0, now(), now())"
+         VALUES ({id}, {source_id}, 'POST', '[]'::jsonb, ''::bytea, 0, {now}, {now})"
     )
     .insert()
     .await?;
@@ -167,13 +168,86 @@ async fn a_webhook_that_commits_after_a_later_one_is_still_streamed(app: Applica
     assert!(!more);
     assert!(cursor.next(source.id).await?.0.is_empty(), "sent once");
 
-    // Ids are only watched for a while, so an abandoned one isn't polled forever.
+    // Ids are only watched for 30 seconds and 30 polls, so an abandoned one isn't polled forever.
     let abandoned = reserve_an_id().await?;
     webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
     cursor.next(source.id).await?;
     app.travel(31.seconds());
+    for _ in 0..30 {
+        cursor.next(source.id).await?;
+    }
     commit_late(&source, abandoned).await?;
     assert!(cursor.next(source.id).await?.0.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_stream_held_up_sending_still_watches_its_gaps(app: Application) -> laravel::Result<()> {
+    let source = Source::factory().create().await?;
+    let mut cursor = Cursor::new(0);
+
+    let slow = reserve_an_id().await?;
+    webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
+    cursor.next(source.id).await?;
+
+    // Sending to a slow laptop took a minute, and the stream hasn't polled since.
+    app.travel(60.seconds());
+    commit_late(&source, slow).await?;
+    let (sent, _) = cursor.next(source.id).await?;
+    assert_eq!(sent.iter().map(|w| w.id).collect::<Vec<_>>(), [slow]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_resumed_stream_sends_recent_webhooks_again(app: Application) -> laravel::Result<()> {
+    let source = Source::factory().create().await?;
+    let old = webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
+    app.travel(1.minutes());
+    let slow = reserve_an_id().await?;
+    let seen = webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
+    // The old stream sent `seen`, then dropped; `slow` committed before the CLI reconnected.
+    commit_late(&source, slow).await?;
+
+    let mut cursor = Cursor::resume(seen.id);
+    let (sent, _) = cursor.next(source.id).await?;
+    let ids: Vec<i64> = sent.iter().map(|w| w.id).collect();
+    assert_eq!(ids, [slow, seen.id], "the CLI skips the ones it already has");
+    assert!(!ids.contains(&old.id), "only the last few seconds");
+
+    let new = webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
+    let mut sent = Vec::new();
+    for _ in 0..3 {
+        sent.extend(cursor.next(source.id).await?.0.into_iter().map(|w| w.id));
+    }
+    assert_eq!(sent, [new.id]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn late_webhooks_share_the_batch_limit(_app: Application) -> laravel::Result<()> {
+    let source = Source::factory().create().await?;
+    let other = Source::factory().create().await?;
+    let mut cursor = Cursor::new(0);
+
+    let mut slow = Vec::new();
+    for _ in 0..12 {
+        slow.push(reserve_an_id().await?);
+        webhooks::receive(&other, "POST", vec![], b"{}".to_vec()).await?;
+    }
+    webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
+    cursor.next(source.id).await?;
+    for id in &slow {
+        commit_late(&source, *id).await?;
+    }
+
+    let (first, more) = cursor.next(source.id).await?;
+    assert_eq!(first.len(), 10);
+    assert!(more);
+    let (rest, _) = cursor.next(source.id).await?;
+    assert_eq!(rest.len(), 2, "the ones left over aren't lost");
 
     Ok(())
 }

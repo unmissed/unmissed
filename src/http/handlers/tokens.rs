@@ -12,11 +12,11 @@ pub struct TokenForm {
 }
 
 pub async fn index(Authenticated(me): Authenticated<User>) -> laravel::Result<Page> {
-    page(&me, None).await
+    page(&me).await
 }
 
-/// The new token is shown in this one response and never stored, not even in the session, so
-/// there's nowhere to read it back from.
+/// The new token is flashed to this one response: never stored in the session, and kept out of
+/// browser history, so Back can't bring it up again.
 pub async fn store(Authenticated(me): Authenticated<User>, Valid(form): Valid<TokenForm>) -> laravel::Result<Page> {
     let token = ApiToken::new_token();
     create!(ApiToken {
@@ -26,10 +26,10 @@ pub async fn store(Authenticated(me): Authenticated<User>, Valid(form): Valid<To
     })
     .await?;
 
-    page(&me, Some(token)).await
+    Ok(page(&me).await?.flash("token", token))
 }
 
-async fn page(me: &User, new_token: Option<String>) -> laravel::Result<Page> {
+async fn page(me: &User) -> laravel::Result<Page> {
     let tokens = ApiToken::query()
         .filter(ApiToken::user_id.eq(me.id))
         .order_by(ApiToken::id)
@@ -38,10 +38,7 @@ async fn page(me: &User, new_token: Option<String>) -> laravel::Result<Page> {
     let source = Source::query().order_by(Source::id).first().await?;
     let server = laravel::url::to("/").trim_end_matches('/').to_owned();
 
-    Ok(inertia::render(
-        "Tokens/Index",
-        props! { tokens, source, server, new_token },
-    ))
+    Ok(inertia::render("Tokens/Index", props! { tokens, source, server }))
 }
 
 pub async fn destroy(Authenticated(me): Authenticated<User>, token: ApiToken) -> laravel::Result<Redirect> {

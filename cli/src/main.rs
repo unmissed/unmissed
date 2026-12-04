@@ -74,6 +74,7 @@ const SKIPPED_HEADERS: [&str; 9] = [
 
 const MAX_RECONNECT_WAIT: Duration = Duration::from_secs(30);
 const STREAM_SILENCE: Duration = Duration::from_secs(45);
+const REMEMBER_HANDLED: Duration = Duration::from_secs(120);
 /// Waits before each retry when the local app can't be reached, like while it restarts on save.
 const LOCAL_RETRY_WAITS: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)];
 
@@ -238,6 +239,8 @@ fn listen(api: &Api, source: &Source, forward: &str) -> Result<(), String> {
     let stream_agent = stream_agent();
     let forward_agent = forwarding_agent();
     let mut after: Option<i64> = None;
+    // A reconnect sends the last few seconds again, in case one committed while disconnected.
+    let mut handled: Vec<(i64, Instant)> = Vec::new();
     let mut wait = Duration::from_secs(1);
 
     loop {
@@ -270,6 +273,11 @@ fn listen(api: &Api, source: &Source, forward: &str) -> Result<(), String> {
                         }
                         "webhook" => match serde_json::from_str::<Webhook>(&event.data) {
                             Ok(webhook) => {
+                                handled.retain(|(_, at)| at.elapsed() < REMEMBER_HANDLED);
+                                if handled.iter().any(|(id, _)| *id == webhook.id) {
+                                    continue;
+                                }
+                                handled.push((webhook.id, Instant::now()));
                                 // A webhook that committed late has a lower id, and mustn't move
                                 // the resume point back.
                                 after = after.max(Some(webhook.id));
@@ -302,7 +310,8 @@ fn is_event_stream(response: &ureq::http::Response<ureq::Body>) -> bool {
         .headers()
         .get("content-type")
         .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.trim_start().starts_with("text/event-stream"))
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|media_type| media_type.trim().eq_ignore_ascii_case("text/event-stream"))
 }
 
 /// Headers to leave out when forwarding: the connection ones, and any the sender's `Connection`
@@ -324,8 +333,8 @@ fn skipped(headers: &[(String, String)]) -> Vec<String> {
 
 /// Sends one webhook to the local app, and describes how it went in one line.
 ///
-/// When the app can't be reached the webhook never arrived, so it's tried again after each of
-/// `waits`. Any answer, even a 500, is the app's and is shown once: sending it again would only
+/// When the app refuses the connection the webhook never arrived, so it's tried again after each
+/// of `waits`. Any answer, even a 500, is the app's and is shown once: sending it again would only
 /// repeat the bug being debugged. A timeout isn't retried either, since the app may have it.
 fn deliver(agent: &Agent, forward: &str, webhook: &Webhook, waits: &[Duration]) -> String {
     let time = webhook.created_at.get(11..19).unwrap_or_default();
@@ -378,7 +387,7 @@ fn deliver(agent: &Agent, forward: &str, webhook: &Webhook, waits: &[Duration]) 
             return if retries == 0 {
                 format!("{label}  → couldn't reach {forward}: {error}")
             } else {
-                format!("{label}  → gave up after {retries} retries; resend it from the dashboard")
+                format!("{label}  → couldn't reach {forward}, gave up after {retries} retries")
             };
         };
         if retries == 0 {
@@ -474,10 +483,7 @@ mod tests {
             &webhook(),
             &NO_WAIT,
         );
-        assert!(
-            line.ends_with("gave up after 2 retries; resend it from the dashboard"),
-            "{line}"
-        );
+        assert!(line.ends_with("gave up after 2 retries"), "{line}");
     }
 
     #[test]
