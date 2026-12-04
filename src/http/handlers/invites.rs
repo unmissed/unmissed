@@ -4,6 +4,7 @@ use laravel::model::create;
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
+use crate::actions;
 use crate::http::handlers::{joins, team};
 use crate::models::{Invite, User};
 
@@ -37,12 +38,22 @@ pub async fn store(Valid(form): Valid<InviteForm>) -> laravel::Result<Redirect> 
             "You've been invited to help run Unmissed, where your team's webhooks are kept safe and replayed when apps go down.\n\nSet a password to join (the link works for {} days):\n\n{link}",
             Invite::DAYS
         ));
-    if let Err(error) = mail::to(form.email.as_str()).send(message).await {
+    // The log mailer would write a live join link to the logs, so the link is only shown to copy...
+    if actions::mailer::delivers()
+        && let Err(error) = mail::to(form.email.as_str()).send(message).await
+    {
         tracing::warn!(%error, "Invite email couldn't be sent");
     }
 
     inertia::flash("invite_link", link)?;
-    inertia::flash("toast", "Invite created. Send them the link.")?;
+    inertia::flash(
+        "toast",
+        if actions::mailer::delivers() {
+            "Invite emailed. You can also send them the link."
+        } else {
+            "Invite created. Send them the link."
+        },
+    )?;
 
     Ok(redirect!(team::index))
 }

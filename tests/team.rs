@@ -1,25 +1,28 @@
 use app::models::{Invite, User};
-use laravel::mail::{self, Message};
+use laravel::mail;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
 async fn invite(app: &Application, by: &User, email: &str) -> laravel::Result<String> {
     let mail = mail::fake();
 
-    app.post("/invites")
+    let page = app
+        .post("/invites")
         .acting_as(by)
         .form([("email", email)])
+        .follow_redirects()
         .await
-        .assert_redirect_to("/team");
+        .assert_inertia();
 
-    let sent = mail.sent::<Message>();
-    let text = sent.last().and_then(|sent| sent.text()).unwrap_or_default().to_owned();
-    let token = text
-        .split("/join/")
-        .nth(1)
-        .map(|rest| rest.split_whitespace().next().unwrap_or_default().to_owned())
-        .unwrap_or_default();
-    assert!(!token.is_empty(), "the invite email has the link");
+    // Without a mail provider the link is only shown to copy, never written to the log...
+    mail.assert_nothing_sent();
+
+    let link = serde_json::to_value(page.page())?["flash"]["invite_link"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(link.contains("/join/"), "the team page shows the invite link");
+    let token = link.split("/join/").nth(1).unwrap_or_default().to_owned();
 
     Ok(token)
 }

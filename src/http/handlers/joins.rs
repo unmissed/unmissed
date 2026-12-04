@@ -28,7 +28,7 @@ pub async fn store(
     Valid(form): Valid<Join>,
 ) -> laravel::Result<Redirect> {
     let Some(invite) = Invite::find_by_token(&token).await? else {
-        invalid!(password => "This invite has expired. Ask for a new one.");
+        invalid!(password => "This invite link no longer works. Ask for a new one.");
     };
 
     if User::query().filter(User::email.eq(&invite.email)).exists().await? {

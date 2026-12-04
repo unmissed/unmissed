@@ -8,8 +8,8 @@ export default function Join({ email }: { email: string | null }) {
     if (!email) {
         return (
             <AuthLayout
-                title="This invite has expired"
-                subtitle="Invite links work once, for 7 days. Ask a teammate for a new one."
+                title="This invite link no longer works"
+                subtitle="It was used, cancelled or is over 7 days old. Ask a teammate for a new one."
             >
                 <Link href="/login" className="text-sm font-semibold text-kingfisher-deep hover:underline">
                     Sign in instead
