@@ -1,3 +1,4 @@
+use laravel::http::HeaderMap;
 use laravel::http::header::{self, HeaderValue};
 use laravel::http::{Next, Request, Response, middleware};
 use laravel::prelude::*;
@@ -13,9 +14,7 @@ pub struct MultipartContentType(pub HeaderValue);
 /// destination could each read the body as a different type.
 #[middleware]
 pub async fn keep_multipart_bytes(request: Request, next: Next) -> laravel::Result<Response> {
-    let mut content_types = request.headers().get_all(header::CONTENT_TYPE).iter();
-    let first = content_types.next();
-    if content_types.any(|other| Some(other) != first) {
+    if conflicting_content_types(request.headers()) {
         return Ok((
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": "Send a single Content-Type header." })),
@@ -41,4 +40,37 @@ pub async fn keep_multipart_bytes(request: Request, next: Next) -> laravel::Resu
     }
 
     Ok(next.run(Request::from_http(request)).await)
+}
+
+fn conflicting_content_types(headers: &HeaderMap) -> bool {
+    let mut content_types = headers.get_all(header::CONTENT_TYPE).iter();
+    let first = content_types.next();
+    content_types.any(|other| Some(other) != first)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with(content_types: &[&'static str]) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        for content_type in content_types {
+            headers.append(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+        }
+        headers
+    }
+
+    #[test]
+    fn only_differing_content_types_conflict() {
+        assert!(conflicting_content_types(&with(&[
+            "multipart/form-data; boundary=a",
+            "application/json"
+        ])));
+        assert!(!conflicting_content_types(&with(&[
+            "application/json",
+            "application/json"
+        ])));
+        assert!(!conflicting_content_types(&with(&["application/json"])));
+        assert!(!conflicting_content_types(&with(&[])));
+    }
 }
