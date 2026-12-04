@@ -5,6 +5,7 @@ use laravel::http::client;
 use laravel::mail;
 use laravel::model::create;
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 use serde_json::json;
 
 use app::actions::alerts::AlertMessage;
@@ -262,6 +263,144 @@ async fn a_try_that_failed_while_the_app_came_back_goes_again_shortly(app: Appli
     let delivery = Delivery::query().first().await?.unwrap();
     assert_eq!(delivery.attempts_count, 5);
     assert_eq!(delivery.next_attempt_at, laravel::now().timestamp().plus(10.seconds()));
+
+    Ok(())
+}
+
+/// An app that went down a while ago, with two webhooks waiting for it.
+async fn app_down_since(since: Timestamp) -> laravel::Result<Source> {
+    let source = Source::factory()
+        .forwarding_to("https://app.test/secret-path?token=abc")
+        .create()
+        .await?;
+    for _ in 0..2 {
+        webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
+    }
+    db::query!("UPDATE destinations SET alerted_at = {since}")
+        .statement()
+        .await?;
+
+    Ok(source)
+}
+
+#[laravel::test]
+async fn an_alert_added_while_an_app_is_down_hears_about_it_right_away(app: Application) -> laravel::Result<()> {
+    let mail = mail::fake();
+    let http = client::fake().with("alerts.test/*", 200);
+    alert_to_both().await?;
+    let since = laravel::now().timestamp().minus(2.hours());
+    let source = app_down_since(since).await?;
+    let user = User::factory().create().await?;
+
+    app.post("/alerts")
+        .acting_as(&user)
+        .form([("kind", "email"), ("target", "new@example.com")])
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash("toast", "Alert added. app.test is down right now, so we just sent it.");
+
+    mail.assert_sent_times::<AlertMessage>(1);
+    mail.assert_sent_where::<AlertMessage>(|sent| {
+        sent.has_to("new@example.com")
+            && sent.mailable().event == "destination.down"
+            && sent.subject() == "app.test isn't accepting webhooks"
+            && sent.text().is_some_and(|text| {
+                text.contains(&format!(
+                    "app.test has been down since {}. Webhooks from {} are safe",
+                    since.format("%Y-%m-%d %H:%M UTC"),
+                    source.name
+                )) && !text.contains("secret-path")
+            })
+    });
+    http.assert_nothing_sent();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_alert_added_while_everything_is_up_sends_nothing(app: Application) -> laravel::Result<()> {
+    let mail = mail::fake();
+    let http = client::fake();
+    Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    let user = User::factory().create().await?;
+
+    app.post("/alerts")
+        .acting_as(&user)
+        .form([("kind", "email"), ("target", "new@example.com")])
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash("toast", "Alert added. Send a test to check it arrives.");
+
+    mail.assert_nothing_sent();
+    http.assert_nothing_sent();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_alerts_page_shows_which_apps_are_down_right_now(app: Application) -> laravel::Result<()> {
+    let since = laravel::now().timestamp().minus(2.hours());
+    let source = app_down_since(since).await?;
+    Source::factory()
+        .forwarding_to("https://up.test/webhooks")
+        .create()
+        .await?;
+    let user = User::factory().create().await?;
+
+    let page = app.get("/alerts").acting_as(&user).await.assert_inertia();
+    page.component("Alerts/Index")
+        .has_count("outages", 1)
+        .first("outages", |outage| {
+            outage
+                .equals("host", "app.test")
+                .equals("since", since)
+                .equals("source_id", source.id)
+                .equals("source_name", source.name.as_str())
+                .equals("waiting", 2)
+        });
+
+    let props = serde_json::to_string(page.page())?;
+    assert!(
+        !props.contains("secret-path"),
+        "the page never shows a destination's path"
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn alerts_and_deliveries_say_they_come_from_unmissed(app: Application) -> laravel::Result<()> {
+    let user_agent = format!("Unmissed/{}", env!("CARGO_PKG_VERSION"));
+    let http = client::fake().with("alerts.test/*", 200).with("app.test/*", 200);
+    let alert = create!(Alert {
+        kind: AlertKind::Webhook,
+        target: "https://alerts.test/hook"
+    })
+    .await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    let user = User::factory().create().await?;
+
+    app.post(format!("/alerts/{}/pings", alert.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect_to("/alerts");
+    webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
+    deliveries::work(10, 1).await?;
+
+    http.assert_sent(|request| {
+        request.url() == "https://alerts.test/hook" && request.header("user-agent") == Some(user_agent.as_str())
+    });
+    http.assert_sent(|request| {
+        request.url() == "https://app.test/webhooks" && request.header("user-agent") == Some(user_agent.as_str())
+    });
 
     Ok(())
 }

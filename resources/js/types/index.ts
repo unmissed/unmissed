@@ -125,3 +125,11 @@ export interface Alert {
     kind: AlertKind;
     target: string;
 }
+
+export interface Outage {
+    host: string;
+    since: string;
+    source_id: number;
+    source_name: string;
+    waiting: number;
+}
