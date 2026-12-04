@@ -7,6 +7,7 @@ use laravel::validation::invalid;
 use serde::{Deserialize, Serialize};
 
 pub mod destinations;
+pub mod replays;
 
 use crate::http::handlers::ingest;
 use crate::models::{DedupeBy, DeliveryStatus, Destination, FilterOn, SignatureScheme, Source};
@@ -53,7 +54,7 @@ impl SourceForm {
 }
 
 #[laravel::query]
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct EventFilters {
     #[serde(skip_serializing)]
     pub before: Option<i64>,
@@ -214,9 +215,14 @@ pub async fn store(Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> 
     Ok(redirect!(show, &source))
 }
 
-pub async fn show(source: Source, Query(filters): Query<EventFilters>) -> laravel::Result<Page> {
-    let before = filters.before.unwrap_or(i64::MAX);
-    let limit = EVENTS_PER_PAGE + 1;
+/// The source's webhooks that match the filters, newest first...
+async fn events(
+    source_id: i64,
+    filters: &EventFilters,
+    before: i64,
+    limit: i64,
+    replaying: bool,
+) -> laravel::Result<Vec<EventRow>> {
     let status = filters.status;
     let search = filters.search();
     let pattern = search.map(|q| format!("%{}%", q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")));
@@ -224,7 +230,7 @@ pub async fn show(source: Source, Query(filters): Query<EventFilters>) -> larave
     let since = filters.since.map(Since::timestamp);
 
     // The worst outcome across destinations leads, so one failing destination is never hidden...
-    let mut events = db::query!(
+    let events = db::query!(
         "SELECT * FROM (
              SELECT w.id, w.method, w.size, w.content_type, w.created_at, w.rejection, w.duplicate_of,
                     d.status, d.destinations_count, d.delivered_count, d.attempts_count,
@@ -247,7 +253,7 @@ pub async fn show(source: Source, Query(filters): Query<EventFilters>) -> larave
                      ORDER BY destination_id, id DESC
                  ) latest
              ) d
-             WHERE w.source_id = {source.id} AND w.id < {before}
+             WHERE w.source_id = {source_id} AND w.id < {before}
                AND ({since}::timestamp IS NULL OR w.created_at >= {since})
                AND ({pattern}::text IS NULL
                     OR w.id = {id}
@@ -255,12 +261,20 @@ pub async fn show(source: Source, Query(filters): Query<EventFilters>) -> larave
                     OR encode(w.body, 'escape') ILIKE {pattern}
                     OR w.headers::text ILIKE {pattern})
          ) events
-         WHERE {status}::text IS NULL OR outcome = {status}
+         WHERE ({status}::text IS NULL OR outcome = {status})
+           AND (NOT {replaying} OR {status}::text IS NOT NULL OR outcome NOT IN ('rejected', 'duplicate'))
          ORDER BY id DESC
          LIMIT {limit}"
     )
     .select_as::<EventRow>()
     .await?;
+
+    Ok(events)
+}
+
+pub async fn show(source: Source, Query(filters): Query<EventFilters>) -> laravel::Result<Page> {
+    let before = filters.before.unwrap_or(i64::MAX);
+    let mut events = events(source.id, &filters, before, EVENTS_PER_PAGE + 1, false).await?;
 
     let older = if events.len() as i64 > EVENTS_PER_PAGE {
         events.truncate(EVENTS_PER_PAGE as usize);
@@ -271,10 +285,17 @@ pub async fn show(source: Source, Query(filters): Query<EventFilters>) -> larave
 
     let receiving_url = route!(ingest::store, &source)?;
     let destinations = source.destinations().await?;
+    let paged = filters.before.is_some();
+    let filtered = filters.any();
+    let source_id = source.id;
+    let matching_filters = filters.clone();
 
     Ok(inertia::render(
         "Sources/Show",
-        props! { source, receiving_url, destinations, events, older, paged => filters.before.is_some(), filtered => filters.any(), filters },
+        props! {
+            source, receiving_url, destinations, events, older, paged, filtered, filters,
+            matching => inertia::defer(async move || replays::matching(source_id, &matching_filters).await),
+        },
     ))
 }
 

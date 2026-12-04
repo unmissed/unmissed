@@ -1,6 +1,6 @@
-import { Link, router, usePoll } from '@inertiajs/react';
-import { useEffect, useRef, useState } from 'react';
-import { buttonClass, Card, CopyField, PageHeader, StatusBadge } from '@/components/ui';
+import { Deferred, Link, router, usePoll } from '@inertiajs/react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { Button, buttonClass, Card, CopyField, PageHeader, StatusBadge } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { bytes, dateTime, timeAgo } from '@/lib/format';
 import type { Destination, EventFilters, EventRow, Source } from '@/types';
@@ -14,6 +14,36 @@ interface Props {
     paged: boolean;
     filtered: boolean;
     filters: EventFilters;
+    matching?: number | null;
+}
+
+const MAX_REPLAY = 1000;
+
+function ResendMatching({ source, filters, matching }: { source: Source; filters: EventFilters; matching: number }) {
+    const [sending, setSending] = useState(false);
+
+    if (matching === 0) return null;
+
+    const count = Math.min(matching, MAX_REPLAY);
+    const label = matching > MAX_REPLAY ? `Resend newest ${count.toLocaleString()}` : `Resend ${count} matching`;
+
+    function resend() {
+        const what = count === 1 ? 'this webhook' : `these ${count.toLocaleString()} webhooks`;
+
+        if (confirm(`Send ${what} to your app again?`)) {
+            router.post(`/sources/${source.id}/replays${query(filters)}`, undefined, {
+                preserveScroll: true,
+                onStart: () => setSending(true),
+                onFinish: () => setSending(false),
+            });
+        }
+    }
+
+    return (
+        <Button variant="secondary" onClick={resend} disabled={sending}>
+            {label}
+        </Button>
+    );
 }
 
 const selectClass =
@@ -32,7 +62,7 @@ function query(filters: EventFilters, before?: number) {
     return search ? `?${search}` : '';
 }
 
-function FilterBar({ source, filters }: { source: Source; filters: EventFilters }) {
+function FilterBar({ source, filters, children }: { source: Source; filters: EventFilters; children?: ReactNode }) {
     const [q, setQ] = useState(filters.q ?? '');
     const first = useRef(true);
     const pending = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -96,11 +126,22 @@ function FilterBar({ source, filters }: { source: Source; filters: EventFilters 
                 <option value="7d">Last 7 days</option>
                 <option value="30d">Last 30 days</option>
             </select>
+            {children}
         </div>
     );
 }
 
-export default function Show({ source, receiving_url, destinations, events, older, paged, filtered, filters }: Props) {
+export default function Show({
+    source,
+    receiving_url,
+    destinations,
+    events,
+    older,
+    paged,
+    filtered,
+    filters,
+    matching,
+}: Props) {
     usePoll(3000, { only: ['events', 'older'] });
 
     return (
@@ -154,7 +195,15 @@ export default function Show({ source, receiving_url, destinations, events, olde
 
             <h2 className="mt-10 text-lg font-bold text-ink">Webhooks</h2>
 
-            {(filtered || events.length > 0 || paged) && <FilterBar source={source} filters={filters} />}
+            {(filtered || events.length > 0 || paged) && (
+                <FilterBar source={source} filters={filters}>
+                    {filtered && (
+                        <Deferred data="matching" fallback={<span aria-hidden className="w-0" />}>
+                            {matching ? <ResendMatching source={source} filters={filters} matching={matching} /> : null}
+                        </Deferred>
+                    )}
+                </FilterBar>
+            )}
 
             {events.length === 0 && filtered ? (
                 <Card className="mt-4 px-6 py-12 text-center">
