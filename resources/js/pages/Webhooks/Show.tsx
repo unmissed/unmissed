@@ -42,7 +42,7 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
     usePoll(3000, { only: ['deliveries'] });
 
     return (
-        <AppLayout title={`Webhook #${webhook.id}`}>
+        <AppLayout title={webhook.event_type ? `${webhook.event_type} #${webhook.id}` : `Webhook #${webhook.id}`}>
             <PageHeader
                 eyebrow={
                     <Link href={`/sources/${source.id}`} className="hover:text-ink">
@@ -50,8 +50,14 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                     </Link>
                 }
                 title={
-                    <span className="flex items-center gap-3">
-                        Webhook #{webhook.id}
+                    <span className="flex min-w-0 items-center gap-3">
+                        {webhook.event_type ? (
+                            <span className="min-w-0 truncate">
+                                {webhook.event_type} <span className="text-ink/50">#{webhook.id}</span>
+                            </span>
+                        ) : (
+                            <>Webhook #{webhook.id}</>
+                        )}
                         {latest ? (
                             <StatusBadge status={latest.status} />
                         ) : (

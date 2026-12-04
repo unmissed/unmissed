@@ -17,10 +17,11 @@ pub async fn receive(
         .find(|(name, _)| name == "content-type")
         .map(|(_, value)| value.clone());
     let size = body.len() as i64;
+    let event = filters::Event::new(&headers, &body);
+    let event_type = event.event_type(source.signature_scheme);
     let (dedupe_key, targets) = match rejection {
         Some(_) => (None, Vec::new()),
         None => {
-            let event = filters::Event::new(&headers, &body);
             let destinations = source.destinations().await?;
 
             (
@@ -47,6 +48,7 @@ pub async fn receive(
             headers: headers.clone(),
             body: body.clone(),
             content_type: content_type.clone(),
+            event_type: event_type.clone(),
             size: size,
             rejection: rejection,
             dedupe_key: dedupe_key.clone(),
