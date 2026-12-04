@@ -20,6 +20,7 @@
 - **Spikes don't knock your app over.** Cap how fast each destination gets webhooks. The rest wait their turn; none are dropped.
 - **Find any webhook in seconds.** Search bodies and headers, and filter by status and time.
 - **Sent twice? Handled once.** When a sender repeats a webhook, your app gets it only once, so no customer is charged twice.
+- **Bring the whole team.** Invite as many teammates as you like, free.
 - **Your data stays yours.** Runs on your server, not someone else's.
 - **No per-event bill.** Free to self-host.
 
@@ -39,7 +40,7 @@ cd unmissed
 APP_URL=https://hooks.example.com docker compose up -d
 ```
 
-Open port 8080 and create your admin account. Put it behind HTTPS before you give its URLs to anyone.
+Open port 8080 and create your account, then invite your team from the Team page. Put it behind HTTPS before you give its URLs to anyone.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
