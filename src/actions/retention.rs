@@ -1,6 +1,10 @@
 use laravel::db;
+use laravel::prelude::*;
 
 const BATCH: i64 = 1000;
+/// A webhook sent within this many hours stays, whatever its age. Rate limits and down alerts read
+/// recent deliveries, so deleting a just-resent webhook would undercount one or wake the other.
+const RECENTLY_SENT_HOURS: i64 = 72;
 
 pub struct Pruned {
     pub deleted: u64,
@@ -9,9 +13,11 @@ pub struct Pruned {
 }
 
 /// Deletes webhooks older than their source keeps them, at most `batches` batches at a time.
-/// Webhooks still waiting to be sent stay, whatever their age...
+/// Webhooks still waiting to be sent, sent recently, or with a copy still kept stay, whatever their
+/// age, so a "duplicate of" link never points at nothing and later copies are still caught...
 pub async fn prune(batches: usize) -> laravel::Result<Pruned> {
     let now = laravel::now().timestamp();
+    let recently = now.minus(RECENTLY_SENT_HOURS.hours());
     let mut deleted = 0;
 
     // Small batches keep each delete short, so incoming webhooks never wait on a long lock.
@@ -25,8 +31,10 @@ pub async fn prune(batches: usize) -> laravel::Result<Pruned> {
                    AND w.created_at < {now} - make_interval(days => s.retention_days)
                    AND NOT EXISTS (
                        SELECT 1 FROM deliveries d
-                       WHERE d.webhook_id = w.id AND d.status IN ('pending', 'retrying')
+                       WHERE d.webhook_id = w.id
+                         AND (d.status IN ('pending', 'retrying') OR d.updated_at > {recently})
                    )
+                   AND NOT EXISTS (SELECT 1 FROM webhooks dup WHERE dup.duplicate_of = w.id)
                  LIMIT {BATCH}
                  FOR UPDATE OF w SKIP LOCKED
              )"

@@ -38,6 +38,9 @@ const eventIds: Partial<Record<SignatureScheme, { on: FilterOn; field: string }>
     standard_webhooks: { on: 'header', field: 'webhook-id' },
 };
 
+const controlClass =
+    'rounded-lg border border-ink/20 bg-white px-3 py-2 text-sm text-ink shadow-xs outline-none focus:border-kingfisher focus:ring-2 focus:ring-kingfisher/25';
+
 const selectClass =
     'mt-1.5 block w-full rounded-lg border border-ink/20 bg-white px-3 py-2 text-sm text-ink shadow-xs outline-none focus:border-kingfisher focus:ring-2 focus:ring-kingfisher/25';
 
@@ -53,6 +56,13 @@ export default function SourceForm({
     const [scheme, setScheme] = useState<SignatureScheme | ''>(source?.signature_scheme ?? '');
     const selected = schemes.find((option) => option.value === scheme);
     const [dedupeBy, setDedupeBy] = useState<DedupeBy | ''>(source?.dedupe_by ?? '');
+    const [retention, setRetention] = useState<string>(
+        source?.retention_days == null
+            ? ''
+            : RETENTION_DAYS.includes(source.retention_days)
+              ? String(source.retention_days)
+              : 'custom',
+    );
     const idLocation = (scheme && eventIds[scheme]) || { on: 'body', field: '' };
     const keepsSecret = hasSigningSecret && scheme !== '' && scheme === source?.signature_scheme;
 
@@ -187,18 +197,35 @@ export default function SourceForm({
 
                     <label className="block">
                         <span className="text-sm font-semibold text-ink">Keep webhooks</span>
-                        <select
-                            name="retention_days"
-                            defaultValue={source?.retention_days ?? ''}
-                            className={selectClass}
-                        >
-                            <option value="">Forever</option>
-                            {retentionOptions(source?.retention_days).map((days) => (
-                                <option key={days} value={days}>
-                                    For {retentionLabel(days)}
-                                </option>
-                            ))}
-                        </select>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                            <select
+                                name={retention === 'custom' ? undefined : 'retention_days'}
+                                value={retention}
+                                onChange={(event) => setRetention(event.target.value)}
+                                aria-label="Keep webhooks"
+                                className={`${controlClass} block min-w-0 flex-1`}
+                            >
+                                <option value="">Forever</option>
+                                {RETENTION_DAYS.map((days) => (
+                                    <option key={days} value={days}>
+                                        For {retentionLabel(days)}
+                                    </option>
+                                ))}
+                                <option value="custom">For a number of days…</option>
+                            </select>
+                            {retention === 'custom' && (
+                                <input
+                                    type="number"
+                                    name="retention_days"
+                                    defaultValue={source?.retention_days ?? 14}
+                                    min={7}
+                                    max={3650}
+                                    required
+                                    aria-label="Days to keep webhooks"
+                                    className={`${controlClass} block w-28`}
+                                />
+                            )}
+                        </div>
                         <span className="mt-1.5 block text-xs text-ink/60">
                             Older webhooks are deleted to keep your database small. Ones still being retried are always
                             kept.
@@ -221,12 +248,6 @@ export default function SourceForm({
 
 const RETENTION_DAYS = [7, 30, 90, 365];
 
-function retentionOptions(current: number | null | undefined): number[] {
-    return current && !RETENTION_DAYS.includes(current)
-        ? [...RETENTION_DAYS, current].sort((a, b) => a - b)
-        : RETENTION_DAYS;
-}
-
 export function retentionLabel(days: number): string {
-    return days === 365 ? '1 year' : `${days} days`;
+    return days === 365 ? '1 year' : days === 1 ? '1 day' : `${days} days`;
 }
