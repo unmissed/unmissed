@@ -1,4 +1,4 @@
-import { Form } from '@inertiajs/react';
+import { Form, Link } from '@inertiajs/react';
 import { Button, Field } from '@/components/ui';
 import AuthLayout from '@/layouts/AuthLayout';
 
@@ -25,10 +25,23 @@ export default function Login() {
                             required
                             error={errors.password}
                         />
-                        <label className="flex items-center gap-2 text-sm text-ink/80">
-                            <input type="checkbox" name="remember" value="1" className="size-4 rounded accent-amber" />
-                            Keep me logged in
-                        </label>
+                        <div className="flex items-center justify-between gap-4">
+                            <label className="flex items-center gap-2 text-sm text-ink/80">
+                                <input
+                                    type="checkbox"
+                                    name="remember"
+                                    value="1"
+                                    className="size-4 rounded accent-amber"
+                                />
+                                Keep me logged in
+                            </label>
+                            <Link
+                                href="/forgot-password"
+                                className="text-sm font-semibold text-kingfisher-deep hover:underline"
+                            >
+                                Forgot password?
+                            </Link>
+                        </div>
                         <Button type="submit" disabled={processing} className="w-full">
                             Log in
                         </Button>

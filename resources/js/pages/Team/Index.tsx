@@ -37,7 +37,7 @@ function RoleBadge({ role }: { role: Role }) {
 }
 
 export default function Index({ users, invites }: { users: Member[]; invites: Invite[] }) {
-    const { invite_link, invite_email } = usePage().flash;
+    const { invite_link, invite_email, reset_link, reset_email } = usePage().flash;
     const admin = usePage().props.auth.user?.role === 'admin';
 
     function changeRole(member: Member, role: Role) {
@@ -48,6 +48,10 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
         if (confirm(`Remove ${member.email}? They won't be able to sign in.`)) {
             router.delete(`/users/${member.id}`, { preserveScroll: true });
         }
+    }
+
+    function resetPassword(member: Member) {
+        router.post(`/users/${member.id}/password-resets`, {}, { preserveScroll: true });
     }
 
     function cancel(invite: Invite) {
@@ -86,6 +90,9 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                                         <option value="member">Member</option>
                                         <option value="admin">Admin</option>
                                     </select>
+                                    <Button variant="secondary" onClick={() => resetPassword(member)}>
+                                        Reset password
+                                    </Button>
                                     <Button variant="danger" onClick={() => remove(member)}>
                                         Remove
                                     </Button>
@@ -127,6 +134,21 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                         )}
                         <div className="mt-2">
                             <CopyField value={invite_link} label="Copy invite link" />
+                        </div>
+                    </div>
+                )}
+
+                {typeof reset_link === 'string' && (
+                    <div className="mt-4 rounded-lg bg-paper/60 p-3">
+                        <div className="text-sm font-semibold text-ink">
+                            Send {typeof reset_email === 'string' ? reset_email : 'them'} this link
+                        </div>
+                        <p className="mt-1 text-xs text-ink/60">
+                            It lets them choose a new password. It works once, for an hour, and anyone with it can sign
+                            in as them, so send it privately. It's only shown now.
+                        </p>
+                        <div className="mt-2">
+                            <CopyField value={reset_link} label="Copy reset link" />
                         </div>
                     </div>
                 )}
