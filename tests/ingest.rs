@@ -140,3 +140,67 @@ async fn a_multipart_webhook_is_checked_and_forwarded_byte_for_byte(app: Applica
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_mixed_case_quoted_boundary_is_kept_as_sent(app: Application) -> laravel::Result<()> {
+    let http = client::fake().with("app.test/*", 200);
+    let source = Source::factory()
+        .forwarding_to("https://app.test/inbound")
+        .create()
+        .await?;
+    let content_type = "Multipart/Form-Data; Boundary=\"x YzZY\"";
+    let body =
+        b"--x YzZY\r\nContent-Disposition: form-data; name=\"to\"\r\n\r\norders@shop.test\r\n--x YzZY--\r\n".to_vec();
+
+    app.post(format!("/in/{}", source.token))
+        .header("content-type", content_type)
+        .body(body.clone())
+        .await
+        .assert_ok();
+
+    let webhook = Webhook::first_where(Webhook::source_id.eq(source.id)).await?.unwrap();
+    assert_eq!(webhook.body, body);
+    assert_eq!(webhook.content_type.as_deref(), Some(content_type));
+
+    deliveries::work(10, 1).await?;
+    http.assert_sent(|request| request.body() == body.as_slice() && request.has_header("content-type", content_type));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_multipart_body_over_laravels_2_mb_default_is_accepted(app: Application) -> laravel::Result<()> {
+    let source = Source::factory().create().await?;
+    let mut body = b"--xYzZY\r\nContent-Disposition: form-data; name=\"file\"; filename=\"scan.pdf\"\r\n\r\n".to_vec();
+    body.resize(body.len() + 3 * 1024 * 1024, b'a');
+    body.extend_from_slice(b"\r\n--xYzZY--\r\n");
+
+    app.post(format!("/in/{}", source.token))
+        .header("content-type", MULTIPART)
+        .body(body.clone())
+        .await
+        .assert_ok();
+
+    let webhook = Webhook::first_where(Webhook::source_id.eq(source.id)).await?.unwrap();
+    assert_eq!(webhook.body.len(), body.len());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_multipart_body_over_25_mb_is_refused(app: Application) -> laravel::Result<()> {
+    let source = Source::factory().create().await?;
+    let mut body = b"--xYzZY\r\nContent-Disposition: form-data; name=\"file\"; filename=\"big.bin\"\r\n\r\n".to_vec();
+    body.resize(body.len() + 26 * 1024 * 1024, b'a');
+    body.extend_from_slice(b"\r\n--xYzZY--\r\n");
+
+    app.post(format!("/in/{}", source.token))
+        .header("content-type", MULTIPART)
+        .body(body)
+        .await
+        .assert_status(413);
+
+    app.assert_database_empty("webhooks").await;
+
+    Ok(())
+}
