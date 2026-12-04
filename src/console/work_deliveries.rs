@@ -12,7 +12,7 @@ const PRUNE_BATCHES: usize = 10;
 const PRUNE_BACKLOG_EVERY: Duration = Duration::from_secs(60);
 
 /// Forward received webhooks to their destinations until stopped.
-#[command("deliveries:work", long_running)]
+#[command("deliveries:work", with_ticks)]
 pub async fn work_deliveries(
     /// How many webhooks to send at the same time.
     #[arg(long, default_value_t = 10)]

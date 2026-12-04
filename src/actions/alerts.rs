@@ -96,11 +96,17 @@ pub async fn delivered(destination: &Destination) -> laravel::Result<()> {
 }
 
 /// Just the host, since a destination URL can carry a secret in its path or query...
-pub fn host(url: &str) -> &str {
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+pub fn host(url: &str) -> String {
+    // Parsed properly, so a malformed URL can't pass part of its path or query off as the host.
+    let Ok(url) = url::Url::parse(url) else {
+        return String::new();
+    };
 
-    authority.rsplit_once('@').map_or(authority, |(_, host)| host)
+    match (url.host_str(), url.port()) {
+        (Some(host), Some(port)) => format!("{host}:{port}"),
+        (Some(host), None) => host.to_owned(),
+        (None, _) => String::new(),
+    }
 }
 
 /// Sends to every alert, logging failures so a broken alert never stops deliveries...
@@ -163,5 +169,7 @@ mod tests {
         assert_eq!(host("https://app.example.com/hooks?token=secret"), "app.example.com");
         assert_eq!(host("http://user:pass@localhost:9099/stripe"), "localhost:9099");
         assert_eq!(host("https://example.com"), "example.com");
+        assert_eq!(host("https:app.test/hooks?callback=https://secret-token"), "app.test");
+        assert_eq!(host("not a url ://secret"), "");
     }
 }

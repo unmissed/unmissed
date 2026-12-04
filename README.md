@@ -70,6 +70,12 @@ scrape_configs:
 
 You get webhooks received per source (accepted, rejected or duplicate), send attempts and give-ups per destination, how many webhooks are waiting and how old the oldest is, and which destinations are down. Alert on `unmissed_oldest_waiting_seconds` to hear about a backlog before it matters.
 
+Series are labelled by id, so renaming a source doesn't break your graphs. Names come from `unmissed_source_info` and `unmissed_destination_info`:
+
+```promql
+sum by (source) (rate(unmissed_webhooks_received_total[5m]) * on (job, instance, source_id) group_left (source) unmissed_source_info)
+```
+
 
 ### Coming from Hookdeck
 
