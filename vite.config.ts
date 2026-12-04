@@ -10,7 +10,7 @@ export default defineConfig({
         options: { denyWarnings: true, typeAware: true, typeCheck: true },
     },
     test: {
-        include: ['resources/js/**/*.test.ts'],
+        include: ['resources/js/**/*.test.{ts,tsx}'],
     },
     fmt: {
         printWidth: 120,
