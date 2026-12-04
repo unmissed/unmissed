@@ -12,18 +12,12 @@ pub struct TokenForm {
 }
 
 pub async fn index(Authenticated(me): Authenticated<User>) -> laravel::Result<Page> {
-    let tokens = ApiToken::query()
-        .filter(ApiToken::user_id.eq(me.id))
-        .order_by(ApiToken::id)
-        .get()
-        .await?;
-    let source = Source::query().order_by(Source::id).first().await?;
-    let server = laravel::url::to("/").trim_end_matches('/').to_owned();
-
-    Ok(inertia::render("Tokens/Index", props! { tokens, source, server }))
+    page(&me, None).await
 }
 
-pub async fn store(Authenticated(me): Authenticated<User>, Valid(form): Valid<TokenForm>) -> laravel::Result<Redirect> {
+/// The new token is shown in this one response and never stored, not even in the session, so
+/// there's nowhere to read it back from.
+pub async fn store(Authenticated(me): Authenticated<User>, Valid(form): Valid<TokenForm>) -> laravel::Result<Page> {
     let token = ApiToken::new_token();
     create!(ApiToken {
         user_id: me.id,
@@ -32,10 +26,22 @@ pub async fn store(Authenticated(me): Authenticated<User>, Valid(form): Valid<To
     })
     .await?;
 
-    inertia::flash("token", token)?;
-    inertia::flash("toast", "Token created. Copy it now.")?;
+    page(&me, Some(token)).await
+}
 
-    Ok(redirect!(index))
+async fn page(me: &User, new_token: Option<String>) -> laravel::Result<Page> {
+    let tokens = ApiToken::query()
+        .filter(ApiToken::user_id.eq(me.id))
+        .order_by(ApiToken::id)
+        .get()
+        .await?;
+    let source = Source::query().order_by(Source::id).first().await?;
+    let server = laravel::url::to("/").trim_end_matches('/').to_owned();
+
+    Ok(inertia::render(
+        "Tokens/Index",
+        props! { tokens, source, server, new_token },
+    ))
 }
 
 pub async fn destroy(Authenticated(me): Authenticated<User>, token: ApiToken) -> laravel::Result<Redirect> {

@@ -13,6 +13,8 @@ use crate::models::{ApiToken, Source, Webhook};
 const BATCH: u64 = 10;
 /// How many idle polls between checks that the client and its token are still there.
 const CHECK_EVERY: u32 = 15;
+/// How long a skipped id is watched for a webhook whose insert commits late.
+const LATE_SECONDS: i64 = 30;
 
 #[laravel::query]
 pub struct StreamFrom {
@@ -56,14 +58,109 @@ pub async fn received_after(source_id: i64, after: i64) -> laravel::Result<Vec<W
         .await
 }
 
-/// Streams webhooks to the `unmissed listen` CLI as they arrive.
+/// Where a stream is in a source's webhooks.
 ///
-/// This mirror is for local development, so it reads by id: a webhook whose insert commits after a
-/// later one can be missed here. Delivery to real destinations doesn't depend on it.
+/// Ids are handed out when an insert starts, not when it commits, so a webhook can show up after
+/// one with a higher id. The ids skipped over are watched for a while, and a webhook that lands in
+/// one is still sent.
+pub struct Cursor {
+    pub after: i64,
+    gaps: Vec<Gap>,
+}
+
+/// Ids between `above` and `below`, not seen yet, that a late commit could still fill.
+struct Gap {
+    above: i64,
+    below: i64,
+    until: Timestamp,
+}
+
+impl Cursor {
+    pub fn new(after: i64) -> Self {
+        Self {
+            after,
+            gaps: Vec::new(),
+        }
+    }
+
+    /// The next webhooks to send: any that committed late, then new ones in order. The second
+    /// value says whether new ones were left over for the next call.
+    pub async fn next(&mut self, source_id: i64) -> laravel::Result<(Vec<Webhook>, bool)> {
+        let now = laravel::now().timestamp();
+        self.gaps.retain(|gap| gap.until > now);
+
+        let mut webhooks = self.late(source_id).await?;
+        let new = received_after(source_id, self.after).await?;
+        let more = new.len() as u64 == BATCH;
+
+        for webhook in &new {
+            if webhook.id > self.after + 1 {
+                self.gaps.push(Gap {
+                    above: self.after,
+                    below: webhook.id,
+                    until: now.plus(LATE_SECONDS.seconds()),
+                });
+            }
+            self.after = webhook.id;
+        }
+        webhooks.extend(new);
+
+        Ok((webhooks, more))
+    }
+
+    async fn late(&mut self, source_id: i64) -> laravel::Result<Vec<Webhook>> {
+        let (Some(above), Some(below)) = (
+            self.gaps.iter().map(|gap| gap.above).min(),
+            self.gaps.iter().map(|gap| gap.below).max(),
+        ) else {
+            return Ok(Vec::new());
+        };
+
+        // Ids only, from the index, since most of the span is webhooks already sent.
+        let ids: Vec<i64> = Webhook::query()
+            .filter(Webhook::source_id.eq(source_id))
+            .filter(Webhook::id.gt(above))
+            .filter(Webhook::id.lt(below))
+            .pluck(Webhook::id)
+            .await?
+            .into_iter()
+            .filter(|id| self.gaps.iter().any(|gap| gap.above < *id && *id < gap.below))
+            .collect();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        for id in &ids {
+            let Some(index) = self.gaps.iter().position(|gap| gap.above < *id && *id < gap.below) else {
+                continue;
+            };
+            let gap = self.gaps.remove(index);
+            self.gaps.push(Gap {
+                above: gap.above,
+                below: *id,
+                until: gap.until,
+            });
+            self.gaps.push(Gap {
+                above: *id,
+                below: gap.below,
+                until: gap.until,
+            });
+        }
+        self.gaps.retain(|gap| gap.below > gap.above + 1);
+
+        Webhook::query()
+            .filter(Webhook::id.is_in(ids))
+            .order_by(Webhook::id)
+            .get()
+            .await
+    }
+}
+
+/// Streams webhooks to the `unmissed listen` CLI as they arrive.
 pub async fn show(source: Source, Query(from): Query<StreamFrom>, request: Request) -> laravel::Result<EventStream> {
     let source_id = source.id;
     let token_hash = request.bearer_token().map(ApiToken::hash).unwrap_or_default();
-    let mut after = match from.after {
+    let after = match from.after {
         Some(after) => after,
         None => db::query!("SELECT COALESCE(MAX(id), 0) FROM webhooks WHERE source_id = {source_id}")
             .scalar::<i64>()
@@ -73,19 +170,19 @@ pub async fn show(source: Source, Query(from): Query<StreamFrom>, request: Reque
 
     Ok(EventStream::channel(async move |sender| {
         sender.send(Event::new("ready", after.to_string())).await?;
+        let mut cursor = Cursor::new(after);
         let mut idle = 0;
 
         loop {
-            let webhooks = received_after(source_id, after).await?;
-            let caught_up = (webhooks.len() as u64) < BATCH;
+            let (webhooks, more) = cursor.next(source_id).await?;
 
             for webhook in webhooks {
-                after = webhook.id;
+                let id = webhook.id.to_string();
                 let data = serde_json::to_string(&StreamedWebhook::from(webhook))?;
-                sender.send(Event::new("webhook", data).id(after.to_string())).await?;
+                sender.send(Event::new("webhook", data).id(id)).await?;
             }
 
-            if caught_up {
+            if !more {
                 idle += 1;
 
                 // A revoked token stops getting webhooks, and a ping notices a client that left,

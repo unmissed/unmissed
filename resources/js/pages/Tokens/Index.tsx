@@ -1,4 +1,4 @@
-import { Form, router, usePage } from '@inertiajs/react';
+import { Form, router } from '@inertiajs/react';
 import { Button, Card, CopyField, PageHeader } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { timeAgo } from '@/lib/format';
@@ -15,13 +15,13 @@ interface Props {
     tokens: Token[];
     source: Source | null;
     server: string;
+    new_token: string | null;
 }
 
 const codeClass =
     'mt-2 max-w-full overflow-x-auto rounded-lg bg-ink px-4 py-3 font-mono text-xs leading-relaxed text-paper';
 
-export default function Index({ tokens, source, server }: Props) {
-    const { token } = usePage().flash;
+export default function Index({ tokens, source, server, new_token: token }: Props) {
     const sourceName = source ? quoted(source.name) : '"My source"';
 
     function revoke(revoked: Token) {

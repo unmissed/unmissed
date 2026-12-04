@@ -1,5 +1,5 @@
 use app::actions::webhooks;
-use app::http::handlers::api::sources::stream::{StreamedWebhook, received_after};
+use app::http::handlers::api::sources::stream::{Cursor, StreamedWebhook, received_after};
 use app::models::{ApiToken, Source, User};
 use laravel::testing::prelude::*;
 
@@ -8,15 +8,19 @@ async fn token_for(app: &Application, user: &User) -> laravel::Result<String> {
         .post("/tokens")
         .acting_as(user)
         .form([("name", "My laptop")])
-        .follow_redirects()
         .await
         .assert_inertia();
 
-    let token = serde_json::to_value(page.page())?["flash"]["token"]
+    let token = serde_json::to_value(page.page())?["props"]["new_token"]
         .as_str()
         .unwrap_or_default()
         .to_owned();
     assert!(token.starts_with("unm_"), "the new token is shown once");
+    app.get("/tokens")
+        .acting_as(user)
+        .await
+        .assert_inertia()
+        .equals("new_token", serde_json::Value::Null);
 
     Ok(token)
 }
@@ -123,6 +127,53 @@ async fn the_stream_reads_each_new_webhook_once_in_order(_app: Application) -> l
 
     let streamed = serde_json::to_value(StreamedWebhook::from(received_after(source.id, 0).await?.remove(0)))?;
     assert_eq!(streamed["headers"][0], serde_json::json!(["x-test", "1"]));
+
+    Ok(())
+}
+
+async fn reserve_an_id() -> laravel::Result<i64> {
+    Ok(laravel::db::query!("SELECT nextval('webhooks_id_seq')")
+        .scalar::<i64>()
+        .await?
+        .unwrap_or_default())
+}
+
+/// Commits a webhook with an id that was handed out earlier, like a slow insert finishing.
+async fn commit_late(source: &Source, id: i64) -> laravel::Result<()> {
+    let source_id = source.id;
+    laravel::db::query!(
+        "INSERT INTO webhooks (id, source_id, method, headers, body, size, created_at, updated_at)
+         VALUES ({id}, {source_id}, 'POST', '[]'::jsonb, ''::bytea, 0, now(), now())"
+    )
+    .insert()
+    .await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_webhook_that_commits_after_a_later_one_is_still_streamed(app: Application) -> laravel::Result<()> {
+    let source = Source::factory().create().await?;
+    let mut cursor = Cursor::new(0);
+
+    let slow = reserve_an_id().await?;
+    let fast = webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
+    let (sent, _) = cursor.next(source.id).await?;
+    assert_eq!(sent.iter().map(|w| w.id).collect::<Vec<_>>(), [fast.id]);
+
+    commit_late(&source, slow).await?;
+    let (sent, more) = cursor.next(source.id).await?;
+    assert_eq!(sent.iter().map(|w| w.id).collect::<Vec<_>>(), [slow]);
+    assert!(!more);
+    assert!(cursor.next(source.id).await?.0.is_empty(), "sent once");
+
+    // Ids are only watched for a while, so an abandoned one isn't polled forever.
+    let abandoned = reserve_an_id().await?;
+    webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
+    cursor.next(source.id).await?;
+    app.travel(31.seconds());
+    commit_late(&source, abandoned).await?;
+    assert!(cursor.next(source.id).await?.0.is_empty());
 
     Ok(())
 }

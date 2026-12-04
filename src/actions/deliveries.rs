@@ -29,6 +29,18 @@ const SKIPPED_HEADERS: [&str; 10] = [
     "proxy-connection",
 ];
 
+/// Headers the sender's `Connection` header named. Like `Connection` itself, they were about the
+/// sender's hop to Unmissed, not the webhook.
+pub fn connection_named(headers: &[(String, String)]) -> Vec<String> {
+    headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("connection"))
+        .flat_map(|(_, value)| value.split(','))
+        .map(|name| name.trim().to_ascii_lowercase())
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
 pub struct Outcome {
     pub status_code: Option<i32>,
     pub error: Option<String>,
@@ -217,8 +229,10 @@ async fn send(webhook: &Webhook, url: &str, attempt: i32) -> Outcome {
     }
     .body(webhook.body.clone(), content_type);
 
-    for (name, value) in webhook.header_pairs() {
-        if !SKIPPED_HEADERS.contains(&name.as_str()) {
+    let headers = webhook.header_pairs();
+    let hop_by_hop = connection_named(&headers);
+    for (name, value) in headers {
+        if !SKIPPED_HEADERS.contains(&name.as_str()) && !hop_by_hop.contains(&name) {
             request = request.header(&name, value);
         }
     }
