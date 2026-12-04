@@ -197,7 +197,7 @@ async fn a_dry_run_reads_every_page_and_creates_nothing(app: Application) -> lar
     app.command("import hookdeck --api-key hk_test --dry-run")
         .await
         .assert_successful()
-        .assert_output_contains("https://ci.test/github")
+        .assert_output_contains("https://ci.test/…")
         .assert_error_output_contains("Nothing was created.");
     assert_eq!(Source::query().count().await?, 0);
     http.assert_sent(|request| request.url().contains("next=web_3"));
@@ -316,6 +316,11 @@ async fn an_existing_source_with_the_same_name_in_another_case_is_skipped(app: A
     Source::factory().create().await?;
     db::query!("UPDATE sources SET name = 'STRIPE'").statement().await?;
 
+    app.command("import hookdeck --api-key hk_test --dry-run")
+        .await
+        .assert_successful()
+        .assert_output_contains("Skipped: a source with that name already exists.");
+
     app.command("import hookdeck --api-key hk_test")
         .await
         .assert_successful()
@@ -346,9 +351,10 @@ async fn a_dry_run_hides_secrets_in_destination_urls(app: Application) -> larave
     let result = app.command("import hookdeck --api-key hk_test --dry-run").await;
     result
         .assert_successful()
-        .assert_output_contains("https://…@ci.test/github?token=…")
+        .assert_output_contains("https://ci.test/…")
         .assert_output_missing("s3cret")
-        .assert_output_missing("user:pass");
+        .assert_output_missing("user:pass")
+        .assert_output_missing("/github");
 
     Ok(())
 }

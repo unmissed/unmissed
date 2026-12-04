@@ -3,6 +3,7 @@ use laravel::prelude::*;
 
 use crate::actions::hookdeck;
 use crate::http::handlers::ingest;
+use crate::models::Source;
 
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub enum Platform {
@@ -42,20 +43,23 @@ pub async fn import(
     }
 
     if dry_run {
-        console.table(
-            ["Source", "Destinations", "Notes"],
-            plans.iter().map(|plan| {
-                [
-                    plan.name.clone(),
-                    plan.destinations
-                        .iter()
-                        .map(|d| masked(&d.url))
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                    plan.notes.join("\n"),
-                ]
-            }),
-        );
+        let mut rows = Vec::new();
+        for plan in &plans {
+            let mut notes = plan.notes.clone();
+            if Source::name_taken(&plan.name, None).await? {
+                notes.insert(0, "Skipped: a source with that name already exists.".to_owned());
+            }
+            rows.push([
+                plan.name.clone(),
+                plan.destinations
+                    .iter()
+                    .map(|d| masked(&d.url))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                notes.join("\n"),
+            ]);
+        }
+        console.table(["Source", "Destinations", "Notes"], rows);
         console.info("Nothing was created. Run it again without --dry-run to import.");
         return Ok(0);
     }
@@ -91,32 +95,24 @@ pub async fn import(
     Ok(0)
 }
 
-/// A destination URL as the dry run shows it: query values and credentials are often secrets, and
-/// a dry run's output tends to get pasted into chats and tickets.
+/// A destination URL as the dry run shows it: just where it goes. Paths, queries and credentials
+/// often hold secrets, and a dry run's output tends to get pasted into chats and tickets.
 pub fn masked(url: &str) -> String {
     let Ok(parsed) = url::Url::parse(url) else {
         return "(not a valid URL)".to_owned();
     };
 
-    let credentials = if parsed.username().is_empty() && parsed.password().is_none() {
-        ""
-    } else {
-        "…@"
-    };
     let port = parsed.port().map(|port| format!(":{port}")).unwrap_or_default();
-    let query = match parsed.query() {
-        Some(_) => {
-            let keys: Vec<String> = parsed.query_pairs().map(|(key, _)| format!("{key}=…")).collect();
-            format!("?{}", keys.join("&"))
-        }
-        None => String::new(),
+    let rest = if parsed.path() != "/" || parsed.query().is_some() {
+        "/…"
+    } else {
+        ""
     };
 
     format!(
-        "{}://{credentials}{}{port}{}{query}",
+        "{}://{}{port}{rest}",
         parsed.scheme(),
-        parsed.host_str().unwrap_or_default(),
-        parsed.path()
+        parsed.host_str().unwrap_or_default()
     )
 }
 
@@ -125,11 +121,13 @@ mod tests {
     use super::masked;
 
     #[test]
-    fn the_dry_run_hides_query_values_and_credentials() {
+    fn the_dry_run_shows_only_where_a_destination_goes() {
         assert_eq!(
-            masked("https://user:pass@app.test/hooks?token=secret&v=2"),
-            "https://…@app.test/hooks?token=…&v=…"
+            masked("https://user:pass@app.test:8443/hooks/token?key=secret"),
+            "https://app.test:8443/…"
         );
-        assert_eq!(masked("https://app.test/hooks"), "https://app.test/hooks");
+        assert_eq!(masked("https://app.test/?secret-token"), "https://app.test/…");
+        assert_eq!(masked("https://app.test"), "https://app.test");
+        assert_eq!(masked("not a url"), "(not a valid URL)");
     }
 }

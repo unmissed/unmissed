@@ -70,7 +70,7 @@ async fn source_names_are_unique_ignoring_case(app: Application) -> laravel::Res
         .form([("name", "stripe")])
         .await
         .assert_redirect();
-    assert_eq!(Source::query().count().await?, 2);
+    assert_eq!(Source::find(stripe.id).await?.unwrap().name, "stripe");
 
     Ok(())
 }
