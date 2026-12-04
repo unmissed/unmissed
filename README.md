@@ -190,12 +190,16 @@ If the connection drops, it reconnects and picks up where it left off.
 You need Rust, Bun, Node and PostgreSQL.
 
 ```sh
-cp .env.example .env    # then set DATABASE_URL
+cp .env.example .env            # then set DATABASE_URL
 cargo run -- key:generate
-cargo run -- migrate
+cargo run -- migrate --seed     # tables plus a ready account
 bun install
-bun run dev             # server, delivery worker and Vite
+bun run dev                     # server, delivery worker and Vite
 ```
+
+Log in as `dev@unmissed.test` with `password`. The seed adds three sources with webhooks that were delivered, failed or are held. Running it again changes nothing.
+
+**Several copies at once.** Give each checkout its own `DB_SCHEMA` in `.env`, such as `DB_SCHEMA=my_branch`, and they can share one database. The schema is created the first time the app connects. If you use [Porch](https://github.com/akshitkrnagpal/porch), `bun run dev:porch` serves each checkout at its own URL instead of port 8080.
 
 Run the tests with `cargo test`. They use the database in `.env`, or in `.env.testing` if you create one.
 
