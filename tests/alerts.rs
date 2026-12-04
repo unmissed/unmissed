@@ -172,3 +172,30 @@ async fn one_refused_payload_does_not_count_as_the_app_being_down(app: Applicati
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_success_still_counts_after_retention_deletes_it(app: Application) -> laravel::Result<()> {
+    let mail = mail::fake();
+    let _http = client::fake().with(
+        "app.test/*",
+        client::sequence().push(422).push(200).push(422).push(422).push(422),
+    );
+    alert_to_both().await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    webhooks::receive(&source, "POST", vec![], b"bad".to_vec()).await?;
+    let good = webhooks::receive(&source, "POST", vec![], b"good".to_vec()).await?;
+    deliveries::work(10, 1).await?;
+
+    // Retention deletes the delivered webhook, and its delivery with it.
+    good.delete().await?;
+    retry(&app, 3).await?;
+
+    app.assert_database_has("delivery_attempts", json!({ "number": 4 }))
+        .await;
+    mail.assert_nothing_sent();
+
+    Ok(())
+}

@@ -3,7 +3,7 @@ use laravel::prelude::*;
 use sha2::{Digest, Sha256};
 
 use crate::actions::filters::Event;
-use crate::models::{DedupeBy, FilterOn, Source, Webhook};
+use crate::models::{DedupeBy, FilterOn, Source};
 
 const WINDOW_DAYS: i64 = 7;
 
@@ -57,12 +57,14 @@ pub async fn original(source: &Source, key: &str) -> laravel::Result<Option<i64>
 
     let since = laravel::now().timestamp().minus((WINDOW_DAYS * 24).hours());
 
-    Webhook::query()
-        .filter(Webhook::source_id.eq(source.id))
-        .filter(Webhook::dedupe_key.eq(key))
-        .filter(Webhook::duplicate_of.is_null())
-        .filter(Webhook::created_at.gt(since))
-        .order_by(Webhook::id)
-        .value(Webhook::id)
-        .await
+    // Held until the copy is saved, so retention can't delete the original out from under it:
+    // retention either skips it, or deletes it first and this finds nothing.
+    db::query!(
+        "SELECT id FROM webhooks
+         WHERE source_id = {source.id} AND dedupe_key = {key} AND duplicate_of IS NULL AND created_at > {since}
+         ORDER BY id LIMIT 1
+         FOR KEY SHARE"
+    )
+    .scalar::<i64>()
+    .await
 }

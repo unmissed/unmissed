@@ -124,6 +124,12 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
             last_error: None::<String>,
         })
         .await?;
+        let now = laravel::now().timestamp();
+        db::query!(
+            "UPDATE destinations SET last_delivered_at = GREATEST(last_delivered_at, {now}) WHERE id = {destination.id}"
+        )
+        .statement()
+        .await?;
 
         // Counted only once the lease is released, so a slow counter can never lead to a resend...
         metrics::count(metrics::ATTEMPTS, destination.id, "success").await;

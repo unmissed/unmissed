@@ -34,8 +34,7 @@ pub async fn store(source: Source, Query(filters): Query<EventFilters>) -> larav
         };
         let targets = actions::webhooks::resend_targets(&webhook, destinations.clone()).await?;
 
-        if !targets.is_empty() {
-            actions::webhooks::resend(&webhook, &targets).await?;
+        if !targets.is_empty() && actions::webhooks::resend(&webhook, &targets).await? {
             resent += 1;
         }
     }

@@ -29,7 +29,9 @@ pub async fn store(webhook: Webhook, Valid(form): Valid<ResendForm>) -> laravel:
         laravel::abort!(404);
     }
 
-    actions::webhooks::resend(&webhook, &destinations).await?;
+    if !actions::webhooks::resend(&webhook, &destinations).await? {
+        laravel::abort!(404);
+    }
 
     inertia::flash("toast", "Sending it again now.")?;
 
