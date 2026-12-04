@@ -1,7 +1,7 @@
 use laravel::db;
 use laravel::model::{create, update};
 
-use crate::actions::{dedupe, filters, signatures};
+use crate::actions::{dedupe, filters, metrics, signatures};
 use crate::models::{Delivery, DeliveryStatus, Destination, Source, Webhook};
 
 pub async fn receive(
@@ -35,7 +35,7 @@ pub async fn receive(
     };
     let headers = serde_json::to_value(&headers)?;
 
-    db::transaction(async |_| {
+    let webhook = db::transaction(async |_| {
         let duplicate_of = match &dedupe_key {
             Some(key) => dedupe::original(source, key).await?,
             None => None,
@@ -70,7 +70,17 @@ pub async fn receive(
 
         Ok(webhook)
     })
-    .await
+    .await?;
+
+    // Counted after the commit, so a busy source's counter row is never locked for a whole insert...
+    let outcome = match (&webhook.rejection, webhook.duplicate_of) {
+        (Some(_), _) => "rejected",
+        (None, Some(_)) => "duplicate",
+        (None, None) => "accepted",
+    };
+    metrics::count(metrics::RECEIVED, source.id, outcome).await;
+
+    Ok(webhook)
 }
 
 /// Where resending to all goes: the destinations it already went to, or else those whose filter matches...

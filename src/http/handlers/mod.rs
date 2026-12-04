@@ -3,6 +3,7 @@ pub mod api;
 pub mod ingest;
 pub mod invites;
 pub mod joins;
+pub mod metrics;
 pub mod sessions;
 pub mod setup;
 pub mod sources;

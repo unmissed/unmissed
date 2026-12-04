@@ -99,7 +99,7 @@ pub async fn delivered(destination: &Destination) -> laravel::Result<()> {
 }
 
 /// Just the host, since a destination URL can carry a secret in its path or query...
-fn host(url: &str) -> &str {
+pub fn host(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
 

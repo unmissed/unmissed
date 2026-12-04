@@ -7,7 +7,7 @@ use laravel::prelude::*;
 use laravel::task;
 use laravel::time::Timestamp;
 
-use crate::actions::alerts;
+use crate::actions::{alerts, metrics};
 use crate::models::{Delivery, DeliveryAttempt, DeliveryStatus, Destination, Webhook};
 
 const BACKOFF_SECONDS: [i64; 10] = [10, 30, 60, 300, 900, 1800, 3600, 7200, 14400, 28800];
@@ -114,6 +114,13 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
     })
     .await?;
 
+    metrics::count(
+        metrics::ATTEMPTS,
+        destination.id,
+        if outcome.is_success() { "success" } else { "failure" },
+    )
+    .await;
+
     if outcome.is_success() {
         update!(delivery {
             status: DeliveryStatus::Delivered,
@@ -149,6 +156,10 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
         last_error: outcome.error.clone(),
     })
     .await?;
+
+    if gives_up {
+        metrics::count(metrics::GAVE_UP, destination.id, "").await;
+    }
 
     let problem = match (outcome.status_code, &outcome.error) {
         (Some(code), _) => format!("it answered {code}"),
