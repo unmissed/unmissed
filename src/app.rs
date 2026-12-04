@@ -12,6 +12,11 @@ pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_migrations(laravel::db::migrations!("database/migrations"))
         .with_schema(laravel::db::schema!("database/schema"))
+        .with_logging(|logging, config| {
+            if let Some(provider) = crate::telemetry::provider(config) {
+                logging.tracer_provider(provider);
+            }
+        })
         .with_services(|services| {
             services.instance(PendingCounts::default());
         })

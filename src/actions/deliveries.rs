@@ -6,6 +6,7 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::task;
 use laravel::time::Timestamp;
+use tracing::Instrument;
 
 use crate::actions::{alerts, metrics};
 use crate::models::{Delivery, DeliveryAttempt, DeliveryStatus, Destination, Webhook};
@@ -231,18 +232,23 @@ async fn send(webhook: &Webhook, url: &str, attempt: i32) -> Outcome {
 
     let headers = webhook.header_pairs();
     let hop_by_hop = connection_named(&headers);
-    for (name, value) in headers {
-        if !SKIPPED_HEADERS.contains(&name.as_str()) && !hop_by_hop.contains(&name) {
-            request = request.header(&name, value);
-        }
+    let forwarded: Vec<(String, String)> = headers
+        .into_iter()
+        .filter(|(name, _)| !SKIPPED_HEADERS.contains(&name.as_str()) && !hop_by_hop.contains(name))
+        .collect();
+    for (name, value) in &forwarded {
+        request = request.header(name, value);
     }
 
     let request = request
         .header("x-unmissed-webhook-id", webhook.id.to_string())
         .header("x-unmissed-attempt", attempt.to_string());
 
+    let span = tracing::info_span!("deliver", otel.name = "deliver", webhook.id = webhook.id);
+    crate::telemetry::continue_senders_trace(&span, &forwarded);
+
     let started = Instant::now();
-    let result = request.await;
+    let result = request.into_future().instrument(span).await;
     let duration_ms = started.elapsed().as_millis().min(i32::MAX as u128) as i32;
 
     match result {
