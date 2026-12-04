@@ -73,7 +73,7 @@ Everything is free. No paid tier, no enterprise edition, no licence keys. Invite
 - **Ideas and questions** go in [Discussions](https://github.com/unmissed/unmissed/discussions).
 - **Found a bug?** [Report it](https://github.com/unmissed/unmissed/issues/new?template=bug_report.yml). Missing a source? [Request a source integration](https://github.com/unmissed/unmissed/issues/new?template=source_integration.yml).
 - **Found a vulnerability?** Report it privately as [SECURITY.md](SECURITY.md) explains, never in a public issue.
-- **Want to contribute?** Outside pull requests aren't accepted yet. [CONTRIBUTING.md](CONTRIBUTING.md) says what helps instead.
+- **Want to contribute?** Pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first.
 
 ## Development
 
