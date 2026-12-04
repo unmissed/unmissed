@@ -114,6 +114,7 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
     };
 
     let number = delivery.attempts_count + 1;
+    let started_at = laravel::now().timestamp();
     let outcome = send(&webhook, &destination.url, number).await;
 
     create!(DeliveryAttempt {
@@ -154,21 +155,37 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
         return Ok(());
     }
 
-    let now = laravel::now().timestamp();
-    let next_attempt_at = now.plus(backoff(delivery.id, number).seconds());
-    let gives_up = next_attempt_at > first_attempt_at(&delivery, now).await?.plus(RETRY_WINDOW_HOURS.hours());
-
-    update!(delivery {
-        status: if gives_up {
-            DeliveryStatus::Failed
+    // Locking the destination orders this against a recovery's release. Either the release sees
+    // this backoff and clears it, or this sees the recovery and tries again shortly.
+    let gives_up = db::transaction(async |_| {
+        let recovered_at = db::query!("SELECT recovered_at FROM destinations WHERE id = {destination.id} FOR UPDATE")
+            .scalar::<Option<Timestamp>>()
+            .await?
+            .flatten();
+        let wait = if recovered_at.is_some_and(|at| at >= started_at) {
+            BACKOFF_SECONDS[0]
         } else {
-            DeliveryStatus::Retrying
-        },
-        attempts_count: number,
-        next_attempt_at: next_attempt_at,
-        locked_until: None::<Timestamp>,
-        last_status_code: outcome.status_code,
-        last_error: outcome.error.clone(),
+            backoff(delivery.id, number)
+        };
+        let now = laravel::now().timestamp();
+        let next_attempt_at = now.plus(wait.seconds());
+        let gives_up = next_attempt_at > first_attempt_at(&delivery, now).await?.plus(RETRY_WINDOW_HOURS.hours());
+
+        update!(delivery {
+            status: if gives_up {
+                DeliveryStatus::Failed
+            } else {
+                DeliveryStatus::Retrying
+            },
+            attempts_count: number,
+            next_attempt_at: next_attempt_at,
+            locked_until: None::<Timestamp>,
+            last_status_code: outcome.status_code,
+            last_error: outcome.error.clone(),
+        })
+        .await?;
+
+        Ok(gives_up)
     })
     .await?;
 
@@ -185,6 +202,20 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
     if let Err(error) = alerts::failed(&destination, &delivery, &problem).await {
         tracing::warn!(destination.id = destination.id, %error, "Down alert failed");
     }
+
+    Ok(())
+}
+
+/// Once an app is back, what it missed goes now instead of waiting out a backoff that can be hours.
+/// Oldest first, as `claim` orders equal times by id, and within the destination's rate limit.
+pub async fn release_held(destination_id: i64) -> laravel::Result<()> {
+    let now = laravel::now().timestamp();
+    db::query!(
+        "UPDATE deliveries SET next_attempt_at = {now}
+         WHERE destination_id = {destination_id} AND status = 'retrying' AND next_attempt_at > {now}"
+    )
+    .statement()
+    .await?;
 
     Ok(())
 }

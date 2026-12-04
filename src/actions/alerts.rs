@@ -4,6 +4,7 @@ use laravel::mail::{self, Mailable, Message};
 use laravel::prelude::*;
 use serde_json::json;
 
+use crate::actions::deliveries;
 use crate::http::handlers::sources;
 use crate::models::{Alert, AlertKind, Delivery, Destination, Source};
 
@@ -68,13 +69,25 @@ pub async fn failed(destination: &Destination, delivery: &Delivery, problem: &st
 }
 
 pub async fn delivered(destination: &Destination) -> laravel::Result<()> {
-    let closed = db::query!(
-        "UPDATE destinations SET alerted_at = NULL WHERE id = {destination.id} AND alerted_at IS NOT NULL RETURNING id"
-    )
-    .update_returning_all_as::<i64>()
+    // One transaction, so a failed release leaves the app down and the next success tries again.
+    // The alert goes after the commit, when "being delivered now" is true.
+    let recovered = db::transaction(async |_| {
+        let now = laravel::now().timestamp();
+        let closed = db::query!(
+            "UPDATE destinations SET alerted_at = NULL, recovered_at = {now}
+             WHERE id = {destination.id} AND alerted_at IS NOT NULL RETURNING id"
+        )
+        .update_returning_all_as::<i64>()
+        .await?;
+        if !closed.is_empty() {
+            deliveries::release_held(destination.id).await?;
+        }
+
+        Ok(!closed.is_empty())
+    })
     .await?;
 
-    if closed.is_empty() {
+    if !recovered {
         return Ok(());
     }
 

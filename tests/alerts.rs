@@ -1,5 +1,6 @@
 use app::actions::{deliveries, webhooks};
-use app::models::{Alert, AlertKind, Source, User};
+use app::models::{Alert, AlertKind, Delivery, DeliveryStatus, Source, User};
+use laravel::db;
 use laravel::http::client;
 use laravel::mail;
 use laravel::model::create;
@@ -196,6 +197,71 @@ async fn a_success_still_counts_after_retention_deletes_it(app: Application) -> 
     app.assert_database_has("delivery_attempts", json!({ "number": 4 }))
         .await;
     mail.assert_nothing_sent();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn webhooks_held_for_a_down_app_go_as_soon_as_it_is_back(app: Application) -> laravel::Result<()> {
+    let mut responses = client::sequence();
+    for _ in 0..9 {
+        responses = responses.push(503);
+    }
+    let http = client::fake().with("app.test/*", responses.push(200).push(200).push(200));
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    for _ in 0..3 {
+        webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
+    }
+    deliveries::work(10, 1).await?;
+    retry(&app, 2).await?;
+
+    // Two of them back off for hours, as they would after a long outage.
+    let held: Vec<Delivery> = Delivery::query().order_by(Delivery::id).get().await?;
+    let later = laravel::now().timestamp().plus(8.hours());
+    for delivery in &held[1..] {
+        db::query!("UPDATE deliveries SET next_attempt_at = {later} WHERE id = {delivery.id}")
+            .statement()
+            .await?;
+    }
+
+    retry(&app, 1).await?;
+    deliveries::work(10, 1).await?;
+
+    let delivered = Delivery::query()
+        .filter(Delivery::status.eq(DeliveryStatus::Delivered))
+        .count()
+        .await?;
+    assert_eq!(delivered, 3);
+    http.assert_sent_count(12);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_try_that_failed_while_the_app_came_back_goes_again_shortly(app: Application) -> laravel::Result<()> {
+    let _http = client::fake().with("app.test/*", 503);
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
+    deliveries::work(10, 1).await?;
+    retry(&app, 3).await?;
+
+    // Another worker's success brought the app back while this try was still in flight.
+    app.travel(30.minutes());
+    let now = laravel::now().timestamp();
+    db::query!("UPDATE destinations SET recovered_at = {now}")
+        .statement()
+        .await?;
+    deliveries::work(10, 1).await?;
+
+    let delivery = Delivery::query().first().await?.unwrap();
+    assert_eq!(delivery.attempts_count, 5);
+    assert_eq!(delivery.next_attempt_at, laravel::now().timestamp().plus(10.seconds()));
 
     Ok(())
 }
