@@ -21,8 +21,8 @@ async fn invite(app: &Application, by: &User, email: &str) -> laravel::Result<St
         .as_str()
         .unwrap_or_default()
         .to_owned();
-    assert!(link.contains("/join/"), "the team page shows the invite link");
-    let token = link.split("/join/").nth(1).unwrap_or_default().to_owned();
+    assert!(link.contains("/join?token="), "the team page shows the invite link");
+    let token = link.split("/join?token=").nth(1).unwrap_or_default().to_owned();
 
     Ok(token)
 }
@@ -32,13 +32,13 @@ async fn an_invited_teammate_sets_a_password_and_gets_the_same_access(app: Appli
     let admin = User::factory().create().await?;
     let token = invite(&app, &admin, "Sam@Example.com").await?;
 
-    app.get(format!("/join/{token}"))
+    app.get(format!("/join?token={token}"))
         .await
         .assert_inertia()
         .component("auth/Join")
         .equals("email", "sam@example.com");
 
-    app.post(format!("/join/{token}"))
+    app.post(format!("/join?token={token}"))
         .form([
             ("password", "correct-horse-battery"),
             ("password_confirmation", "correct-horse-battery"),
@@ -58,7 +58,7 @@ async fn an_invited_teammate_sets_a_password_and_gets_the_same_access(app: Appli
         .assert_inertia()
         .has_count("users", 2);
 
-    app.get(format!("/join/{token}"))
+    app.get(format!("/join?token={token}"))
         .await
         .assert_inertia()
         .equals("email", serde_json::Value::Null);
@@ -72,14 +72,14 @@ async fn invites_expire_and_can_be_replaced_or_cancelled(app: Application) -> la
     let first = invite(&app, &admin, "sam@example.com").await?;
     let second = invite(&app, &admin, "sam@example.com").await?;
 
-    app.get(format!("/join/{first}"))
+    app.get(format!("/join?token={first}"))
         .await
         .assert_inertia()
         .equals("email", serde_json::Value::Null);
     app.assert_database_count("invites", 1).await;
 
     app.travel(8.days());
-    app.post(format!("/join/{second}"))
+    app.post(format!("/join?token={second}"))
         .form([
             ("password", "correct-horse-battery"),
             ("password_confirmation", "correct-horse-battery"),
@@ -95,7 +95,7 @@ async fn invites_expire_and_can_be_replaced_or_cancelled(app: Application) -> la
         .acting_as(&admin)
         .await
         .assert_redirect_to("/team");
-    app.get(format!("/join/{third}"))
+    app.get(format!("/join?token={third}"))
         .await
         .assert_inertia()
         .equals("email", serde_json::Value::Null);
@@ -134,6 +134,38 @@ async fn teammates_can_be_removed_but_not_yourself(app: Application) -> laravel:
     app.assert_database_missing("users", json!({ "id": sam.id })).await;
 
     app.get("/team").await.assert_redirect_to("/login");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn invite_tokens_stay_out_of_paths_and_referrers(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let token = invite(&app, &admin, "sam@example.com").await?;
+
+    app.get(format!("/join?token={token}"))
+        .await
+        .assert_header("referrer-policy", "same-origin");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_removed_teammate_cant_remove_anyone_on_their_way_out(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let sam = User::factory().create().await?;
+
+    app.delete(format!("/users/{}", sam.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect_to("/team");
+
+    // Sam's request to remove the admin was already on its way.
+    app.delete(format!("/users/{}", admin.id))
+        .acting_as(&sam)
+        .await
+        .assert_forbidden();
+    app.assert_database_has("users", json!({ "id": admin.id })).await;
 
     Ok(())
 }

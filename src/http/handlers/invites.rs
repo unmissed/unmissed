@@ -31,7 +31,7 @@ pub async fn store(Valid(form): Valid<InviteForm>) -> laravel::Result<Redirect> 
     })
     .await?;
 
-    let link = route!(joins::create, token.as_str())?;
+    let link = joins::link(&token)?;
     let message = Message::new()
         .subject("You're invited to Unmissed")
         .text(format!(

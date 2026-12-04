@@ -1,4 +1,5 @@
 use laravel::auth::Authenticated;
+use laravel::db;
 use laravel::inertia;
 use laravel::prelude::*;
 
@@ -11,7 +12,23 @@ pub async fn destroy(Authenticated(me): Authenticated<User>, user: User) -> lara
         return Ok(redirect!(team::index));
     }
 
-    user.delete().await?;
+    let removed = db::transaction(async |_| {
+        User::lock_team().await?;
+
+        // A teammate may have removed you while this was on its way.
+        if !User::query().filter(User::id.eq(me.id)).exists().await? {
+            return Ok(false);
+        }
+
+        User::query().filter(User::id.eq(user.id)).delete().await?;
+
+        Ok(true)
+    })
+    .await?;
+
+    if !removed {
+        laravel::abort!(403);
+    }
 
     inertia::flash("toast", "Removed. They can no longer sign in.")?;
 
