@@ -42,8 +42,9 @@ struct Row {
     value: i64,
 }
 
-/// Adds one to a counter. It's written within a second, by the flush tick, so counts add up
-/// across the app and the worker and survive restarts and retention cleanup.
+/// Adds one to a counter. The flush tick writes it within a second, and at shutdown, so counts add
+/// up across the app and the worker and outlive retention cleanup. They're best effort: a process
+/// killed outright loses its last second or so.
 pub async fn count(metric: &'static str, subject_id: i64, label: &'static str) {
     match resolve::<PendingCounts>().await {
         Ok(pending) => pending.add_all(HashMap::from([((metric, subject_id, label), 1)])),
@@ -112,13 +113,12 @@ struct Backlog {
     down: bool,
 }
 
-/// Everything Unmissed knows about itself, in Prometheus's text format.
+/// Everything Unmissed knows about itself, in Prometheus's text format. Counts can be a second
+/// behind: only the flush tick writes them, so a scrape that's cut off can't lose any.
 ///
 /// Series carry ids only, so renaming a source never starts a new series. The `_info` series
 /// carry the names, to join on.
 pub async fn render() -> laravel::Result<String> {
-    flush(resolve::<PendingCounts>().await?).await?;
-
     let counted: BTreeMap<(String, i64, String), i64> =
         db::query!("SELECT metric, label, value, subject_id FROM metric_counts")
             .select_as::<Counter>()
@@ -140,7 +140,7 @@ pub async fn render() -> laravel::Result<String> {
     let now = laravel::now().timestamp();
     let destinations = db::query!(
         "SELECT dst.id AS destination_id, dst.source_id, dst.url,
-                COUNT(d.id) AS waiting,
+                COUNT(d.destination_id) AS waiting,
                 COALESCE(EXTRACT(EPOCH FROM {now} - MIN(d.created_at)), 0)::bigint AS oldest_seconds,
                 dst.alerted_at IS NOT NULL AS down
          FROM destinations dst
@@ -176,7 +176,7 @@ pub async fn render() -> laravel::Result<String> {
             "unmissed_destination_info{{destination_id=\"{}\",source_id=\"{}\",destination=\"{}\"}} 1",
             destination.destination_id,
             destination.source_id,
-            escape(crate::actions::alerts::host(&destination.url))
+            escape(&crate::actions::alerts::host(&destination.url))
         );
     }
 

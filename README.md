@@ -73,7 +73,7 @@ You get webhooks received per source (accepted, rejected or duplicate), send att
 Series are labelled by id, so renaming a source doesn't break your graphs. Names come from `unmissed_source_info` and `unmissed_destination_info`:
 
 ```promql
-sum by (source) (rate(unmissed_webhooks_received_total[5m]) * on (source_id) group_left (source) unmissed_source_info)
+sum by (source) (rate(unmissed_webhooks_received_total[5m]) * on (job, instance, source_id) group_left (source) unmissed_source_info)
 ```
 
 

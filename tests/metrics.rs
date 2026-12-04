@@ -39,7 +39,10 @@ async fn webhooks_received_and_attempts_are_counted(app: Application) -> laravel
     let destinations = source.destinations().await?;
     let (up, down) = (destinations[0].id, destinations[1].id);
 
-    let rendered = metrics::render().await?;
+    let rendered = {
+        app.tick("unmissed:flush-metrics").await?;
+        metrics::render().await?
+    };
     let line = |needle: &str| {
         rendered
             .lines()
@@ -70,7 +73,10 @@ async fn webhooks_received_and_attempts_are_counted(app: Application) -> laravel
     assert!(line(&format!(r#"unmissed_deliveries_waiting{{destination_id="{up}"}}"#)).ends_with(" 0"));
 
     app.travel(1.hours());
-    let rendered = metrics::render().await?;
+    let rendered = {
+        app.tick("unmissed:flush-metrics").await?;
+        metrics::render().await?
+    };
     let oldest = rendered
         .lines()
         .find(|line| {
@@ -87,7 +93,10 @@ async fn webhooks_received_and_attempts_are_counted(app: Application) -> laravel
         deliveries::work(10, 1).await?;
     }
 
-    let rendered = metrics::render().await?;
+    let rendered = {
+        app.tick("unmissed:flush-metrics").await?;
+        metrics::render().await?
+    };
     assert!(
         rendered.contains(&format!(
             r#"unmissed_deliveries_given_up_total{{destination_id="{down}"}} 2"#
