@@ -62,7 +62,8 @@ pub async fn claim(limit: i64) -> laravel::Result<Vec<i64>> {
     let second_ago = now.minus(1.seconds());
     let minute_ago = now.minus(1.minutes());
 
-    // `RETURNING` has no order, and `work` sends in the order it gets, so the oldest go first.
+    // `RETURNING` has no order, so the ids come back oldest due first. `work` starts them in that
+    // order; with a concurrency above one, later ones can still finish first.
     // Workers claim one at a time, so two can't both spend the same destination's remaining budget...
     db::transaction(async |_| {
         db::query!("SELECT pg_advisory_xact_lock({CLAIM_LOCK})").statement().await?;
