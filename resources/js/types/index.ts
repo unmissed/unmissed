@@ -33,11 +33,17 @@ export interface Destination {
 
 export type RatePer = 'second' | 'minute';
 
+export type SourceHealth =
+    | { state: 'down' | 'gave_up' | 'retrying' | 'rejected' | 'sending'; count: number }
+    | { state: 'healthy' };
+
 export interface SourceSummary extends Source {
     receiving_url: string;
     destinations: string[];
     webhooks_count: number;
     last_received_at: string | null;
+    health: SourceHealth | null;
+    signatures_unchecked: boolean;
 }
 
 export interface EventRow {
