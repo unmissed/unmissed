@@ -75,8 +75,6 @@ Everything is free. No paid tier, no enterprise edition, no licence keys. Invite
 - **Found a vulnerability?** Report it privately as [SECURITY.md](SECURITY.md) explains, never in a public issue.
 - **Want to contribute?** Outside pull requests aren't accepted yet. [CONTRIBUTING.md](CONTRIBUTING.md) says what helps instead.
 
-The API the CLI uses, receiving URLs and `/metrics` are described in [`openapi.yaml`](openapi.yaml).
-
 ## Development
 
 Built with Rust on [Laravel Rust](https://laravel.com/rust), PostgreSQL, and React with Inertia. You need Rust, Bun, Node and PostgreSQL.
@@ -92,6 +90,8 @@ bun run dev                     # server, delivery worker and Vite
 Log in as `dev@unmissed.test` with `password`. The seed adds three sources with webhooks that were delivered, failed or are held. Running it again changes nothing.
 
 Run the tests with `cargo test`. They use the database in `.env`, or in `.env.testing` if you create one. Running several checkouts? Give each its own `DB_SCHEMA` in `.env` and they can share one database.
+
+The public API is described in [`openapi.yaml`](openapi.yaml).
 
 ## Licence
 
