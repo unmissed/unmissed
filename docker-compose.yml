@@ -1,0 +1,51 @@
+services:
+    postgres:
+        image: postgres:18-alpine
+        environment:
+            POSTGRES_USER: unmissed
+            POSTGRES_PASSWORD: unmissed
+            POSTGRES_DB: unmissed
+        volumes:
+            - postgres:/var/lib/postgresql
+        healthcheck:
+            test: ['CMD', 'pg_isready', '-U', 'unmissed']
+            interval: 2s
+            retries: 30
+        restart: unless-stopped
+
+    app:
+        build: .
+        image: unmissed
+        command: web
+        environment: &env
+            APP_URL: ${APP_URL:-http://localhost:8080}
+            APP_KEY: ${APP_KEY:-}
+            DATABASE_URL: postgres://unmissed:unmissed@postgres:5432/unmissed
+        ports:
+            - '${BIND_ADDRESS:-0.0.0.0}:${PORT:-8080}:8080'
+        volumes:
+            - data:/data
+        depends_on:
+            postgres:
+                condition: service_healthy
+        healthcheck:
+            test: ['CMD', 'curl', '-fsS', 'http://localhost:8080/up']
+            interval: 2s
+            retries: 60
+        restart: unless-stopped
+
+    worker:
+        image: unmissed
+        command: worker
+        environment: *env
+        volumes:
+            - data:/data
+        depends_on:
+            app:
+                condition: service_healthy
+        restart: unless-stopped
+        stop_grace_period: 40s
+
+volumes:
+    postgres:
+    data:

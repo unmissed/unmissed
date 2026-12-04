@@ -1,0 +1,31 @@
+use laravel::prelude::*;
+
+use crate::actions;
+use crate::models::Source;
+
+pub async fn store(source: Source, request: Request) -> laravel::Result<Response> {
+    let Some(body) = request.content() else {
+        return Ok((
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "Multipart bodies are not supported yet.",
+        )
+            .into_response());
+    };
+
+    let headers = request
+        .headers()
+        .iter()
+        .map(|(name, value)| {
+            (
+                name.as_str().to_owned(),
+                String::from_utf8_lossy(value.as_bytes()).into_owned(),
+            )
+        })
+        .collect();
+
+    let method = request.method().as_str().to_owned();
+
+    actions::webhooks::receive(&source, &method, headers, body.to_vec()).await?;
+
+    Ok(Json(serde_json::json!({ "received": true })).into_response())
+}

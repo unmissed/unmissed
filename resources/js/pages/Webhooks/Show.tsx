@@ -1,0 +1,185 @@
+import { Form, Link, usePoll } from '@inertiajs/react';
+import { Button, Card, PageHeader, StatusBadge } from '@/components/ui';
+import AppLayout from '@/layouts/AppLayout';
+import { bytes, dateTime, prettyBody, timeAgo } from '@/lib/format';
+import type { Delivery, DeliveryAttempt, Source, Webhook } from '@/types';
+
+interface Props {
+    webhook: Webhook;
+    source: Source;
+    headers: [string, string][];
+    body: string | null;
+    body_truncated: boolean;
+    deliveries: Delivery[];
+}
+
+export default function Show({ webhook, source, headers, body, body_truncated, deliveries }: Props) {
+    const latest = deliveries[0];
+    const active = deliveries.some((delivery) => delivery.status === 'pending' || delivery.status === 'retrying');
+
+    usePoll(3000, { only: ['deliveries'] });
+
+    return (
+        <AppLayout title={`Webhook #${webhook.id}`}>
+            <PageHeader
+                eyebrow={
+                    <Link href={`/sources/${source.id}`} className="hover:text-ink">
+                        {source.name}
+                    </Link>
+                }
+                title={
+                    <span className="flex items-center gap-3">
+                        Webhook #{webhook.id}
+                        {latest && <StatusBadge status={latest.status} />}
+                    </span>
+                }
+            >
+                <Form action={`/webhooks/${webhook.id}/resends`} method="post">
+                    {({ processing }) => (
+                        <Button type="submit" disabled={processing}>
+                            {active ? 'Send now' : 'Resend'}
+                        </Button>
+                    )}
+                </Form>
+            </PageHeader>
+
+            <dl className="mt-6 grid grid-cols-2 gap-px overflow-hidden rounded-xl bg-ink/10 ring-1 ring-ink/10 md:grid-cols-4">
+                <Stat label="Received" value={timeAgo(webhook.created_at)} title={dateTime(webhook.created_at)} />
+                <Stat label="Method" value={webhook.method} mono />
+                <Stat label="Size" value={bytes(webhook.size)} />
+                <Stat label="Content type" value={webhook.content_type ?? 'None'} mono />
+            </dl>
+
+            <div className="mt-8 grid gap-8 lg:grid-cols-5">
+                <section className="min-w-0 lg:col-span-3">
+                    <h2 className="text-lg font-bold text-ink">Body</h2>
+                    <Card className="mt-3 overflow-hidden">
+                        {body === null ? (
+                            <p className="px-5 py-4 text-sm text-ink/65">
+                                Binary body ({bytes(webhook.size)}). It is forwarded byte for byte.
+                            </p>
+                        ) : body === '' ? (
+                            <p className="px-5 py-4 text-sm text-ink/65">Empty body.</p>
+                        ) : (
+                            <pre className="max-h-[32rem] overflow-auto bg-ink px-5 py-4 font-mono text-xs leading-relaxed text-paper">
+                                {prettyBody(body, webhook.content_type)}
+                            </pre>
+                        )}
+                        {body_truncated && (
+                            <p className="border-t border-ink/10 px-5 py-2 text-xs text-ink/60">
+                                Showing the first 1 MB.
+                            </p>
+                        )}
+                    </Card>
+
+                    <h2 className="mt-8 text-lg font-bold text-ink">Headers</h2>
+                    <Card className="mt-3 overflow-hidden">
+                        <table className="w-full text-left font-mono text-xs">
+                            <tbody className="divide-y divide-ink/8">
+                                {headers.map(([name, value], index) => (
+                                    <tr key={index}>
+                                        <th className="w-1/3 px-5 py-2 align-top font-medium text-ink/60">{name}</th>
+                                        <td className="px-5 py-2 break-all text-ink">{value}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </Card>
+                </section>
+
+                <section className="min-w-0 lg:col-span-2">
+                    <h2 className="text-lg font-bold text-ink">Deliveries</h2>
+                    <div className="mt-3 space-y-4">
+                        {deliveries.map((delivery, index) => (
+                            <Card key={delivery.id} className="overflow-hidden">
+                                <div className="flex items-center justify-between gap-3 border-b border-ink/10 px-4 py-3">
+                                    <div className="text-sm font-semibold text-ink">
+                                        {index === deliveries.length - 1 ? 'First delivery' : 'Resent'}
+                                        <span
+                                            className="ml-2 font-normal text-ink/55"
+                                            title={dateTime(delivery.created_at)}
+                                        >
+                                            {timeAgo(delivery.created_at)}
+                                        </span>
+                                    </div>
+                                    <StatusBadge status={delivery.status} />
+                                </div>
+                                <DeliverySummary delivery={delivery} />
+                                {delivery.attempts.length > 0 && (
+                                    <ol className="divide-y divide-ink/8">
+                                        {delivery.attempts.map((attempt) => (
+                                            <Attempt key={attempt.id} attempt={attempt} />
+                                        ))}
+                                    </ol>
+                                )}
+                            </Card>
+                        ))}
+                    </div>
+                </section>
+            </div>
+        </AppLayout>
+    );
+}
+
+function Stat({ label, value, title, mono }: { label: string; value: string; title?: string; mono?: boolean }) {
+    return (
+        <div className="min-w-0 bg-white px-4 py-3">
+            <dt className="text-xs font-semibold tracking-wide text-ink/55 uppercase">{label}</dt>
+            <dd
+                className={`mt-1 truncate text-sm text-ink ${mono ? 'font-mono' : 'font-semibold'}`}
+                title={title ?? value}
+            >
+                {value}
+            </dd>
+        </div>
+    );
+}
+
+function DeliverySummary({ delivery }: { delivery: Delivery }) {
+    const text = {
+        pending: 'Sending to your app…',
+        retrying: `Your app didn't accept it. Trying again ${timeAgo(delivery.next_attempt_at)}.`,
+        delivered: delivery.delivered_at
+            ? `Your app accepted it ${timeAgo(delivery.delivered_at)}.`
+            : 'Your app accepted it.',
+        failed: 'Your app didn’t accept it for 3 days, so Unmissed stopped trying. Resend once your app is fixed.',
+    }[delivery.status];
+
+    return <p className="px-4 py-3 text-sm text-ink/75">{text}</p>;
+}
+
+function Attempt({ attempt }: { attempt: DeliveryAttempt }) {
+    const ok = attempt.status_code !== null && attempt.status_code >= 200 && attempt.status_code < 300;
+
+    return (
+        <li className="px-4 py-3 text-xs">
+            <details>
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-3">
+                    <span className="flex min-w-0 items-center gap-2">
+                        <span className={`size-1.5 shrink-0 rounded-full ${ok ? 'bg-kingfisher' : 'bg-red-600'}`} />
+                        <span className="font-semibold text-ink">Attempt {attempt.number}</span>
+                        <span className="truncate font-mono text-ink/70">
+                            {attempt.status_code !== null ? `HTTP ${attempt.status_code}` : 'No response'}
+                        </span>
+                    </span>
+                    <span className="shrink-0 text-ink/55" title={dateTime(attempt.created_at)}>
+                        {attempt.duration_ms} ms · {timeAgo(attempt.created_at)}
+                    </span>
+                </summary>
+                <div className="mt-2 space-y-2">
+                    <div className="truncate font-mono text-ink/60" title={attempt.url}>
+                        {attempt.url}
+                    </div>
+                    {attempt.error && (
+                        <div className="rounded-md bg-red-600/8 px-3 py-2 font-mono text-red-800">{attempt.error}</div>
+                    )}
+                    {attempt.response_body && (
+                        <pre className="max-h-48 overflow-auto rounded-md bg-paper px-3 py-2 font-mono whitespace-pre-wrap text-ink/80">
+                            {attempt.response_body}
+                        </pre>
+                    )}
+                </div>
+            </details>
+        </li>
+    );
+}

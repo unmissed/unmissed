@@ -1,0 +1,73 @@
+export type DeliveryStatus = 'pending' | 'retrying' | 'delivered' | 'failed';
+
+export interface Source {
+    id: number;
+    name: string;
+    token: string;
+    forward_url: string;
+    created_at: string;
+    updated_at: string;
+}
+
+export interface SourceSummary extends Source {
+    receiving_url: string;
+    webhooks_count: number;
+    last_received_at: string | null;
+}
+
+export interface EventRow {
+    id: number;
+    method: string;
+    size: number;
+    content_type: string | null;
+    created_at: string;
+    status: DeliveryStatus;
+    attempts_count: number;
+    next_attempt_at: string;
+    last_status_code: number | null;
+}
+
+export interface Webhook {
+    id: number;
+    source_id: number;
+    method: string;
+    content_type: string | null;
+    size: number;
+    created_at: string;
+}
+
+export interface DeliveryAttempt {
+    id: number;
+    number: number;
+    url: string;
+    status_code: number | null;
+    error: string | null;
+    response_body: string | null;
+    duration_ms: number;
+    created_at: string;
+}
+
+export interface Delivery {
+    id: number;
+    status: DeliveryStatus;
+    attempts_count: number;
+    next_attempt_at: string;
+    delivered_at: string | null;
+    last_status_code: number | null;
+    last_error: string | null;
+    created_at: string;
+    attempts: DeliveryAttempt[];
+}
+
+declare module '@inertiajs/core' {
+    export interface InertiaConfig {
+        sharedPageProps: {
+            name: string;
+            auth: { user: { email: string } | null };
+            status: string | null;
+        };
+        flashDataType: {
+            toast?: string;
+        };
+    }
+}

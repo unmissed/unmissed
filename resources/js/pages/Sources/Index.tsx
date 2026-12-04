@@ -1,0 +1,73 @@
+import { Link } from '@inertiajs/react';
+import { buttonClass, Card, CopyField, PageHeader } from '@/components/ui';
+import AppLayout from '@/layouts/AppLayout';
+import { timeAgo } from '@/lib/format';
+import type { SourceSummary } from '@/types';
+import mark from '../../../images/unmissed-mark-on-light.svg';
+
+export default function Index({ sources }: { sources: SourceSummary[] }) {
+    return (
+        <AppLayout title="Sources">
+            <PageHeader title="Sources">
+                {sources.length > 0 && (
+                    <Link href="/sources/create" className={buttonClass()}>
+                        New source
+                    </Link>
+                )}
+            </PageHeader>
+
+            {sources.length === 0 ? (
+                <Card className="mt-6 flex flex-col items-center px-6 py-16 text-center">
+                    <img src={mark} alt="" className="h-20 w-auto" />
+                    <h2 className="mt-6 text-lg font-bold text-ink">Catch your first webhook</h2>
+                    <p className="mt-2 max-w-md text-sm text-ink/65">
+                        Add a source for each service that sends you webhooks. You get a URL to give that service, and
+                        Unmissed passes every webhook on to your app.
+                    </p>
+                    <Link href="/sources/create" className={`${buttonClass()} mt-6`}>
+                        New source
+                    </Link>
+                </Card>
+            ) : (
+                <div className="mt-6 grid gap-4">
+                    {sources.map((source) => (
+                        <Card key={source.id} className="p-5 transition hover:ring-ink/25">
+                            <div className="flex flex-wrap items-start justify-between gap-3">
+                                <div className="min-w-0">
+                                    <Link
+                                        href={`/sources/${source.id}`}
+                                        className="text-lg font-bold text-ink hover:text-kingfisher-deep"
+                                    >
+                                        {source.name}
+                                    </Link>
+                                    <div className="mt-0.5 truncate text-sm text-ink/60">
+                                        Forwards to <span className="font-mono text-[13px]">{source.forward_url}</span>
+                                    </div>
+                                </div>
+                                <div className="text-right text-sm">
+                                    <div className="font-semibold text-ink">
+                                        {source.webhooks_count.toLocaleString()} webhook
+                                        {source.webhooks_count === 1 ? '' : 's'}
+                                    </div>
+                                    <div className="text-ink/60">
+                                        {source.last_received_at
+                                            ? `Last ${timeAgo(source.last_received_at)}`
+                                            : 'None yet'}
+                                    </div>
+                                </div>
+                            </div>
+                            <div className="mt-4 flex flex-wrap items-center gap-3">
+                                <div className="min-w-0 flex-1">
+                                    <CopyField value={source.receiving_url} label="Copy receiving URL" />
+                                </div>
+                                <Link href={`/sources/${source.id}`} className={buttonClass('secondary')}>
+                                    View webhooks
+                                </Link>
+                            </div>
+                        </Card>
+                    ))}
+                </div>
+            )}
+        </AppLayout>
+    );
+}

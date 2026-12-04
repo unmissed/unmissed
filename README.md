@@ -1,0 +1,73 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="resources/images/unmissed-logo-on-dark.svg">
+    <img src="resources/images/unmissed-logo-on-light.svg" alt="Unmissed" width="360">
+  </picture>
+</p>
+
+<h1 align="center">Never miss a webhook again.</h1>
+
+<p align="center">The open-source webhook inbox you run on your own server.</p>
+
+<br>
+
+- **Your app goes down, your webhooks wait.** Every payment and order is still there when it's back.
+- **Shipped a bug? Replay.** Send any webhook again once the fix is live.
+- **Your data stays yours.** Runs on your server, not someone else's.
+- **No per-event bill.** Free to self-host.
+
+## How it works
+
+1. Add a source, like Stripe. Unmissed gives you a URL for it.
+2. Give that URL to Stripe instead of your app's.
+3. Unmissed keeps every webhook and passes it on to your app. If your app is down or returns an error, it keeps trying for up to 3 days.
+
+## Run it
+
+You need Docker.
+
+```sh
+git clone https://github.com/unmissed/unmissed.git
+cd unmissed
+APP_URL=https://hooks.example.com docker compose up -d
+```
+
+Open port 8080 and create your admin account. Put it behind HTTPS before you give its URLs to anyone.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `APP_URL` | `http://localhost:8080` | The public address. Receiving URLs start with it. |
+| `PORT` | `8080` | The port on your machine. |
+| `BIND_ADDRESS` | `0.0.0.0` | Set `127.0.0.1` to accept connections from this machine only. |
+| `APP_KEY` | Generated | Encrypts sessions. If you leave it empty, one is generated and kept in the `data` volume. |
+
+## In your app
+
+Your app receives each webhook with its original method, body and headers, so the sender's signature still checks out. Unmissed adds two headers:
+
+- `x-unmissed-webhook-id`: the same on every retry and resend. Use it to skip a webhook you've already handled.
+- `x-unmissed-attempt`: which attempt this is, starting at 1.
+
+Reply with any `2xx` status to accept it.
+
+Some senders sign a timestamp and reject old ones; Stripe allows 5 minutes by default. If webhooks may reach your app late, raise that tolerance in your app.
+
+Limits: bodies up to 25 MB. Multipart (file upload) bodies aren't supported yet.
+
+## Development
+
+You need Rust, Bun, Node and PostgreSQL.
+
+```sh
+cp .env.example .env    # then set DATABASE_URL
+cargo run -- key:generate
+cargo run -- migrate
+bun install
+bun run dev             # server, delivery worker and Vite
+```
+
+Run the tests with `cargo test`. They use the database in `.env`, or in `.env.testing` if you create one.
+
+## License
+
+[AGPL-3.0](LICENSE)

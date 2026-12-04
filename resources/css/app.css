@@ -1,0 +1,26 @@
+@import 'tailwindcss';
+
+@source '../js';
+
+@source not '../../src';
+@source not '../../storage';
+@source not '../../target';
+
+@theme {
+    --font-sans: 'Figtree', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji';
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    --color-ink: #0e1428;
+    --color-ink-soft: #283049;
+    --color-paper: #f5f1e8;
+    --color-paper-deep: #ebe5d8;
+    --color-kingfisher: #2e9bff;
+    --color-kingfisher-deep: #0b6fd0;
+    --color-amber: #ff8a1f;
+    --color-amber-deep: #e06f00;
+}
+
+body {
+    background: var(--color-paper);
+    color: var(--color-ink);
+}

@@ -1,0 +1,190 @@
+use std::time::Instant;
+
+use laravel::db;
+use laravel::http::client;
+use laravel::model::{create, update};
+use laravel::prelude::*;
+use laravel::task;
+use laravel::time::Timestamp;
+
+use crate::models::{Delivery, DeliveryAttempt, DeliveryStatus, Source, Webhook};
+
+const BACKOFF_SECONDS: [i64; 10] = [10, 30, 60, 300, 900, 1800, 3600, 7200, 14400, 28800];
+const RETRY_WINDOW_HOURS: i64 = 72;
+const LEASE_SECONDS: i64 = 60;
+const MAX_STORED_RESPONSE: usize = 2000;
+
+const SKIPPED_HEADERS: [&str; 10] = [
+    "host",
+    "content-length",
+    "content-type",
+    "connection",
+    "keep-alive",
+    "transfer-encoding",
+    "te",
+    "upgrade",
+    "accept-encoding",
+    "proxy-connection",
+];
+
+pub struct Outcome {
+    pub status_code: Option<i32>,
+    pub error: Option<String>,
+    pub response_body: Option<String>,
+    pub duration_ms: i32,
+}
+
+impl Outcome {
+    pub fn is_success(&self) -> bool {
+        self.error.is_none() && self.status_code.is_some_and(|code| (200..300).contains(&code))
+    }
+}
+
+/// Claims due deliveries for this worker, skipping rows other workers hold...
+pub async fn claim(limit: i64) -> laravel::Result<Vec<i64>> {
+    let now = laravel::now().timestamp();
+    let lease = now.plus(LEASE_SECONDS.seconds());
+
+    db::query!(
+        "UPDATE deliveries SET locked_until = {lease}
+         WHERE id IN (
+             SELECT id FROM deliveries
+             WHERE status IN ('pending', 'retrying')
+               AND next_attempt_at <= {now}
+               AND (locked_until IS NULL OR locked_until < {now})
+             ORDER BY next_attempt_at, id
+             LIMIT {limit}
+             FOR UPDATE SKIP LOCKED
+         )
+         RETURNING id"
+    )
+    .update_returning_all_as::<i64>()
+    .await
+}
+
+pub async fn deliver(id: i64) -> laravel::Result<()> {
+    let Some(mut delivery) = Delivery::find(id).await? else {
+        return Ok(());
+    };
+    let Some(webhook) = Webhook::find(delivery.webhook_id).await? else {
+        return Ok(());
+    };
+    let Some(source) = Source::find(webhook.source_id).await? else {
+        return Ok(());
+    };
+
+    let number = delivery.attempts_count + 1;
+    let outcome = send(&webhook, &source.forward_url, number).await;
+
+    create!(DeliveryAttempt {
+        delivery_id: delivery.id,
+        number: number,
+        url: &source.forward_url,
+        status_code: outcome.status_code,
+        error: outcome.error.clone(),
+        response_body: outcome.response_body.clone(),
+        duration_ms: outcome.duration_ms,
+    })
+    .await?;
+
+    if outcome.is_success() {
+        update!(delivery {
+            status: DeliveryStatus::Delivered,
+            attempts_count: number,
+            delivered_at: laravel::now(),
+            locked_until: None::<Timestamp>,
+            last_status_code: outcome.status_code,
+            last_error: None::<String>,
+        })
+        .await?;
+
+        return Ok(());
+    }
+
+    let next_attempt_at = laravel::now().timestamp().plus(backoff(delivery.id, number).seconds());
+    let gives_up = next_attempt_at > delivery.created_at.plus(RETRY_WINDOW_HOURS.hours());
+
+    update!(delivery {
+        status: if gives_up {
+            DeliveryStatus::Failed
+        } else {
+            DeliveryStatus::Retrying
+        },
+        attempts_count: number,
+        next_attempt_at: next_attempt_at,
+        locked_until: None::<Timestamp>,
+        last_status_code: outcome.status_code,
+        last_error: outcome.error,
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// Sends every due delivery once, returning how many were sent...
+pub async fn work(batch: i64, concurrency: usize) -> laravel::Result<usize> {
+    let ids = claim(batch).await?;
+    let count = ids.len();
+
+    task::map(ids, concurrency, async |id| {
+        if let Err(error) = deliver(id).await {
+            tracing::error!(delivery.id = id, %error, "Delivery failed to record");
+        }
+
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+
+    Ok(count)
+}
+
+async fn send(webhook: &Webhook, url: &str, attempt: i32) -> Outcome {
+    let content_type = webhook
+        .content_type
+        .clone()
+        .unwrap_or_else(|| "application/octet-stream".into());
+
+    let mut request = match webhook.method.as_str() {
+        "PUT" => client::put(url),
+        "PATCH" => client::patch(url),
+        _ => client::post(url),
+    }
+    .body(webhook.body.clone(), content_type);
+
+    for (name, value) in webhook.header_pairs() {
+        if !SKIPPED_HEADERS.contains(&name.as_str()) {
+            request = request.header(&name, value);
+        }
+    }
+
+    let request = request
+        .header("x-unmissed-webhook-id", webhook.id.to_string())
+        .header("x-unmissed-attempt", attempt.to_string());
+
+    let started = Instant::now();
+    let result = request.await;
+    let duration_ms = started.elapsed().as_millis().min(i32::MAX as u128) as i32;
+
+    match result {
+        Ok(response) => Outcome {
+            status_code: Some(i32::from(response.status().as_u16())),
+            error: None,
+            response_body: Some(response.text().chars().take(MAX_STORED_RESPONSE).collect()),
+            duration_ms,
+        },
+        Err(error) => Outcome {
+            status_code: None,
+            error: Some(error.to_string()),
+            response_body: None,
+            duration_ms,
+        },
+    }
+}
+
+fn backoff(delivery_id: i64, attempt: i32) -> i64 {
+    let index = (attempt.max(1) as usize - 1).min(BACKOFF_SECONDS.len() - 1);
+    let base = BACKOFF_SECONDS[index];
+    let jitter_percent = (delivery_id * 7919 + i64::from(attempt) * 104_729).rem_euclid(41) - 20;
+
+    base + base * jitter_percent / 100
+}

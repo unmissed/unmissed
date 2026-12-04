@@ -1,0 +1,56 @@
+use laravel::inertia::{self, Page, props};
+use laravel::prelude::*;
+use serde::Serialize;
+
+use crate::models::{Delivery, DeliveryAttempt, Source, Webhook};
+
+const MAX_SHOWN_BODY: usize = 1024 * 1024;
+
+#[derive(Serialize)]
+struct DeliveryWithAttempts {
+    #[serde(flatten)]
+    delivery: Delivery,
+    attempts: Vec<DeliveryAttempt>,
+}
+
+pub async fn show(webhook: Webhook) -> laravel::Result<Page> {
+    let source = Source::find_or_fail(webhook.source_id).await?;
+
+    let deliveries = Delivery::query()
+        .filter(Delivery::webhook_id.eq(webhook.id))
+        .order_by(Delivery::id.desc())
+        .get()
+        .await?;
+
+    let mut attempts = DeliveryAttempt::query()
+        .filter(DeliveryAttempt::delivery_id.is_in(deliveries.keys()))
+        .order_by(DeliveryAttempt::id.desc())
+        .get()
+        .await?;
+
+    let deliveries: Vec<_> = deliveries
+        .into_iter()
+        .map(|delivery| {
+            let (mine, rest) = attempts
+                .drain(..)
+                .partition(|attempt| attempt.delivery_id == delivery.id);
+            attempts = rest;
+
+            DeliveryWithAttempts {
+                delivery,
+                attempts: mine,
+            }
+        })
+        .collect();
+
+    let headers = webhook.header_pairs();
+    let body = std::str::from_utf8(&webhook.body)
+        .ok()
+        .map(|text| text[..text.floor_char_boundary(MAX_SHOWN_BODY)].to_owned());
+    let body_truncated = webhook.body.len() > MAX_SHOWN_BODY;
+
+    Ok(inertia::render(
+        "Webhooks/Show",
+        props! { webhook, source, headers, body, body_truncated, deliveries },
+    ))
+}
