@@ -316,3 +316,84 @@ fn sign(key: &[u8], message: impl AsRef<[u8]>) -> Vec<u8> {
 fn now() -> i64 {
     laravel::now().timestamp().as_second()
 }
+
+#[laravel::test]
+async fn a_source_without_a_saved_secret_rejects_everything(app: Application) -> laravel::Result<()> {
+    let mut source = Source::factory().create().await?;
+    update!(source {
+        signature_scheme: Some(SignatureScheme::Github)
+    })
+    .await?;
+
+    app.post(format!("/in/{}", source.token))
+        .header(
+            "x-hub-signature-256",
+            format!("sha256={}", hex::encode(sign(b"", BODY))),
+        )
+        .body(BODY)
+        .await
+        .assert_unauthorized();
+
+    let empty = signed_source(SignatureScheme::StandardWebhooks, "whsec_").await?;
+    let t = now();
+    app.post(format!("/in/{}", empty.token))
+        .header("webhook-id", "msg_1")
+        .header("webhook-timestamp", t.to_string())
+        .header(
+            "webhook-signature",
+            format!("v1,{}", BASE64.encode(sign(b"", format!("msg_1.{t}.{BODY}")))),
+        )
+        .body(BODY)
+        .await
+        .assert_unauthorized();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn slack_url_verification_gets_its_challenge_back(app: Application) -> laravel::Result<()> {
+    let source = signed_source(SignatureScheme::Slack, "slack-secret").await?;
+    let body =
+        r#"{"token":"x","challenge":"3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P","type":"url_verification"}"#;
+    let t = now();
+    let signature = hex::encode(sign(b"slack-secret", format!("v0:{t}:{body}")));
+
+    app.post(format!("/in/{}", source.token))
+        .header("x-slack-request-timestamp", t.to_string())
+        .header("x-slack-signature", format!("v0={signature}"))
+        .body(body)
+        .await
+        .assert_ok()
+        .assert_json_path("challenge", "3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P");
+
+    app.assert_database_empty("webhooks").await;
+
+    app.post(format!("/in/{}", source.token))
+        .header("x-slack-request-timestamp", t.to_string())
+        .header("x-slack-signature", "v0=00")
+        .body(body)
+        .await
+        .assert_unauthorized();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_failed_form_does_not_keep_the_secret_in_the_session(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    app.post("/sources")
+        .acting_as(&user)
+        .form([
+            ("name", "Stripe"),
+            ("forward_url", "not a url"),
+            ("signature_scheme", "stripe"),
+            ("signing_secret", "whsec_secret"),
+        ])
+        .await
+        .assert_invalid(&["forward_url"])
+        .assert_session_has_input("name", "Stripe")
+        .assert_session_missing_input("signing_secret");
+
+    Ok(())
+}

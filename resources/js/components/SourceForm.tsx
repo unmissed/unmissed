@@ -86,8 +86,8 @@ export default function SourceForm({
                             ))}
                         </select>
                         <span className="mt-1.5 block text-xs text-ink/60">
-                            Turn this on to block fake webhooks. Ones that fail are kept so you can see them, but never
-                            reach your app.
+                            Turn this on to block fake webhooks. Ones that fail are kept so you can see them, but aren't
+                            sent to your app automatically.
                         </span>
                         {errors.signature_scheme && (
                             <span className="mt-1.5 block text-xs font-medium text-red-700">

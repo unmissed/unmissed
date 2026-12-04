@@ -12,12 +12,15 @@ pub const STALE: &str = "The signature's timestamp is more than 5 minutes off.";
 const TOLERANCE_SECONDS: i64 = 5 * 60;
 
 type Headers<'a> = &'a [(String, String)];
+type HmacSha256 = Hmac<Sha256>;
 
 pub fn verify(source: &Source, headers: Headers, body: &[u8]) -> Result<(), &'static str> {
     let Some(scheme) = source.signature_scheme else {
         return Ok(());
     };
-    let secret = source.signing_secret.as_deref().map_or("", String::as_str);
+    let Some(secret) = source.signing_secret.as_deref().filter(|secret| !secret.is_empty()) else {
+        return Err(MISMATCH);
+    };
     let now = laravel::now().timestamp().as_second();
 
     match scheme {
@@ -32,6 +35,24 @@ pub fn verify(source: &Source, headers: Headers, body: &[u8]) -> Result<(), &'st
             hmac_sha256(secret, header(headers, name), body)
         }
     }
+}
+
+// Slack checks a new events URL by expecting its challenge echoed in the response itself...
+pub fn slack_challenge(source: &Source, headers: Headers, body: &[u8]) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct UrlVerification {
+        r#type: String,
+        challenge: String,
+    }
+
+    if source.signature_scheme != Some(SignatureScheme::Slack) || verify(source, headers, body).is_err() {
+        return None;
+    }
+
+    serde_json::from_slice::<UrlVerification>(body)
+        .ok()
+        .filter(|request| request.r#type == "url_verification")
+        .map(|request| request.challenge)
 }
 
 fn stripe(secret: &str, headers: Headers, body: &[u8], now: i64) -> Result<(), &'static str> {
@@ -49,12 +70,9 @@ fn stripe(secret: &str, headers: Headers, body: &[u8], now: i64) -> Result<(), &
     }
 
     let timestamp = timestamp.ok_or(MISMATCH)?;
-    let signed = [timestamp.as_bytes(), b".", body];
+    let mac = mac(secret.as_bytes(), &[timestamp.as_bytes(), b".", body]);
 
-    if !signatures
-        .iter()
-        .any(|signature| matches_hex(secret.as_bytes(), &signed, signature))
-    {
+    if !signatures.iter().any(|signature| matches_hex(&mac, signature)) {
         return Err(MISMATCH);
     }
 
@@ -65,7 +83,7 @@ fn github(secret: &str, headers: Headers, body: &[u8]) -> Result<(), &'static st
     let value = header(headers, "x-hub-signature-256").ok_or(MISSING)?;
     let signature = value.strip_prefix("sha256=").ok_or(MISMATCH)?;
 
-    matches_hex(secret.as_bytes(), &[body], signature)
+    matches_hex(&mac(secret.as_bytes(), &[body]), signature)
         .then_some(())
         .ok_or(MISMATCH)
 }
@@ -73,7 +91,7 @@ fn github(secret: &str, headers: Headers, body: &[u8]) -> Result<(), &'static st
 fn shopify(secret: &str, headers: Headers, body: &[u8]) -> Result<(), &'static str> {
     let signature = header(headers, "x-shopify-hmac-sha256").ok_or(MISSING)?;
 
-    matches_base64(secret.as_bytes(), &[body], signature)
+    matches_base64(&mac(secret.as_bytes(), &[body]), signature)
         .then_some(())
         .ok_or(MISMATCH)
 }
@@ -82,9 +100,9 @@ fn slack(secret: &str, headers: Headers, body: &[u8], now: i64) -> Result<(), &'
     let value = header(headers, "x-slack-signature").ok_or(MISSING)?;
     let timestamp = header(headers, "x-slack-request-timestamp").ok_or(MISSING)?;
     let signature = value.strip_prefix("v0=").ok_or(MISMATCH)?;
-    let signed = [b"v0:", timestamp.as_bytes(), b":", body];
+    let mac = mac(secret.as_bytes(), &[b"v0:", timestamp.as_bytes(), b":", body]);
 
-    if !matches_hex(secret.as_bytes(), &signed, signature) {
+    if !matches_hex(&mac, signature) {
         return Err(MISMATCH);
     }
 
@@ -101,13 +119,15 @@ fn standard_webhooks(secret: &str, headers: Headers, body: &[u8], now: i64) -> R
 
     let key = BASE64
         .decode(secret.strip_prefix("whsec_").unwrap_or(secret))
-        .map_err(|_| MISMATCH)?;
-    let signed = [id.as_bytes(), b".", timestamp.as_bytes(), b".", body];
+        .ok()
+        .filter(|key| !key.is_empty())
+        .ok_or(MISMATCH)?;
+    let mac = mac(&key, &[id.as_bytes(), b".", timestamp.as_bytes(), b".", body]);
 
     if !value
         .split_whitespace()
         .filter_map(|signature| signature.strip_prefix("v1,"))
-        .any(|signature| matches_base64(&key, &signed, signature))
+        .any(|signature| matches_base64(&mac, signature))
     {
         return Err(MISMATCH);
     }
@@ -117,6 +137,7 @@ fn standard_webhooks(secret: &str, headers: Headers, body: &[u8], now: i64) -> R
 
 fn hmac_sha256(secret: &str, value: Option<&str>, body: &[u8]) -> Result<(), &'static str> {
     let value = value.ok_or(MISSING)?;
+    let mac = mac(secret.as_bytes(), &[body]);
 
     // Senders often prefix the digest, as in "sha256=...", but base64 can also end in "="...
     let candidates = [Some(value), value.split_once('=').map(|(_, rest)| rest)];
@@ -124,9 +145,7 @@ fn hmac_sha256(secret: &str, value: Option<&str>, body: &[u8]) -> Result<(), &'s
     candidates
         .into_iter()
         .flatten()
-        .any(|signature| {
-            matches_hex(secret.as_bytes(), &[body], signature) || matches_base64(secret.as_bytes(), &[body], signature)
-        })
+        .any(|signature| matches_hex(&mac, signature) || matches_base64(&mac, signature))
         .then_some(())
         .ok_or(MISMATCH)
 }
@@ -148,22 +167,22 @@ fn fresh(timestamp: &str, now: i64) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn matches_hex(key: &[u8], message: &[&[u8]], signature: &str) -> bool {
-    hex::decode(signature.trim()).is_ok_and(|signature| matches(key, message, &signature))
-}
-
-fn matches_base64(key: &[u8], message: &[&[u8]], signature: &str) -> bool {
-    BASE64
-        .decode(signature.trim())
-        .is_ok_and(|signature| matches(key, message, &signature))
-}
-
-fn matches(key: &[u8], message: &[&[u8]], signature: &[u8]) -> bool {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC accepts keys of any length");
+fn mac(key: &[u8], message: &[&[u8]]) -> HmacSha256 {
+    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts keys of any length");
 
     for part in message {
         mac.update(part);
     }
 
-    mac.verify_slice(signature).is_ok()
+    mac
+}
+
+fn matches_hex(mac: &HmacSha256, signature: &str) -> bool {
+    hex::decode(signature.trim()).is_ok_and(|signature| mac.clone().verify_slice(&signature).is_ok())
+}
+
+fn matches_base64(mac: &HmacSha256, signature: &str) -> bool {
+    BASE64
+        .decode(signature.trim())
+        .is_ok_and(|signature| mac.clone().verify_slice(&signature).is_ok())
 }

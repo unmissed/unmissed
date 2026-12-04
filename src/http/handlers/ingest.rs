@@ -1,6 +1,7 @@
 use laravel::prelude::*;
 
 use crate::actions;
+use crate::actions::signatures;
 use crate::models::Source;
 
 pub async fn store(source: Source, request: Request) -> laravel::Result<Response> {
@@ -21,7 +22,11 @@ pub async fn store(source: Source, request: Request) -> laravel::Result<Response
                 String::from_utf8_lossy(value.as_bytes()).into_owned(),
             )
         })
-        .collect();
+        .collect::<Vec<_>>();
+
+    if let Some(challenge) = signatures::slack_challenge(&source, &headers, body) {
+        return Ok(Json(serde_json::json!({ "challenge": challenge })).into_response());
+    }
 
     let method = request.method().as_str().to_owned();
 

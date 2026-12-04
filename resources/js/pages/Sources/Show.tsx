@@ -95,8 +95,11 @@ export default function Show({ source, receiving_url, events, older, paged }: Pr
                                     </td>
                                     <td className="hidden px-5 py-3 text-ink/70 sm:table-cell">{bytes(event.size)}</td>
                                     <td className="hidden px-5 py-3 text-ink/70 md:table-cell">
-                                        {event.rejection !== null && <span className="text-ink/50">Not forwarded</span>}
-                                        {event.attempts_count}
+                                        {event.status === null ? (
+                                            <span className="text-ink/50">Not forwarded</span>
+                                        ) : (
+                                            event.attempts_count
+                                        )}
                                         {event.status === 'retrying' && event.next_attempt_at && (
                                             <span className="text-ink/50">
                                                 {' '}

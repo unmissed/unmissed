@@ -97,9 +97,11 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                         {webhook.rejection && (
                             <Card className="px-4 py-3 text-sm ring-red-600/25">
                                 <div className="font-semibold text-red-700">Rejected: {webhook.rejection}</div>
-                                <p className="mt-1 text-ink/70">
-                                    It wasn't sent to your app. If you trust it, forward it anyway.
-                                </p>
+                                {!latest && (
+                                    <p className="mt-1 text-ink/70">
+                                        It wasn't sent to your app. If you trust it, forward it anyway.
+                                    </p>
+                                )}
                             </Card>
                         )}
                         {deliveries.map((delivery, index) => (
