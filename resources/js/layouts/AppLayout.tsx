@@ -1,20 +1,10 @@
 import { Head, Link, usePage } from '@inertiajs/react';
-import { useEffect, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
+import Toaster from '@/components/Toaster';
 import logo from '../../images/unmissed-logo-on-dark.svg';
 
 export default function AppLayout({ title, children }: { title: string; children: ReactNode }) {
     const { auth } = usePage().props;
-    const { toast } = usePage().flash;
-    const [visibleToast, setVisibleToast] = useState<string | null>(null);
-
-    useEffect(() => {
-        if (typeof toast !== 'string') return;
-
-        setVisibleToast(toast);
-        const timer = setTimeout(() => setVisibleToast(null), 4000);
-
-        return () => clearTimeout(timer);
-    }, [toast]);
 
     return (
         <div className="min-h-screen">
@@ -78,15 +68,7 @@ export default function AppLayout({ title, children }: { title: string; children
 
             <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">{children}</main>
 
-            {visibleToast && (
-                <div
-                    role="status"
-                    className="fixed right-4 bottom-4 left-4 z-50 flex items-center gap-3 rounded-xl bg-ink px-4 py-3 text-sm font-medium text-paper shadow-xl sm:left-auto sm:max-w-sm"
-                >
-                    <span className="size-2 shrink-0 rounded-full bg-amber" />
-                    <span className="min-w-0 wrap-anywhere">{visibleToast}</span>
-                </div>
-            )}
+            <Toaster />
         </div>
     );
 }

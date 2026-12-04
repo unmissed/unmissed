@@ -180,7 +180,8 @@ export default function Show({
     signatures_unchecked,
     matching,
 }: Props) {
-    usePoll(3000, { only: ['events', 'older'] });
+    // A function, because usePoll keeps plain options from mount and filters change without remounting.
+    usePoll(3000, () => ({ only: filtered ? ['events', 'older', 'matching'] : ['events', 'older'] }));
     const admin = usePage().props.auth.user?.role === 'admin';
 
     return (
