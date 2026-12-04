@@ -188,4 +188,4 @@ Run the tests with `cargo test`. They use the database in `.env`, or in `.env.te
 
 ## License
 
-[AGPL-3.0](LICENSE)
+The server is [AGPL-3.0](LICENSE). The `unmissed` CLI is [MIT](cli/LICENSE), so you can build it into anything.
