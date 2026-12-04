@@ -10,7 +10,7 @@ export default function Edit() {
             <PageHeader title="Account" />
             <dl className="mt-4 min-w-0 text-sm">
                 <dt className="font-semibold text-ink">Email</dt>
-                <dd className="mt-0.5 truncate text-ink/65">{email}</dd>
+                <dd className="mt-0.5 wrap-anywhere text-ink/65">{email}</dd>
             </dl>
 
             <section aria-labelledby="password-heading" className="mt-10">

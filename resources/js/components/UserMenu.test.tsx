@@ -41,10 +41,12 @@ const button = () => container.querySelector<HTMLButtonElement>('button[aria-has
 const menu = () => container.querySelector('[role="menu"]');
 const items = () => Array.from(container.querySelectorAll<HTMLElement>('[role="menuitem"]'));
 
-function press(key: string, target: Element = document.activeElement ?? document.body) {
+function press(key: string, target: Element = document.activeElement ?? document.body, type = 'keydown') {
+    const event = new KeyboardEvent(type, { key, bubbles: true, cancelable: true });
     act(() => {
-        target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+        target.dispatchEvent(event);
     });
+    return event;
 }
 
 function click(target: Element) {
@@ -111,10 +113,33 @@ describe('UserMenu', () => {
         click(button());
         click(items()[1]);
         expect(menu()).toBeNull();
+        expect(document.activeElement).toBe(button());
 
         click(button());
         act(() => navigated.forEach((callback) => callback()));
         expect(menu()).toBeNull();
+    });
+
+    it('chooses a link with Space without scrolling the page', () => {
+        render();
+        click(button());
+        const team = items()[0];
+
+        expect(press(' ', team).defaultPrevented).toBe(true);
+        expect(menu()).not.toBeNull();
+        press(' ', team, 'keyup');
+
+        expect(menu()).toBeNull();
+        expect(document.activeElement).toBe(button());
+    });
+
+    it('does not choose an item on a Space keyup over the button', () => {
+        render();
+        click(button());
+        button().focus();
+        press(' ', button(), 'keyup');
+
+        expect(menu()).not.toBeNull();
     });
 
     it('marks the page you are on', () => {

@@ -32,12 +32,26 @@ export default function UserMenu({ email, url }: { email: string; url: string })
         return () => document.removeEventListener('pointerdown', outside);
     }, [open]);
 
+    const close = () => {
+        setOpen(false);
+        button.current?.focus();
+    };
+
+    const isLinkItem = (target: EventTarget) =>
+        target instanceof HTMLAnchorElement && target.getAttribute('role') === 'menuitem';
+
     const keyDown = (event: KeyboardEvent<HTMLDivElement>) => {
         if (!open) {
             if (event.target === button.current && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
                 event.preventDefault();
                 setOpen(event.key === 'ArrowUp' ? 'last' : 'first');
             }
+            return;
+        }
+
+        // Links don't activate on Space natively, so menu links click on keyup instead of scrolling the page.
+        if (event.key === ' ' && isLinkItem(event.target)) {
+            event.preventDefault();
             return;
         }
 
@@ -59,8 +73,7 @@ export default function UserMenu({ email, url }: { email: string; url: string })
                 return focus(list.at(-1));
             case 'Escape':
                 event.preventDefault();
-                setOpen(false);
-                button.current?.focus();
+                close();
                 return;
             case 'Tab':
                 setOpen(false);
@@ -68,10 +81,12 @@ export default function UserMenu({ email, url }: { email: string; url: string })
     };
 
     const current = (href: string) => (path === href || path.startsWith(`${href}/`) ? 'page' : undefined);
-    const close = () => setOpen(false);
+    const keyUp = (event: KeyboardEvent<HTMLDivElement>) => {
+        if (event.key === ' ' && isLinkItem(event.target)) (event.target as HTMLAnchorElement).click();
+    };
 
     return (
-        <div ref={root} onKeyDown={keyDown} className="relative shrink-0 sm:ml-2">
+        <div ref={root} onKeyDown={keyDown} onKeyUp={keyUp} className="relative shrink-0 sm:ml-2">
             <button
                 ref={button}
                 type="button"
@@ -97,8 +112,7 @@ export default function UserMenu({ email, url }: { email: string; url: string })
                 <div className="absolute top-full right-0 z-50 mt-2 w-60 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl bg-white py-1 shadow-lg ring-1 ring-ink/10">
                     <p
                         id={emailId}
-                        className="mb-1 truncate border-b border-ink/10 px-3 pt-2 pb-2.5 text-sm text-ink/60"
-                        title={email}
+                        className="mb-1 border-b border-ink/10 px-3 pt-2 pb-2.5 text-sm wrap-anywhere text-ink/60"
                     >
                         {email}
                     </p>
