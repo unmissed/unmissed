@@ -13,6 +13,7 @@ name = "app"
 base64 = "0.22"
 hex = "0.4"
 hmac = "0.13"
+libc = "0.2"
 laravel-rust = { version = "0.1", features = ["database-postgres", "opentelemetry", "redis", "sqs"] }
 mimalloc = "0.1"
 # The same versions Laravel uses, so the tracer provider's types match.
