@@ -122,8 +122,12 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                             <tbody className="divide-y divide-ink/8">
                                 {headers.map(([name, value], index) => (
                                     <tr key={index}>
-                                        <th className="w-1/3 px-5 py-2 align-top font-medium text-ink/60">{name}</th>
-                                        <td className="px-5 py-2 break-all text-ink">{value}</td>
+                                        <th className="w-1/3 px-5 py-2 align-top font-medium text-ink/60 max-sm:block max-sm:w-auto max-sm:pb-0 max-sm:wrap-anywhere">
+                                            {name}
+                                        </th>
+                                        <td className="px-5 py-2 break-all text-ink max-sm:block max-sm:pt-0.5">
+                                            {value}
+                                        </td>
                                     </tr>
                                 ))}
                             </tbody>
@@ -314,7 +318,9 @@ function Attempt({ attempt }: { attempt: DeliveryAttempt }) {
                         {attempt.url}
                     </div>
                     {attempt.error && (
-                        <div className="rounded-md bg-red-600/8 px-3 py-2 font-mono text-red-800">{attempt.error}</div>
+                        <div className="rounded-md bg-red-600/8 px-3 py-2 font-mono break-words text-red-800">
+                            {attempt.error}
+                        </div>
                     )}
                     {attempt.response_body && (
                         <pre className="max-h-48 overflow-auto rounded-md bg-paper px-3 py-2 font-mono whitespace-pre-wrap text-ink/80">

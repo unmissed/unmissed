@@ -128,7 +128,7 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                             It works once, for 7 days. It's only shown now, so copy it before you leave.
                         </p>
                         {typeof invite_email === 'string' && (
-                            <p className="mt-1 text-xs text-ink/60">
+                            <p className="mt-1 text-xs break-words text-ink/60">
                                 Anyone with this link can join as {invite_email}, so send it privately.
                             </p>
                         )}
@@ -140,7 +140,7 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
 
                 {typeof reset_link === 'string' && (
                     <div className="mt-4 rounded-lg bg-paper/60 p-3">
-                        <div className="text-sm font-semibold text-ink">
+                        <div className="text-sm font-semibold break-words text-ink">
                             Send {typeof reset_email === 'string' ? reset_email : 'them'} this link
                         </div>
                         <p className="mt-1 text-xs text-ink/60">
