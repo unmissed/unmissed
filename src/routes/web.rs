@@ -3,7 +3,9 @@ use laravel::http::middleware::PreventRequestForgery;
 use laravel::prelude::*;
 use laravel::routing::resource;
 
-use crate::http::handlers::{alerts, invites, joins, sessions, setup, sources, team, users, webhook_resends, webhooks};
+use crate::http::handlers::{
+    alerts, invites, joins, sessions, setup, sources, team, tokens, users, webhook_resends, webhooks,
+};
 
 pub fn routes(route: &mut Router) {
     route.middleware(RedirectIfAuthenticated).group(|route| {
@@ -24,6 +26,9 @@ pub fn routes(route: &mut Router) {
         route.get("/team", team::index);
         resource!(invites::{store, destroy});
         resource!(users::{destroy});
+        route.get("/tokens", tokens::index);
+        route.post("/tokens", tokens::store);
+        route.delete("/tokens/{api_token}", tokens::destroy);
         resource!(alerts::pings::{store}).shallow();
         route.get("/webhooks/{webhook}", webhooks::show);
         route.post("/webhooks/{webhook}/resends", webhook_resends::store);
