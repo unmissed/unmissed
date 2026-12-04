@@ -51,12 +51,13 @@ pub async fn store(Valid(form): Valid<AlertForm>) -> laravel::Result<Redirect> {
     let form = form.checked()?;
 
     let alert = create!(Alert { ..form }).await?;
-    let reached = actions::alerts::catch_up(&alert).await?;
+    let caught_up = actions::alerts::catch_up(&alert).await;
 
-    let toast = match reached.as_slice() {
-        [] => "Alert added. Send a test to check it arrives.".to_owned(),
-        [host] => format!("Alert added. {host} is down right now, so we just sent it."),
-        hosts => format!(
+    let toast = match (caught_up.down, caught_up.reached.as_slice()) {
+        (0, _) => "Alert added. Send a test to check it arrives.".to_owned(),
+        (_, []) => "Alert added, but it couldn't be reached. Send a test to check it.".to_owned(),
+        (_, [host]) => format!("Alert added. {host} is down right now, so we just sent it."),
+        (_, hosts) => format!(
             "Alert added. {} apps are down right now, so we just sent those alerts.",
             hosts.len()
         ),
