@@ -2,7 +2,7 @@ use laravel::foundation::ApplicationBuilder;
 use laravel::http::middleware::SpoofMethods;
 use laravel::{Application, inertia, model};
 
-use crate::http::middleware::{HandleInertiaRequests, no_referrer};
+use crate::http::middleware::{HandleInertiaRequests, same_origin_referrer};
 use crate::models::User;
 use crate::routes;
 
@@ -31,7 +31,7 @@ pub fn configure() -> ApplicationBuilder {
             middleware.remove::<SpoofMethods>();
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests));
-                web.append(no_referrer);
+                web.append(same_origin_referrer);
             });
         })
 }

@@ -145,12 +145,7 @@ async fn invite_tokens_stay_out_of_paths_and_referrers(app: Application) -> lara
 
     app.get(format!("/join?token={token}"))
         .await
-        .assert_header("referrer-policy", "no-referrer");
-
-    // Links sent before the token moved out of the path still work.
-    app.get(format!("/join/{token}"))
-        .await
-        .assert_redirect_to(format!("/join?token={token}"));
+        .assert_header("referrer-policy", "same-origin");
 
     Ok(())
 }

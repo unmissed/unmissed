@@ -35,13 +35,6 @@ pub async fn create(Query(join): Query<JoinToken>) -> laravel::Result<Response> 
     Ok(inertia::render("auth/Join", props! { email }).into_response())
 }
 
-/// Links sent before tokens moved to the query string.
-pub async fn legacy(Params(token): Params<String>) -> laravel::Result<Redirect> {
-    let token: String = token.chars().filter(char::is_ascii_alphanumeric).collect();
-
-    Ok(Redirect::to(link(&token)?))
-}
-
 pub async fn store(
     auth: Auth<User>,
     Query(join): Query<JoinToken>,
@@ -60,8 +53,12 @@ pub async fn store(
             return Ok(Joined::Gone);
         };
 
+        // A teammate may cancel the invite while this is on its way; whoever deletes it first wins.
+        if Invite::query().filter(Invite::id.eq(invite.id)).delete().await? == 0 {
+            return Ok(Joined::Gone);
+        }
+
         if User::query().filter(User::email.eq(&invite.email)).exists().await? {
-            invite.delete().await?;
             return Ok(Joined::AlreadyOnTeam);
         }
 
@@ -71,7 +68,6 @@ pub async fn store(
             password: &form.password,
         })
         .await?;
-        invite.delete().await?;
 
         Ok(Joined::New(user))
     })
