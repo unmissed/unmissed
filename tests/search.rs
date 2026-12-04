@@ -1,5 +1,5 @@
 use app::actions::webhooks;
-use app::models::{Delivery, DeliveryStatus, Source, User, Webhook};
+use app::models::{Delivery, DeliveryStatus, SignatureScheme, Source, User, Webhook};
 use laravel::model::update;
 use laravel::testing::prelude::*;
 
@@ -132,6 +132,77 @@ async fn webhooks_are_filtered_by_time(app: Application) -> laravel::Result<()> 
         .first("events", |event| event.equals("id", recent.id).etc());
 
     app.get(format!("/sources/{}?since=24h&q=old", source.id))
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("events", 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn older_pages_keep_the_filters(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    let mut ids = Vec::new();
+    for _ in 0..51 {
+        ids.push(receive(&source, vec![], "keep").await?.id);
+        receive(&source, vec![], "skip").await?;
+    }
+
+    app.get(format!("/sources/{}?q=keep", source.id))
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("events", 50)
+        .equals("older", ids[1]);
+
+    app.get(format!("/sources/{}?q=keep&before={}", source.id, ids[1]))
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("events", 1)
+        .first("events", |event| event.equals("id", ids[0]).etc())
+        .equals("older", serde_json::Value::Null)
+        .equals("paged", true);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_resent_rejected_webhook_is_filed_under_its_delivery(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    update!(source {
+        signature_scheme: Some(SignatureScheme::Github),
+        signing_secret: Some("secret".to_owned()),
+    })
+    .await?;
+    let forged = receive(&source, vec![], "{}").await?;
+
+    app.get(format!("/sources/{}?status=rejected", source.id))
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("events", 1);
+
+    app.post(format!("/webhooks/{}/resends", forged.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+
+    app.get(format!("/sources/{}?status=rejected", source.id))
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("events", 0);
+    app.get(format!("/sources/{}?status=pending", source.id))
         .acting_as(&user)
         .await
         .assert_inertia()

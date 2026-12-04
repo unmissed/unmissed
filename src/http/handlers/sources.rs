@@ -55,7 +55,7 @@ impl SourceForm {
 #[laravel::query]
 #[derive(Serialize)]
 pub struct EventFilters {
-    #[serde(skip)]
+    #[serde(skip_serializing)]
     pub before: Option<i64>,
     pub status: Option<EventStatus>,
     #[validate(max_length(200))]
@@ -229,9 +229,10 @@ pub async fn show(source: Source, Query(filters): Query<EventFilters>) -> larave
              SELECT w.id, w.method, w.size, w.content_type, w.created_at, w.rejection, w.duplicate_of,
                     d.status, d.destinations_count, d.delivered_count, d.attempts_count,
                     d.next_attempt_at, d.last_status_code,
-                    CASE WHEN w.rejection IS NOT NULL THEN 'rejected'
-                         WHEN w.duplicate_of IS NOT NULL AND d.status IS NULL THEN 'duplicate'
-                         ELSE COALESCE(d.status, 'skipped') END AS outcome
+                    CASE WHEN d.status IS NOT NULL THEN d.status
+                         WHEN w.rejection IS NOT NULL THEN 'rejected'
+                         WHEN w.duplicate_of IS NOT NULL THEN 'duplicate'
+                         ELSE 'skipped' END AS outcome
              FROM webhooks w
              CROSS JOIN LATERAL (
                  SELECT (array_agg(status ORDER BY CASE status WHEN 'failed' THEN 0 WHEN 'retrying' THEN 1 WHEN 'pending' THEN 2 ELSE 3 END))[1] AS status,

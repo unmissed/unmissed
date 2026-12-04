@@ -35,13 +35,17 @@ function query(filters: EventFilters, before?: number) {
 function FilterBar({ source, filters }: { source: Source; filters: EventFilters }) {
     const [q, setQ] = useState(filters.q ?? '');
     const first = useRef(true);
+    const pending = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-    const apply = (next: Partial<EventFilters>) =>
+    const apply = (next: Partial<EventFilters>) => {
+        clearTimeout(pending.current);
+
         router.get(`/sources/${source.id}${query({ ...filters, q: q.trim() || null, ...next })}`, undefined, {
             preserveState: true,
             preserveScroll: true,
             replace: true,
         });
+    };
 
     useEffect(() => {
         if (first.current) {
@@ -49,9 +53,9 @@ function FilterBar({ source, filters }: { source: Source; filters: EventFilters 
             return;
         }
 
-        const timer = setTimeout(() => apply({}), 350);
+        pending.current = setTimeout(() => apply({}), 350);
 
-        return () => clearTimeout(timer);
+        return () => clearTimeout(pending.current);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [q]);
 
@@ -155,7 +159,7 @@ export default function Show({ source, receiving_url, destinations, events, olde
             {events.length === 0 && filtered ? (
                 <Card className="mt-4 px-6 py-12 text-center">
                     <h3 className="font-bold text-ink">No webhooks match</h3>
-                    <p className="mt-2 text-sm text-ink/65">Try a shorter search or a longer time range.</p>
+                    <p className="mt-2 text-sm text-ink/65">Try different filters.</p>
                     <Link href={`/sources/${source.id}`} className={`${buttonClass('secondary')} mt-4`}>
                         Clear filters
                     </Link>
