@@ -9,7 +9,7 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::json;
 
-use app::actions::alerts::AlertMessage;
+use app::actions::alerts::{self, AlertMessage};
 
 async fn alert_to_both() -> laravel::Result<()> {
     create!(Alert {
@@ -311,9 +311,21 @@ async fn due_now() -> laravel::Result<u64> {
         .await
 }
 
-#[laravel::test]
+async fn alert_by_email() -> laravel::Result<()> {
+    create!(Alert {
+        kind: AlertKind::Email,
+        target: "ops@example.com"
+    })
+    .await?;
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_mail)]
 async fn fixing_a_down_apps_address_sends_what_it_missed_there_now(app: Application) -> laravel::Result<()> {
+    let mail = mail::fake();
     let http = client::fake().with("old.test/*", 503).with("new.test/*", 200);
+    alert_by_email().await?;
     let destination = held_for_hours("https://old.test/webhooks", 2).await?;
 
     edit_destination(&app, &destination, "https://new.test/webhooks", "")
@@ -338,6 +350,40 @@ async fn fixing_a_down_apps_address_sends_what_it_missed_there_now(app: Applicat
     http.assert_sent_count(4);
     http.assert_sent(|request| request.url() == "https://new.test/webhooks");
     assert!(Destination::find_or_fail(destination.id).await?.alerted_at.is_none());
+    mail.assert_sent_times::<AlertMessage>(1);
+    mail.assert_sent_where::<AlertMessage>(|sent| {
+        sent.has_to("ops@example.com")
+            && sent.mailable().event == "destination.recovered"
+            && sent.subject() == "new.test is back"
+    });
+
+    Ok(())
+}
+
+// The test runtime is single-threaded, so the edit can't land mid-try from inside the HTTP fake.
+// These hand the alert actions the destination as the try saw it, before the address changed.
+#[laravel::test(app = app_with_mail)]
+async fn a_late_answer_from_the_old_address_leaves_the_new_one_alone(app: Application) -> laravel::Result<()> {
+    let mail = mail::fake();
+    let _http = client::fake().with("old.test/*", 503);
+    alert_by_email().await?;
+    let stale = held_for_hours("https://old.test/webhooks", 1).await?;
+    edit_destination(&app, &stale, "https://new.test/webhooks", "")
+        .await?
+        .assert_ok();
+
+    alerts::delivered(&stale).await?;
+    assert!(Destination::find_or_fail(stale.id).await?.alerted_at.is_some());
+
+    db::query!("UPDATE destinations SET alerted_at = NULL")
+        .statement()
+        .await?;
+    let mut delivery = Delivery::query().first().await?.unwrap();
+    delivery.attempts_count = alerts::DOWN_AFTER_ATTEMPTS;
+    alerts::failed(&stale, &delivery, "it answered 503").await?;
+    assert!(Destination::find_or_fail(stale.id).await?.alerted_at.is_none());
+
+    mail.assert_nothing_sent();
 
     Ok(())
 }

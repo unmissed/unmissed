@@ -145,7 +145,8 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
         .await?;
         let now = laravel::now().timestamp();
         db::query!(
-            "UPDATE destinations SET last_delivered_at = GREATEST(last_delivered_at, {now}) WHERE id = {destination.id}"
+            "UPDATE destinations SET last_delivered_at = GREATEST(last_delivered_at, {now})
+             WHERE id = {destination.id} AND url = {destination.url}"
         )
         .statement()
         .await?;
@@ -160,14 +161,16 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
         return Ok(());
     }
 
-    // Locking the destination orders this against a recovery's release. Either the release sees
-    // this backoff and clears it, or this sees the recovery and tries again shortly.
+    // Locking the destination orders this against a recovery's or an address change's release.
+    // Either the release sees this backoff and clears it, or this sees the recovery or the new
+    // address and tries again shortly.
     let gives_up = db::transaction(async |_| {
-        let recovered_at = db::query!("SELECT recovered_at FROM destinations WHERE id = {destination.id} FOR UPDATE")
-            .scalar::<Option<Timestamp>>()
-            .await?
-            .flatten();
-        let wait = if recovered_at.is_some_and(|at| at >= started_at) {
+        let (recovered_at, url) =
+            db::query!("SELECT recovered_at, url FROM destinations WHERE id = {destination.id} FOR UPDATE")
+                .select_one_as::<(Option<Timestamp>, String)>()
+                .await?
+                .unwrap_or((None, destination.url.clone()));
+        let wait = if recovered_at.is_some_and(|at| at >= started_at) || url != destination.url {
             BACKOFF_SECONDS[0]
         } else {
             backoff(delivery.id, number)

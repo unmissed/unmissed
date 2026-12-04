@@ -43,7 +43,7 @@ pub async fn failed(destination: &Destination, delivery: &Delivery, problem: &st
     let now = laravel::now().timestamp();
     let opened = db::query!(
         "UPDATE destinations SET alerted_at = {now}
-         WHERE id = {destination.id} AND alerted_at IS NULL
+         WHERE id = {destination.id} AND url = {destination.url} AND alerted_at IS NULL
            AND (last_delivered_at IS NULL OR last_delivered_at <= {delivery.created_at})
          RETURNING id"
     )
@@ -73,12 +73,13 @@ pub async fn failed(destination: &Destination, delivery: &Delivery, problem: &st
 
 pub async fn delivered(destination: &Destination) -> laravel::Result<()> {
     // One transaction, so a failed release leaves the app down and the next success tries again.
-    // The alert goes after the commit, when "being delivered now" is true.
+    // The alert goes after the commit, when "being delivered now" is true. A late success from an
+    // address the app has since moved from says nothing about the new one, so it closes nothing.
     let recovered = db::transaction(async |_| {
         let now = laravel::now().timestamp();
         let closed = db::query!(
             "UPDATE destinations SET alerted_at = NULL, recovered_at = {now}
-             WHERE id = {destination.id} AND alerted_at IS NOT NULL RETURNING id"
+             WHERE id = {destination.id} AND url = {destination.url} AND alerted_at IS NOT NULL RETURNING id"
         )
         .update_returning_all_as::<i64>()
         .await?;
