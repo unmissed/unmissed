@@ -76,6 +76,16 @@ Series are labelled by id, so renaming a source doesn't break your graphs. Names
 sum by (source) (rate(unmissed_webhooks_received_total[5m]) * on (job, instance, source_id) group_left (source) unmissed_source_info)
 ```
 
+### Tracing
+
+See where each webhook spent its time, from the moment it arrived to your app's answer. Set an OTLP endpoint, such as Jaeger, Grafana or Honeycomb, and traces start flowing:
+
+```ini
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
+OTEL_SERVICE_NAME=unmissed
+```
+
+Receiving URLs and destination URLs never leave in a trace. Source tokens show as `/in/REDACTED`, and other URLs keep only their host. If a sender includes a `traceparent`, the delivery joins its trace, so you can follow a webhook from the sender, through Unmissed, to your app. Tracing is off until an endpoint is set.
 
 ### Coming from Hookdeck
 

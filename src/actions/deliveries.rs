@@ -6,6 +6,7 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::task;
 use laravel::time::Timestamp;
+use tracing::Instrument;
 
 use crate::actions::{alerts, metrics};
 use crate::models::{Delivery, DeliveryAttempt, DeliveryStatus, Destination, Webhook};
@@ -241,8 +242,11 @@ async fn send(webhook: &Webhook, url: &str, attempt: i32) -> Outcome {
         .header("x-unmissed-webhook-id", webhook.id.to_string())
         .header("x-unmissed-attempt", attempt.to_string());
 
+    let span = tracing::info_span!("deliver", otel.name = "deliver", webhook.id = webhook.id);
+    crate::telemetry::continue_senders_trace(&span, &webhook.header_pairs());
+
     let started = Instant::now();
-    let result = request.await;
+    let result = request.into_future().instrument(span).await;
     let duration_ms = started.elapsed().as_millis().min(i32::MAX as u128) as i32;
 
     match result {

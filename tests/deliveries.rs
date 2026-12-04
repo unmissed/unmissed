@@ -15,6 +15,10 @@ async fn receive(source: &Source) -> laravel::Result<Webhook> {
             ("host".into(), "unmissed.test".into()),
             ("connection".into(), "keep-alive, X-Proxy-Hop".into()),
             ("x-proxy-hop".into(), "edge-1".into()),
+            (
+                "traceparent".into(),
+                "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01".into(),
+            ),
         ],
         br#"{"type":"invoice.paid"}"#.to_vec(),
     )
@@ -47,6 +51,7 @@ async fn a_webhook_is_forwarded_with_its_body_and_headers(app: Application) -> l
             && request.body() == br#"{"type":"invoice.paid"}"#
             && request.has_header("content-type", "application/json")
             && request.has_header("stripe-signature", "t=1,v1=abc")
+            && request.has_header("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
             && request.has_header("x-unmissed-webhook-id", &webhook.id.to_string())
             && request.has_header("x-unmissed-attempt", "1")
             && request.header("host") != Some("unmissed.test")
