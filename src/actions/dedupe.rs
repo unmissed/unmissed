@@ -12,14 +12,41 @@ pub fn key(source: &Source, event: &Event, body: &[u8]) -> Option<String> {
     let digest = match source.dedupe_by? {
         DedupeBy::Content => Sha256::digest(body),
         DedupeBy::Id => {
-            let field = source.dedupe_field.as_deref().filter(|field| !field.is_empty())?;
-            let id = event.value(source.dedupe_on.unwrap_or(FilterOn::Body), field)?;
+            let field = source
+                .dedupe_field
+                .as_deref()
+                .map(str::trim)
+                .filter(|field| !field.is_empty())?;
+            let on = source.dedupe_on.unwrap_or(FilterOn::Body);
+            let id = event_id(event, on, field)?;
 
-            Sha256::digest(id.as_bytes())
+            // The rule is part of the key, so changing where the ID is read never matches older webhooks...
+            let on = match on {
+                FilterOn::Body => "body",
+                FilterOn::Header => "header",
+            };
+
+            Sha256::digest(format!("{on}\0{field}\0{id}"))
         }
     };
 
     Some(hex::encode(digest))
+}
+
+fn event_id(event: &Event, on: FilterOn, field: &str) -> Option<String> {
+    let id = event.value(on, field).or_else(|| {
+        // Svix sends the Standard Webhooks headers with its own prefix...
+        let svix = field
+            .to_ascii_lowercase()
+            .strip_prefix("webhook-")
+            .map(|rest| format!("svix-{rest}"));
+
+        svix.filter(|_| on == FilterOn::Header)
+            .and_then(|svix| event.value(on, &svix))
+    })?;
+    let id = id.trim();
+
+    (!id.is_empty()).then(|| id.to_owned())
 }
 
 /// Finds the first copy of this webhook, holding a lock so a simultaneous copy waits for it...
@@ -30,13 +57,12 @@ pub async fn original(source: &Source, key: &str) -> laravel::Result<Option<i64>
 
     let since = laravel::now().timestamp().minus((WINDOW_DAYS * 24).hours());
 
-    Ok(Webhook::query()
+    Webhook::query()
         .filter(Webhook::source_id.eq(source.id))
         .filter(Webhook::dedupe_key.eq(key))
         .filter(Webhook::duplicate_of.is_null())
         .filter(Webhook::created_at.gt(since))
         .order_by(Webhook::id)
-        .first()
-        .await?
-        .map(|webhook| webhook.id))
+        .value(Webhook::id)
+        .await
 }

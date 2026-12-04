@@ -123,7 +123,7 @@ export default function Show({ source, receiving_url, destinations, events, olde
                                         {event.status === null ? (
                                             <span className="text-ink/50">
                                                 {event.duplicate_of
-                                                    ? `Same as #${event.duplicate_of}`
+                                                    ? `Duplicate of #${event.duplicate_of}`
                                                     : 'Not forwarded'}
                                             </span>
                                         ) : (

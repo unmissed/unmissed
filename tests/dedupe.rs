@@ -205,3 +205,43 @@ async fn sending_a_duplicate_anyway_respects_filters(app: Application) -> larave
 
     Ok(())
 }
+
+#[laravel::test]
+async fn blank_event_ids_never_count_as_copies(_app: Application) -> laravel::Result<()> {
+    let source = source_deduping(DedupeBy::Id, Some(FilterOn::Body), Some("id")).await?;
+    receive(&source, vec![], r#"{"id":"  "}"#).await?;
+    let again = receive(&source, vec![], r#"{"id":"  "}"#).await?;
+
+    assert_eq!(again.duplicate_of, None);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn svix_headers_are_read_for_standard_webhook_ids(_app: Application) -> laravel::Result<()> {
+    let source = source_deduping(DedupeBy::Id, Some(FilterOn::Header), Some("webhook-id")).await?;
+    let svix = || vec![("svix-id".to_owned(), "msg_1".to_owned())];
+    let first = receive(&source, svix(), "{}").await?;
+    let again = receive(&source, svix(), "{}").await?;
+
+    assert_eq!(again.duplicate_of, Some(first.id));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn changing_where_the_id_is_read_starts_fresh(_app: Application) -> laravel::Result<()> {
+    let mut source = source_deduping(DedupeBy::Id, Some(FilterOn::Body), Some("id")).await?;
+    receive(&source, vec![], r#"{"id":"42"}"#).await?;
+
+    update!(source {
+        dedupe_on: Some(FilterOn::Header),
+        dedupe_field: Some("x-event-id".to_owned()),
+    })
+    .await?;
+    let later = receive(&source, vec![("x-event-id".to_owned(), "42".to_owned())], "{}").await?;
+
+    assert_eq!(later.duplicate_of, None);
+
+    Ok(())
+}

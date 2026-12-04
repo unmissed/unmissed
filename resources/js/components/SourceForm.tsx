@@ -53,7 +53,7 @@ export default function SourceForm({
     const [scheme, setScheme] = useState<SignatureScheme | ''>(source?.signature_scheme ?? '');
     const selected = schemes.find((option) => option.value === scheme);
     const [dedupeBy, setDedupeBy] = useState<DedupeBy | ''>(source?.dedupe_by ?? '');
-    const idLocation = (scheme && eventIds[scheme]) || { on: 'body', field: 'id' };
+    const idLocation = (scheme && eventIds[scheme]) || { on: 'body', field: '' };
     const keepsSecret = hasSigningSecret && scheme !== '' && scheme === source?.signature_scheme;
 
     return (
@@ -170,9 +170,13 @@ export default function SourceForm({
                                 name="dedupe_field"
                                 defaultValue={source?.dedupe_field ?? idLocation.field}
                                 aria-label="Event ID field"
+                                placeholder="event_id"
                                 required
                                 className="block min-w-0 flex-1 rounded-lg border border-ink/20 bg-white px-3 py-2 font-mono text-[13px] text-ink"
                             />
+                            <span className="block w-full text-xs text-ink/60">
+                                Use an ID that's unique to each event, not to an order or customer.
+                            </span>
                             {errors.dedupe_field && (
                                 <span className="block w-full text-xs font-medium text-red-700">
                                     {errors.dedupe_field}
