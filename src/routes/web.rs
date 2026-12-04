@@ -25,7 +25,7 @@ pub fn routes(route: &mut Router) {
         resource!(alerts::{index, store, destroy});
         route.get("/team", team::index);
         resource!(invites::{store, destroy});
-        resource!(users::{destroy});
+        resource!(users::{update, destroy});
         route.get("/tokens", tokens::index);
         route.post("/tokens", tokens::store);
         route.delete("/tokens/{api_token}", tokens::destroy);

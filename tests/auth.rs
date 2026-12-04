@@ -37,7 +37,7 @@ async fn setup_creates_the_admin_and_logs_them_in(app: Application) -> laravel::
         .await;
 
     response.assert_redirect_contains("/sources").assert_authenticated();
-    app.assert_database_has("users", json!({ "email": "admin@example.com" }))
+    app.assert_database_has("users", json!({ "email": "admin@example.com", "role": "admin" }))
         .await;
 
     Ok(())

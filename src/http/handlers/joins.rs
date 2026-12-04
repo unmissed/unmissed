@@ -30,9 +30,10 @@ pub fn link(token: &str) -> laravel::Result<String> {
 
 pub async fn create(Query(join): Query<JoinToken>) -> laravel::Result<Response> {
     let invite = Invite::find_by_token(join.token.as_deref().unwrap_or_default()).await?;
+    let role = invite.as_ref().map(|invite| invite.role);
     let email = invite.map(|invite| invite.email);
 
-    Ok(inertia::render("auth/Join", props! { email }).into_response())
+    Ok(inertia::render("auth/Join", props! { email, role }).into_response())
 }
 
 pub async fn store(
@@ -66,6 +67,7 @@ pub async fn store(
             name: invite.email.split('@').next().unwrap_or("Teammate"),
             email: &invite.email,
             password: &form.password,
+            role: invite.role,
         })
         .await?;
 

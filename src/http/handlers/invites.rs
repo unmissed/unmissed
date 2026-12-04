@@ -1,3 +1,5 @@
+use laravel::auth::Authenticated;
+use laravel::db;
 use laravel::inertia;
 use laravel::mail::{self, Message};
 use laravel::model::create;
@@ -6,28 +8,45 @@ use laravel::validation::invalid;
 
 use crate::actions;
 use crate::http::handlers::{joins, team};
-use crate::models::{Invite, User};
+use crate::models::{Invite, Role, TeamPolicy, User};
 
 #[laravel::input]
-#[validate(authenticated)]
+#[validate(authorize(TeamPolicy::manage))]
 pub struct InviteForm {
     #[transform(lowercase)]
     #[validate(required, email, max_length(255))]
     pub email: String,
+    pub role: Option<Role>,
 }
 
-pub async fn store(Valid(form): Valid<InviteForm>) -> laravel::Result<Redirect> {
-    if User::query().filter(User::email.eq(&form.email)).exists().await? {
-        invalid!(email => "They're already on the team.");
-    }
-
-    Invite::query().filter(Invite::email.eq(&form.email)).delete().await?;
-
+pub async fn store(
+    Authenticated(me): Authenticated<User>,
+    Valid(form): Valid<InviteForm>,
+) -> laravel::Result<Redirect> {
     let token = Invite::new_token();
-    create!(Invite {
-        email: &form.email,
-        token_hash: Invite::hash(&token),
-        expires_at: laravel::now().timestamp().plus((Invite::DAYS * 24).hours()),
+
+    // Under the team lock, so two invites to one address can't both survive with different roles,
+    // and an admin demoted on the way can't hand out a link.
+    db::transaction(async |_| {
+        User::lock_team().await?;
+
+        if !User::still_admin(me.id).await? {
+            laravel::abort!(403);
+        }
+        if User::query().filter(User::email.eq(&form.email)).exists().await? {
+            invalid!(email => "They're already on the team.");
+        }
+
+        Invite::query().filter(Invite::email.eq(&form.email)).delete().await?;
+        create!(Invite {
+            email: &form.email,
+            role: form.role.unwrap_or(Role::Member),
+            token_hash: Invite::hash(&token),
+            expires_at: laravel::now().timestamp().plus((Invite::DAYS * 24).hours()),
+        })
+        .await?;
+
+        Ok(())
     })
     .await?;
 
@@ -58,7 +77,9 @@ pub async fn store(Valid(form): Valid<InviteForm>) -> laravel::Result<Redirect> 
     Ok(redirect!(team::index))
 }
 
-pub async fn destroy(invite: Invite) -> laravel::Result<Redirect> {
+pub async fn destroy(Authenticated(me): Authenticated<User>, invite: Invite) -> laravel::Result<Redirect> {
+    me.authorize(TeamPolicy::manage, ()).await?;
+
     invite.delete().await?;
 
     inertia::flash("toast", "Invite cancelled. The link no longer works.")?;

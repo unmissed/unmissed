@@ -6,7 +6,7 @@ use laravel::model::create;
 use laravel::prelude::*;
 
 use crate::http::handlers::{sessions, sources};
-use crate::models::User;
+use crate::models::{Role, User};
 
 #[laravel::input]
 #[validate(anyone)]
@@ -38,6 +38,7 @@ pub async fn store(auth: Auth<User>, Valid(form): Valid<NewAdmin>) -> laravel::R
             name: "Admin",
             email: &form.email,
             password: &form.password,
+            role: Role::Admin,
         })
         .await?;
 

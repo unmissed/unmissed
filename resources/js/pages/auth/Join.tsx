@@ -1,8 +1,9 @@
 import { Form, Link, usePage } from '@inertiajs/react';
 import { Button, Field } from '@/components/ui';
 import AuthLayout from '@/layouts/AuthLayout';
+import type { Role } from '@/types';
 
-export default function Join({ email }: { email: string | null }) {
+export default function Join({ email, role }: { email: string | null; role: Role | null }) {
     const { url } = usePage();
 
     if (!email) {
@@ -19,7 +20,10 @@ export default function Join({ email }: { email: string | null }) {
     }
 
     return (
-        <AuthLayout title="Join your team on Unmissed" subtitle={`Set a password for ${email}.`}>
+        <AuthLayout
+            title="Join your team on Unmissed"
+            subtitle={`You're joining as ${role === 'admin' ? 'an admin' : 'a member'}. Set a password for ${email}.`}
+        >
             <Form action={url} method="post" className="space-y-4" resetOnError={['password', 'password_confirmation']}>
                 {({ errors, processing }) => (
                     <>

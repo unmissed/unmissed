@@ -1,15 +1,19 @@
-use app::models::{Invite, User};
+use app::models::{Invite, Role, User};
 use laravel::mail;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
 async fn invite(app: &Application, by: &User, email: &str) -> laravel::Result<String> {
+    invite_as(app, by, email, &[]).await
+}
+
+async fn invite_as(app: &Application, by: &User, email: &str, role: &[(&str, &str)]) -> laravel::Result<String> {
     let mail = mail::fake();
 
     let page = app
         .post("/invites")
         .acting_as(by)
-        .form([("email", email)])
+        .form([("email", email)].iter().chain(role).collect::<Vec<_>>())
         .follow_redirects()
         .await
         .assert_inertia();
@@ -28,7 +32,7 @@ async fn invite(app: &Application, by: &User, email: &str) -> laravel::Result<St
 }
 
 #[laravel::test]
-async fn an_invited_teammate_sets_a_password_and_gets_the_same_access(app: Application) -> laravel::Result<()> {
+async fn an_invited_teammate_sets_a_password_and_joins_as_a_member(app: Application) -> laravel::Result<()> {
     let admin = User::factory().create().await?;
     let token = invite(&app, &admin, "Sam@Example.com").await?;
 
@@ -36,12 +40,15 @@ async fn an_invited_teammate_sets_a_password_and_gets_the_same_access(app: Appli
         .await
         .assert_inertia()
         .component("auth/Join")
-        .equals("email", "sam@example.com");
+        .equals("email", "sam@example.com")
+        .equals("role", "member");
 
     app.post(format!("/join?token={token}"))
         .form([
             ("password", "correct-horse-battery"),
             ("password_confirmation", "correct-horse-battery"),
+            // The invite decides the role, not the form.
+            ("role", "admin"),
         ])
         .await
         .assert_redirect_to("/sources")
@@ -51,6 +58,7 @@ async fn an_invited_teammate_sets_a_password_and_gets_the_same_access(app: Appli
         .filter(User::email.eq("sam@example.com"))
         .first_or_fail()
         .await?;
+    assert_eq!(sam.role, Role::Member);
     app.assert_database_count("invites", 0).await;
     app.get("/team")
         .acting_as(&sam)
@@ -99,6 +107,43 @@ async fn invites_expire_and_can_be_replaced_or_cancelled(app: Application) -> la
         .await
         .assert_inertia()
         .equals("email", serde_json::Value::Null);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_invite_joins_as_an_admin_and_inviting_again_replaces_the_role(
+    app: Application,
+) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    invite_as(&app, &admin, "sam@example.com", &[("role", "admin")]).await?;
+    app.assert_database_has("invites", json!({ "email": "sam@example.com", "role": "admin" }))
+        .await;
+
+    let token = invite(&app, &admin, "sam@example.com").await?;
+    app.assert_database_count("invites", 1).await;
+    app.assert_database_has("invites", json!({ "email": "sam@example.com", "role": "member" }))
+        .await;
+
+    let kim = invite_as(&app, &admin, "kim@example.com", &[("role", "admin")]).await?;
+    app.get(format!("/join?token={kim}"))
+        .await
+        .assert_inertia()
+        .equals("role", "admin");
+    app.post(format!("/join?token={kim}"))
+        .form([
+            ("password", "correct-horse-battery"),
+            ("password_confirmation", "correct-horse-battery"),
+        ])
+        .await
+        .assert_redirect_to("/sources");
+    app.assert_database_has("users", json!({ "email": "kim@example.com", "role": "admin" }))
+        .await;
+
+    app.get(format!("/join?token={token}"))
+        .await
+        .assert_inertia()
+        .equals("role", "member");
 
     Ok(())
 }

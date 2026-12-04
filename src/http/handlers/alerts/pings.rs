@@ -3,9 +3,11 @@ use laravel::prelude::*;
 
 use crate::actions::alerts::{self, AlertMessage};
 use crate::http::handlers::alerts::index;
-use crate::models::Alert;
+use crate::models::{Alert, TeamPolicy, User};
 
-pub async fn store(alert: Alert) -> laravel::Result<Redirect> {
+pub async fn store(Authenticated(me): Authenticated<User>, alert: Alert) -> laravel::Result<Redirect> {
+    me.authorize(TeamPolicy::manage, ()).await?;
+
     let message = AlertMessage {
         event: "test",
         subject: "Unmissed alerts work".to_owned(),

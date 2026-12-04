@@ -1,8 +1,19 @@
-use laravel::auth::{Authenticatable, RememberToken};
+use laravel::auth::{Authenticatable, RememberToken, policy};
 use laravel::db;
 use laravel::hash::PasswordHash;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
+use laravel::prelude::*;
 use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
+
+/// Admins change what Unmissed does with webhooks and who's on the team. Members see every webhook
+/// and can send them again.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Admin,
+    Member,
+}
 
 #[model]
 #[derive(Authenticatable)]
@@ -15,6 +26,8 @@ pub struct User {
     pub password: PasswordHash,
     #[serde(skip)]
     pub remember_token: Option<RememberToken>,
+    #[default]
+    pub role: Role,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -29,6 +42,35 @@ impl User {
 
         Ok(())
     }
+
+    /// Call under `lock_team`: whether this person is still on the team, and still an admin. Their
+    /// own request may have been checked before a teammate removed or demoted them.
+    pub async fn still_admin(id: u64) -> laravel::Result<bool> {
+        User::query()
+            .filter(User::id.eq(id))
+            .filter(User::role.eq(Role::Admin))
+            .exists()
+            .await
+    }
+
+    /// Call under `lock_team`: whether anyone but this person is an admin.
+    pub async fn other_admins(id: u64) -> laravel::Result<bool> {
+        User::query()
+            .filter(User::id.ne(id))
+            .filter(User::role.eq(Role::Admin))
+            .exists()
+            .await
+    }
+}
+
+pub struct TeamPolicy;
+
+#[policy]
+impl TeamPolicy {
+    /// Sources, destinations, alerts and the team itself.
+    pub fn manage(user: &User) -> bool {
+        user.role == Role::Admin
+    }
 }
 
 #[factory(User)]
@@ -41,7 +83,12 @@ impl UserFactory {
             email: fake.unique().email(),
             email_verified_at: laravel::now(),
             password: "password",
+            role: Role::Admin,
         })
+    }
+
+    pub fn member(self) -> Self {
+        self.state(|user, _| user.role(Role::Member))
     }
 
     pub fn unverified(self) -> Self {

@@ -1,3 +1,5 @@
+export type Role = 'admin' | 'member';
+
 export type DeliveryStatus = 'pending' | 'retrying' | 'delivered' | 'failed';
 
 export type SignatureScheme = 'stripe' | 'github' | 'shopify' | 'slack' | 'standard_webhooks' | 'hmac';
@@ -102,7 +104,7 @@ declare module '@inertiajs/core' {
     export interface InertiaConfig {
         sharedPageProps: {
             name: string;
-            auth: { user: { email: string } | null };
+            auth: { user: { email: string; role: Role } | null };
             status: string | null;
         };
         flashDataType: {
