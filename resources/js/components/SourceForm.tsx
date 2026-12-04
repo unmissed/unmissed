@@ -1,7 +1,7 @@
 import { Form } from '@inertiajs/react';
 import { useState } from 'react';
 import { Button, Field } from '@/components/ui';
-import type { SignatureScheme, Source } from '@/types';
+import type { FilterOn, SignatureScheme, Source } from '@/types';
 
 const schemes: { value: SignatureScheme; label: string; secretHint: string }[] = [
     {
@@ -28,6 +28,19 @@ const schemes: { value: SignatureScheme; label: string; secretHint: string }[] =
     },
 ];
 
+type DedupeBy = 'content' | 'id';
+
+const eventIds: Partial<Record<SignatureScheme, { on: FilterOn; field: string }>> = {
+    stripe: { on: 'body', field: 'id' },
+    github: { on: 'header', field: 'x-github-delivery' },
+    shopify: { on: 'header', field: 'x-shopify-webhook-id' },
+    slack: { on: 'body', field: 'event_id' },
+    standard_webhooks: { on: 'header', field: 'webhook-id' },
+};
+
+const selectClass =
+    'mt-1.5 block w-full rounded-lg border border-ink/20 bg-white px-3 py-2 text-sm text-ink shadow-xs outline-none focus:border-kingfisher focus:ring-2 focus:ring-kingfisher/25';
+
 export default function SourceForm({
     source,
     hasSigningSecret = false,
@@ -39,6 +52,8 @@ export default function SourceForm({
 }) {
     const [scheme, setScheme] = useState<SignatureScheme | ''>(source?.signature_scheme ?? '');
     const selected = schemes.find((option) => option.value === scheme);
+    const [dedupeBy, setDedupeBy] = useState<DedupeBy | ''>(source?.dedupe_by ?? '');
+    const idLocation = (scheme && eventIds[scheme]) || { on: 'body', field: 'id' };
     const keepsSecret = hasSigningSecret && scheme !== '' && scheme === source?.signature_scheme;
 
     return (
@@ -120,6 +135,50 @@ export default function SourceForm({
                             hint="The header the sender puts the signature in."
                             error={errors.signature_header}
                         />
+                    )}
+
+                    <label className="block">
+                        <span className="text-sm font-semibold text-ink">Duplicates</span>
+                        <select
+                            name="dedupe_by"
+                            value={dedupeBy}
+                            onChange={(event) => setDedupeBy(event.target.value as DedupeBy | '')}
+                            className={selectClass}
+                        >
+                            <option value="">Pass on every copy</option>
+                            <option value="id">Drop copies with the same event ID</option>
+                            <option value="content">Drop exact copies (same body)</option>
+                        </select>
+                        <span className="mt-1.5 block text-xs text-ink/60">
+                            Senders sometimes send the same webhook twice. Copies seen within 7 days are kept here but
+                            not sent to your app again.
+                        </span>
+                    </label>
+
+                    {dedupeBy === 'id' && (
+                        <div key={scheme} className="flex flex-wrap gap-2">
+                            <select
+                                name="dedupe_on"
+                                defaultValue={source?.dedupe_on ?? idLocation.on}
+                                aria-label="Event ID is in"
+                                className="rounded-lg border border-ink/20 bg-white px-2 py-2 text-sm text-ink"
+                            >
+                                <option value="body">Body field</option>
+                                <option value="header">Header</option>
+                            </select>
+                            <input
+                                name="dedupe_field"
+                                defaultValue={source?.dedupe_field ?? idLocation.field}
+                                aria-label="Event ID field"
+                                required
+                                className="block min-w-0 flex-1 rounded-lg border border-ink/20 bg-white px-3 py-2 font-mono text-[13px] text-ink"
+                            />
+                            {errors.dedupe_field && (
+                                <span className="block w-full text-xs font-medium text-red-700">
+                                    {errors.dedupe_field}
+                                </span>
+                            )}
+                        </div>
                     )}
 
                     <Button type="submit" disabled={processing}>

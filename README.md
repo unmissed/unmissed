@@ -16,6 +16,7 @@
 - **One webhook, every app that needs it.** Send each webhook to several places, each retried on its own.
 - **Each app gets only what it needs.** Send just `invoice.*` to billing and everything else to your main app.
 - **Fake webhooks get blocked.** Signatures from Stripe, GitHub, Shopify, Slack, Clerk and more are checked before anything reaches your app.
+- **Sent twice? Handled once.** When a sender repeats a webhook, your app gets it only once, so no customer is charged twice.
 - **Your data stays yours.** Runs on your server, not someone else's.
 - **No per-event bill.** Free to self-host.
 

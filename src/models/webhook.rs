@@ -12,6 +12,9 @@ pub struct Webhook {
     pub content_type: Option<String>,
     pub size: i64,
     pub rejection: Option<String>,
+    #[serde(skip)]
+    pub dedupe_key: Option<String>,
+    pub duplicate_of: Option<i64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
