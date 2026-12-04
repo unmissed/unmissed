@@ -18,7 +18,7 @@
 Unmissed receives webhooks from the services you use, keeps each one, and makes sure your app gets it.
 
 - **Your app goes down, your webhooks wait.** Every payment and order is still there when it's back.
-- **Shipped a bug? Replay.** Once the fix is live, resend every webhook it touched in one click.
+- **Shipped a bug? Replay.** Once the fix is live, resend the webhooks it touched in one click.
 - **One webhook, every app that needs it.** Send each webhook to several places, each retried on its own.
 - **Fake webhooks get blocked.** Signatures from Stripe, GitHub, Shopify, Slack, Clerk and more are checked before anything reaches your app.
 - **Know before your customers do.** Get an email, Slack or Discord message when an app stops accepting webhooks, and another when it's back.
@@ -35,7 +35,9 @@ echo "APP_URL=https://hooks.example.com" > .env   # your public address
 docker compose up -d
 ```
 
-Open port 8080 and create your account. Put it behind HTTPS before you give its URLs to anyone.
+Put port 8080 behind HTTPS at that address, then open it and create your account. The first account created is the admin, so do it right away.
+
+Just trying it? Skip the `.env` line and open http://localhost:8080.
 
 Next: [Settings](https://unmissed.dev/docs/settings) · [Back up](https://unmissed.dev/docs/back-up) · [Upgrade](https://unmissed.dev/docs/upgrade) · [Monitoring](https://unmissed.dev/docs/monitoring) · [Tracing](https://unmissed.dev/docs/tracing) · [Coming from Hookdeck](https://unmissed.dev/docs/hookdeck)
 
@@ -91,4 +93,4 @@ Run the tests with `cargo test`. They use the database in `.env`, or in `.env.te
 
 ## Licence
 
-The server is [AGPL-3.0](LICENSE). You can run it and change it freely. If you offer a modified version to others over a network, you share your changes with them.
+The server is [AGPL-3.0](LICENSE). You can run it and change it freely. If you offer a modified version to others over a network, you must also offer them its source code.
