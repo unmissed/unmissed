@@ -213,9 +213,10 @@ fn redact_receiving_paths(text: &str) -> Cow<'_, str> {
         let token = if after.starts_with('{') {
             0
         } else {
-            after
+            let end = after
                 .find(|c: char| matches!(c, '/' | '?' | '#' | '"' | '\'') || c.is_whitespace())
-                .unwrap_or(after.len())
+                .unwrap_or(after.len());
+            keep_escaped_quote(after, end)
         };
         if token > 0 {
             redacted.push_str(REDACTED);
@@ -231,6 +232,17 @@ fn redact_receiving_paths(text: &str) -> Cow<'_, str> {
     }
 }
 
+/// Where a scan of `text` that stopped at `end` should end. In a JSON log line a quote can be
+/// escaped, and redacting its backslash would leave a line that no longer parses. An odd run of
+/// backslashes before the quote ends in an escape, so the last one stays.
+fn keep_escaped_quote(text: &str, end: usize) -> usize {
+    if !text[end..].starts_with('"') {
+        return end;
+    }
+    let backslashes = text[..end].bytes().rev().take_while(|&byte| byte == b'\\').count();
+    if backslashes % 2 == 1 { end - 1 } else { end }
+}
+
 fn redact_url_paths(text: &str) -> Cow<'_, str> {
     if !text.contains("://") {
         return Cow::Borrowed(text);
@@ -244,6 +256,7 @@ fn redact_url_paths(text: &str) -> Cow<'_, str> {
         let url_end = after
             .find(|c: char| c.is_whitespace() || matches!(c, '"' | '<' | '>' | '`'))
             .unwrap_or(after.len());
+        let url_end = keep_escaped_quote(after, url_end);
         let (url, after_url) = after.split_at(url_end);
         let authority_end = url.find(['/', '?', '#']).unwrap_or(url.len());
         let authority = &url[..authority_end];
@@ -276,6 +289,8 @@ mod tests {
         assert_eq!(redact("/in/%41bc123%2Dxyz?x=1"), "/in/REDACTED?x=1");
         assert_eq!(redact("POST /in/{source:token}"), "POST /in/{source:token}");
         assert_eq!(redact("/sources/12"), "/sources/12");
+        assert_eq!(redact(r#"{"path":"/in/abc\\def"}"#), r#"{"path":"/in/REDACTED"}"#);
+        assert_eq!(redact(r#""at \"/in/abc123\" now""#), r#""at \"/in/REDACTED\" now""#);
     }
 
     #[test]

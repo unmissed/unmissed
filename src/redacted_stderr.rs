@@ -13,6 +13,8 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
+use laravel::config::logging::{Destination, Logging};
+
 use crate::telemetry;
 
 /// How long exiting waits for the last lines, in case a child process still holds the pipe open.
@@ -27,13 +29,18 @@ pub struct Guard {
     drained: Receiver<()>,
 }
 
-/// Redacts stderr when it isn't a terminal, as in Docker or under a process manager, where the
-/// lines are kept. A terminal keeps its colors and prompts, and nothing stores what it shows.
+/// Redacts stderr when it isn't a terminal, as under Docker Compose or a process manager. A
+/// terminal keeps its colors and prompts. A container started with a TTY still has its output
+/// stored, unredacted, so the README only promises stderr without one.
+///
+/// This starts a thread before Laravel exports `.env` with `set_var`. That's sound because the
+/// thread only reads, redacts and writes, and never touches the environment.
 pub fn install() -> Option<Guard> {
     if io::IsTerminal::is_terminal(&io::stderr()) {
         return None;
     }
-    match redirect(libc::STDERR_FILENO) {
+    // SAFETY: stderr stays open for the life of the process.
+    match unsafe { redirect(libc::STDERR_FILENO) } {
         Ok(guard) => Some(guard),
         Err(error) => {
             eprintln!("Logs can't be redacted: {error}");
@@ -42,9 +49,25 @@ pub fn install() -> Option<Guard> {
     }
 }
 
+/// Warns when a log channel writes somewhere this redaction can't reach.
+pub fn warn_unredacted(logging: &Logging) {
+    for channel in &logging.channels {
+        if channel.destination != Destination::Stderr {
+            eprintln!(
+                "LOG_CHANNEL={} isn't redacted: source tokens can show in those logs. Use stderr.",
+                channel.destination.name()
+            );
+        }
+    }
+}
+
 /// Sends what's written to `fd` through the redaction, on to where `fd` pointed before.
-pub fn redirect(fd: RawFd) -> io::Result<Guard> {
-    // SAFETY: the caller's `fd` is open; it's only borrowed for the copy.
+///
+/// # Safety
+///
+/// `fd` stays open until the guard is dropped.
+pub unsafe fn redirect(fd: RawFd) -> io::Result<Guard> {
+    // SAFETY: the caller keeps `fd` open; it's only borrowed for the copy.
     let original = unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned()?;
     // Both ends close on `exec`, so a child process can't keep the thread waiting.
     let (read, write) = io::pipe()?;

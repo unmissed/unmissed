@@ -17,6 +17,7 @@ pub fn configure() -> ApplicationBuilder {
         .with_migrations(laravel::db::migrations!("database/migrations"))
         .with_schema(laravel::db::schema!("database/schema"))
         .with_logging(|logging, config| {
+            crate::redacted_stderr::warn_unredacted(&config.logging);
             if let Some(provider) = crate::telemetry::provider(config) {
                 logging.tracer_provider(provider);
             }

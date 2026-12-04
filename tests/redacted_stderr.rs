@@ -21,7 +21,8 @@ fn log_lines_lose_source_tokens_and_url_paths() {
 #[test]
 fn a_redirected_descriptor_writes_redacted_lines_where_it_used_to() {
     let (mut reader, mut writer) = io::pipe().unwrap();
-    let guard = redirect(writer.as_raw_fd()).unwrap();
+    // SAFETY: `writer` outlives the guard.
+    let guard = unsafe { redirect(writer.as_raw_fd()) }.unwrap();
 
     writer.write_all(b"POST /in/src_abc123 500\n").unwrap();
     writer.write_all(b"no newline at the end").unwrap();
@@ -35,4 +36,21 @@ fn a_redirected_descriptor_writes_redacted_lines_where_it_used_to() {
         out,
         "POST /in/REDACTED 500\nno newline at the end\nafter /in/src_abc123\n"
     );
+}
+
+#[test]
+fn json_log_lines_still_parse_after_redaction() {
+    let record = serde_json::json!({
+        "message": "Alert couldn't be sent to \"https://hooks.slack.com/services/T0/B0/secret\"",
+        "path": "/in/src_abc123",
+    });
+    let mut out = Vec::new();
+    forward(format!("{record}\n").as_bytes(), &mut out);
+
+    let redacted: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(
+        redacted["message"],
+        "Alert couldn't be sent to \"https://hooks.slack.com/REDACTED\""
+    );
+    assert_eq!(redacted["path"], "/in/REDACTED");
 }
