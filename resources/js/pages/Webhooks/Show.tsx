@@ -64,7 +64,7 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                             {active
                                 ? 'Send now'
                                 : latest
-                                  ? multiple
+                                  ? latestPerDestination.length > 1
                                       ? 'Resend to all'
                                       : 'Resend'
                                   : webhook.rejection
@@ -143,8 +143,8 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                                     </div>
                                     <div className="text-sm text-ink/70">
                                         {destination.matches
-                                            ? 'Added after this webhook arrived. Not sent here yet.'
-                                            : "Skipped: it didn't match this destination's filter."}
+                                            ? 'Not sent here yet.'
+                                            : "Not sent here: it doesn't match this destination's filter."}
                                     </div>
                                 </div>
                                 <Form action={`/webhooks/${webhook.id}/resends`} method="post">

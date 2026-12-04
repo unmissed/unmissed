@@ -1,7 +1,9 @@
 use laravel::inertia;
 use laravel::model::{create, update};
 use laravel::prelude::*;
+use laravel::validation::invalid;
 
+use crate::actions::filters;
 use crate::http::handlers::sources;
 use crate::models::{Destination, FilterOn, Source};
 
@@ -16,26 +18,36 @@ pub struct DestinationForm {
         max_length(200)
     )]
     pub filter_field: Option<String>,
-    #[validate(
-        required_with(filter_field).message("Enter at least one value to match, like invoice.*."),
-        max_length(2000)
-    )]
+    #[validate(max_length(2000))]
     pub filter_values: Option<String>,
 }
 
 impl DestinationForm {
-    fn filter_on(&self) -> Option<FilterOn> {
-        self.filter_field
-            .as_ref()
-            .map(|_| self.filter_on.unwrap_or(FilterOn::Body))
+    /// Blank values mean the destination gets every webhook, whatever the field says...
+    fn normalized(mut self) -> laravel::Result<Self> {
+        let Some(values) = self.filter_values.as_deref() else {
+            self.filter_on = None;
+            self.filter_field = None;
+            return Ok(self);
+        };
+
+        let patterns = filters::patterns(values);
+        if patterns.is_empty() || patterns.contains(&"!") {
+            invalid!(filter_values => "Enter values to match, like invoice.*, or clear them to send everything.");
+        }
+
+        self.filter_on = Some(self.filter_on.unwrap_or(FilterOn::Body));
+
+        Ok(self)
     }
 }
 
 pub async fn store(source: Source, Valid(form): Valid<DestinationForm>) -> laravel::Result<Redirect> {
+    let form = form.normalized()?;
+
     create!(Destination {
         source_id: source.id,
-        filter_on: form.filter_on(),
-        ..&form
+        ..form
     })
     .await?;
 
@@ -45,11 +57,9 @@ pub async fn store(source: Source, Valid(form): Valid<DestinationForm>) -> larav
 }
 
 pub async fn update(mut destination: Destination, Valid(form): Valid<DestinationForm>) -> laravel::Result<Redirect> {
-    update!(destination {
-        filter_on: form.filter_on(),
-        ..&form
-    })
-    .await?;
+    let form = form.normalized()?;
+
+    update!(destination { ..form }).await?;
 
     inertia::flash("toast", "Destination saved.")?;
 

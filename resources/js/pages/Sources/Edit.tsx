@@ -227,7 +227,7 @@ function FilterFields({
             )}
             <p className="text-xs text-ink/60">
                 Only webhooks whose value matches are sent here, like {suggestion.example}. One per line, * matches
-                anything, and a line starting with ! leaves matches out. Clear the field to send everything.
+                anything, and a line starting with ! leaves matches out. Clear the values to send everything.
             </p>
         </div>
     );

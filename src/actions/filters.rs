@@ -1,19 +1,29 @@
+use std::sync::OnceLock;
+
 use serde_json::Value;
 
 use crate::models::{Destination, FilterOn};
 
-/// What a filter reads from a webhook, parsed once and shared by every destination...
+/// What a filter reads from a webhook; the body is parsed at most once, and only if a filter reads it...
 pub struct Event<'a> {
     headers: &'a [(String, String)],
-    body: Option<Value>,
+    body: &'a [u8],
+    json: OnceLock<Option<Value>>,
 }
 
 impl<'a> Event<'a> {
-    pub fn new(headers: &'a [(String, String)], body: &[u8]) -> Self {
+    pub fn new(headers: &'a [(String, String)], body: &'a [u8]) -> Self {
         Self {
             headers,
-            body: serde_json::from_slice(body).ok(),
+            body,
+            json: OnceLock::new(),
         }
+    }
+
+    fn json(&self) -> Option<&Value> {
+        self.json
+            .get_or_init(|| serde_json::from_slice(self.body).ok())
+            .as_ref()
     }
 
     fn value(&self, on: FilterOn, field: &str) -> Option<String> {
@@ -24,12 +34,10 @@ impl<'a> Event<'a> {
                 .find(|(name, _)| name.eq_ignore_ascii_case(field))
                 .map(|(_, value)| value.clone()),
             FilterOn::Body => {
-                let value = field
-                    .split('.')
-                    .try_fold(self.body.as_ref()?, |value, key| match value {
-                        Value::Array(items) => items.get(key.parse::<usize>().ok()?),
-                        _ => value.get(key),
-                    })?;
+                let value = field.split('.').try_fold(self.json()?, |value, key| match value {
+                    Value::Array(items) => items.get(key.parse::<usize>().ok()?),
+                    _ => value.get(key),
+                })?;
 
                 match value {
                     Value::String(text) => Some(text.clone()),
@@ -50,21 +58,22 @@ pub fn matches(destination: &Destination, event: &Event) -> bool {
         return false;
     };
 
-    let patterns: Vec<&str> = destination
-        .filter_values
-        .as_deref()
-        .unwrap_or_default()
-        .lines()
-        .flat_map(|line| line.split(','))
-        .map(str::trim)
-        .filter(|pattern| !pattern.is_empty())
-        .collect();
+    let patterns = patterns(destination.filter_values.as_deref().unwrap_or_default());
     let (excluded, included): (Vec<&str>, Vec<&str>) = patterns.iter().partition(|pattern| pattern.starts_with('!'));
 
     let is_included = included.is_empty() || included.iter().any(|pattern| glob(pattern, &value));
     let is_excluded = excluded.iter().any(|pattern| glob(&pattern[1..], &value));
 
     is_included && !is_excluded
+}
+
+pub fn patterns(values: &str) -> Vec<&str> {
+    values
+        .lines()
+        .flat_map(|line| line.split(','))
+        .map(str::trim)
+        .filter(|pattern| !pattern.is_empty())
+        .collect()
 }
 
 fn glob(pattern: &str, text: &str) -> bool {

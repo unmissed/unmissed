@@ -123,10 +123,32 @@ async fn filters_are_saved_from_the_destination_form(app: Application) -> larave
             ("url", "https://app.test/webhooks"),
             ("filter_on", "body"),
             ("filter_field", "type"),
-            ("filter_values", ""),
+            ("filter_values", ", ,"),
         ])
         .await
         .assert_invalid(&["filter_values"]);
+
+    app.put(format!("/destinations/{}", destination.id))
+        .acting_as(&user)
+        .form([
+            ("url", "https://app.test/webhooks"),
+            ("filter_on", "body"),
+            ("filter_field", "type"),
+            ("filter_values", "!"),
+        ])
+        .await
+        .assert_invalid(&["filter_values"]);
+
+    app.put(format!("/destinations/{}", destination.id))
+        .acting_as(&user)
+        .form([
+            ("url", "https://app.test/webhooks"),
+            ("filter_on", "body"),
+            ("filter_field", ""),
+            ("filter_values", "invoice.*"),
+        ])
+        .await
+        .assert_invalid(&["filter_field"]);
 
     app.put(format!("/destinations/{}", destination.id))
         .acting_as(&user)
@@ -145,7 +167,12 @@ async fn filters_are_saved_from_the_destination_form(app: Application) -> larave
 
     app.put(format!("/destinations/{}", destination.id))
         .acting_as(&user)
-        .form([("url", "https://app.test/webhooks")])
+        .form([
+            ("url", "https://app.test/webhooks"),
+            ("filter_on", "body"),
+            ("filter_field", "type"),
+            ("filter_values", ""),
+        ])
         .await
         .assert_redirect();
 
@@ -176,6 +203,48 @@ async fn a_filtered_webhook_can_be_sent_anyway(app: Application) -> laravel::Res
     app.post(format!("/webhooks/{}/resends", webhook.id))
         .acting_as(&user)
         .form([("destination_id", destination.id.to_string())])
+        .await
+        .assert_redirect();
+
+    app.assert_database_count("deliveries", 1).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn exclusions_alone_send_everything_else(_app: Application) -> laravel::Result<()> {
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    destination_with_filter(&source, FilterOn::Body, "type", " !ping , !test.* ").await?;
+
+    assert_eq!(deliveries_for(r#"{"type":"push"}"#, &source, vec![]).await?, 1);
+    assert_eq!(deliveries_for(r#"{"type":"ping"}"#, &source, vec![]).await?, 0);
+    assert_eq!(deliveries_for(r#"{"type":"test.one"}"#, &source, vec![]).await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn resending_to_all_keeps_to_destinations_the_webhook_matched(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    create!(Destination {
+        source_id: source.id,
+        url: "https://billing.test/hook",
+        filter_on: Some(FilterOn::Body),
+        filter_field: Some("type".to_owned()),
+        filter_values: Some("invoice.*".to_owned()),
+    })
+    .await?;
+    let webhook = webhooks::receive(&source, "POST", vec![], br#"{"type":"customer.created"}"#.to_vec()).await?;
+
+    app.post(format!("/webhooks/{}/resends", webhook.id))
+        .acting_as(&user)
         .await
         .assert_redirect();
 
