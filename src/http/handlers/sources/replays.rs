@@ -37,7 +37,12 @@ pub async fn store(
     let mut resent = 0;
 
     // Rejected and duplicate webhooks only go out in bulk when that status is picked on purpose...
-    for event in events(source.id, &filters, i64::MAX, MAX_REPLAY, true).await? {
+    // The cap keeps the newest, but they're queued oldest first so apps see them roughly in order.
+    for event in events(source.id, &filters, i64::MAX, MAX_REPLAY, true)
+        .await?
+        .into_iter()
+        .rev()
+    {
         // Cleanup may have deleted it since the list was read...
         let Some(webhook) = Webhook::find(event.id).await? else {
             continue;

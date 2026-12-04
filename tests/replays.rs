@@ -173,3 +173,34 @@ async fn a_broad_resend_leaves_out_rejected_and_duplicate_webhooks(app: Applicat
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_bulk_resend_queues_the_oldest_webhook_first(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    let first = receive(&source, "a").await?;
+    let second = receive(&source, "b").await?;
+    let third = receive(&source, "c").await?;
+    for webhook in [&first, &second, &third] {
+        fail(webhook).await?;
+    }
+
+    app.post(format!("/sources/{}/replays?status=failed", source.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+
+    // The order the delivery worker claims them in.
+    let queued: Vec<i64> = Delivery::query()
+        .filter(Delivery::status.eq(DeliveryStatus::Pending))
+        .order_by(Delivery::next_attempt_at)
+        .order_by(Delivery::id)
+        .pluck(Delivery::webhook_id)
+        .await?;
+    assert_eq!(queued, [first.id, second.id, third.id]);
+
+    Ok(())
+}
