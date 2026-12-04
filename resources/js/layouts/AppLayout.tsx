@@ -1,6 +1,5 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
-import Toaster from '@/components/Toaster';
 import UserMenu from '@/components/UserMenu';
 import logo from '../../images/unmissed-logo-on-dark.svg';
 
@@ -44,8 +43,6 @@ export default function AppLayout({ title, children }: { title: string; children
             </header>
 
             <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">{children}</main>
-
-            <Toaster />
         </div>
     );
 }

@@ -6,7 +6,7 @@ import type { FlashData } from '@inertiajs/core';
 
 const SHOW_FOR_MS = 5000;
 
-// The flash a page arrived with, so a remounted layout doesn't show the same toast twice.
+// The flash already shown, so a remounted toaster doesn't show the same toast twice.
 let shownFlash: FlashData | undefined;
 
 export default function Toaster() {

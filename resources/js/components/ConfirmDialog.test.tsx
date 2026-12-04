@@ -24,20 +24,27 @@ afterEach(async () => {
 
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 
-async function open({ destructive = true } = {}) {
-    await act(async () =>
-        root.render(
-            <ConfirmDialog
-                destructive={destructive}
-                title="Revoke laptop?"
-                description="The CLI using it stops working."
-                action="Revoke token"
-                onConfirm={onConfirm}
-            >
-                Revoke
-            </ConfirmDialog>,
-        ),
+function Row({ removed = false, destructive = true }: { removed?: boolean; destructive?: boolean }) {
+    return (
+        <main>
+            <h1 tabIndex={-1}>Tokens</h1>
+            {!removed && (
+                <ConfirmDialog
+                    destructive={destructive}
+                    title="Revoke laptop?"
+                    description="The CLI using it stops working."
+                    action="Revoke token"
+                    onConfirm={onConfirm}
+                >
+                    Revoke
+                </ConfirmDialog>
+            )}
+        </main>
     );
+}
+
+async function open({ destructive = true } = {}) {
+    await act(async () => root.render(<Row destructive={destructive} />));
     await act(async () => trigger().click());
     await settle();
 }
@@ -82,8 +89,9 @@ describe('ConfirmDialog', () => {
     it('acts on confirm, shows it is working, and closes when the request finishes', async () => {
         await open();
         await act(async () => button('Revoke token').click());
-
         expect(onConfirm).toHaveBeenCalledTimes(1);
+
+        await act(async () => onConfirm.mock.calls[0][0].onStart());
         expect(button('Revoke token').getAttribute('aria-busy')).toBe('true');
 
         await act(async () => button('Revoke token').click());
@@ -110,5 +118,25 @@ describe('ConfirmDialog', () => {
 
         expect(dialog()).toBeNull();
         expect(onConfirm).not.toHaveBeenCalled();
+    });
+
+    it('can still be cancelled when the request never starts', async () => {
+        await open();
+        await act(async () => button('Revoke token').click());
+        expect(button('Revoke token').hasAttribute('aria-busy')).toBe(false);
+
+        await press('Escape');
+        expect(dialog()).toBeNull();
+    });
+
+    it('moves focus to the page heading when the row it came from is gone', async () => {
+        await open();
+        await act(async () => button('Revoke token').click());
+        await act(async () => onConfirm.mock.calls[0][0].onStart());
+        await act(async () => root.render(<Row removed />));
+        await settle();
+
+        expect(dialog()).toBeNull();
+        expect(document.activeElement).toBe(container.querySelector('h1'));
     });
 });
