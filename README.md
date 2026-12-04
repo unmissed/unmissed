@@ -46,6 +46,8 @@ cd unmissed
 APP_URL=https://hooks.example.com docker compose up -d
 ```
 
+The first `docker compose up` builds from source and takes a few minutes.
+
 Open port 8080 and create your account, then invite your team from the Team page. Put it behind HTTPS before you give its URLs to anyone.
 
 | Setting | Default | What it does |
@@ -57,6 +59,11 @@ Open port 8080 and create your account, then invite your team from the Team page
 | `TRUSTED_PROXIES` | None | The addresses of your HTTPS proxy, comma-separated (`10.0.0.2`, `172.16.0.0/12`). Without it, everyone behind the proxy shares one rate limit. `*` trusts any proxy: only use it with `BIND_ADDRESS=127.0.0.1`, or visitors could fake their address. |
 | `METRICS_TOKEN` | Off | Turns on Prometheus metrics at `/metrics`, for scrapers that send it as a bearer token. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Off | Sends traces to your OpenTelemetry collector. See [Tracing](#tracing). |
+| `MAIL_MAILER` | `log` | Set `resend` to send email through [Resend](https://resend.com). `log` only writes emails to the log. |
+| `RESEND_API_KEY` | None | Your Resend API key. Without it, emails fail to send. |
+| `MAIL_FROM_ADDRESS` | `alerts@example.com` | Who emails come from. Use an address on a domain you've verified in Resend. |
+
+Set all three to send email alerts, invites and password reset emails. Until then, email alerts are only written to the log, and an admin copies invite and reset links from the Team page. Slack, Discord and URL alerts work either way.
 
 Keep your settings in a `.env` file next to `docker-compose.yml`, one `NAME=value` per line, then run `docker compose up -d` again. Settings typed on the command line last only for that run.
 
@@ -156,6 +163,8 @@ Your app receives each webhook with its original method, body and headers, so th
 - `x-unmissed-attempt`: which attempt this is, starting at 1.
 
 Reply with any `2xx` status to accept it.
+
+Order isn't guaranteed. Webhooks go out several at a time and a retry can land after a newer one. Senders such as Stripe don't promise order either, so use the event's own timestamp.
 
 Some senders sign a timestamp and reject old ones; Stripe allows 5 minutes by default. If webhooks may reach your app late, raise that tolerance in your app.
 
