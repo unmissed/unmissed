@@ -32,6 +32,12 @@ export default function AppLayout({ title, children }: { title: string; children
                         >
                             Sources
                         </Link>
+                        <Link
+                            href="/alerts"
+                            className="rounded-md px-3 py-1.5 font-medium text-paper/80 hover:bg-white/10 hover:text-paper"
+                        >
+                            Alerts
+                        </Link>
                         {auth.user && (
                             <>
                                 <span className="hidden px-3 text-paper/50 sm:inline">{auth.user.email}</span>

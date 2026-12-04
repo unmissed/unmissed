@@ -7,6 +7,7 @@ use laravel::prelude::*;
 use laravel::task;
 use laravel::time::Timestamp;
 
+use crate::actions::alerts;
 use crate::models::{Delivery, DeliveryAttempt, DeliveryStatus, Destination, Webhook};
 
 const BACKOFF_SECONDS: [i64; 10] = [10, 30, 60, 300, 900, 1800, 3600, 7200, 14400, 28800];
@@ -124,6 +125,8 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
         })
         .await?;
 
+        alerts::delivered(&destination).await?;
+
         return Ok(());
     }
 
@@ -141,9 +144,16 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
         next_attempt_at: next_attempt_at,
         locked_until: None::<Timestamp>,
         last_status_code: outcome.status_code,
-        last_error: outcome.error,
+        last_error: outcome.error.clone(),
     })
     .await?;
+
+    let problem = match (outcome.status_code, &outcome.error) {
+        (Some(code), _) => format!("it answered {code}"),
+        (None, Some(error)) => format!("couldn't connect: {error}"),
+        (None, None) => "no answer".to_owned(),
+    };
+    alerts::failed(&destination, number, &problem).await?;
 
     Ok(())
 }

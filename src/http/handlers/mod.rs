@@ -1,3 +1,4 @@
+pub mod alerts;
 pub mod ingest;
 pub mod sessions;
 pub mod setup;

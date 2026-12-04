@@ -3,7 +3,7 @@ use laravel::http::middleware::PreventRequestForgery;
 use laravel::prelude::*;
 use laravel::routing::resource;
 
-use crate::http::handlers::{sessions, setup, sources, webhook_resends, webhooks};
+use crate::http::handlers::{alerts, sessions, setup, sources, webhook_resends, webhooks};
 
 pub fn routes(route: &mut Router) {
     route.middleware(RedirectIfAuthenticated).group(|route| {
@@ -18,6 +18,8 @@ pub fn routes(route: &mut Router) {
         resource!(sources);
         resource!(sources::destinations::{store, update, destroy}).shallow();
         resource!(sources::replays::{store});
+        resource!(alerts::{index, store, destroy});
+        resource!(alerts::pings::{store}).shallow();
         route.get("/webhooks/{webhook}", webhooks::show);
         route.post("/webhooks/{webhook}/resends", webhook_resends::store);
         route.delete("/logout", sessions::destroy);
