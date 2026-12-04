@@ -26,6 +26,7 @@
 - **Your data stays yours.** Runs on your server, not someone else's.
 - **Keep history as long as you want.** Forever by default, or let each source clean up after 7, 30 or 90 days.
 - **No per-event bill.** Free to self-host.
+- **Switch in minutes.** Coming from Hookdeck? One command brings your sources, destinations, secrets and filters over.
 
 ## How it works
 
@@ -69,6 +70,17 @@ scrape_configs:
 
 You get webhooks received per source (accepted, rejected or duplicate), send attempts and give-ups per destination, how many webhooks are waiting and how old the oldest is, and which destinations are down. Alert on `unmissed_oldest_waiting_seconds` to hear about a backlog before it matters.
 
+
+### Coming from Hookdeck
+
+Bring your sources and destinations over in one command. Signing secrets, simple filters, rate limits and deduplication come with them:
+
+```sh
+docker compose run --rm app import hookdeck --api-key <key> --dry-run   # see the plan first
+docker compose run --rm app import hookdeck --api-key <key>
+```
+
+It prints each source's new receiving URL, and anything it couldn't bring over, like transformations. Point each sender at its new URL when you're ready. Until then, webhooks keep going to Hookdeck, so nothing is lost while you switch.
 
 ## In your app
 
