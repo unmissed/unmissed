@@ -62,6 +62,8 @@ pub async fn claim(limit: i64) -> laravel::Result<Vec<i64>> {
     let second_ago = now.minus(1.seconds());
     let minute_ago = now.minus(1.minutes());
 
+    // `RETURNING` has no order, so the ids come back oldest due first. `work` starts them in that
+    // order; with a concurrency above one, later ones can still finish first.
     // Workers claim one at a time, so two can't both spend the same destination's remaining budget...
     db::transaction(async |_| {
         db::query!("SELECT pg_advisory_xact_lock({CLAIM_LOCK})").statement().await?;
@@ -85,16 +87,19 @@ pub async fn claim(limit: i64) -> laravel::Result<Vec<i64>> {
                            WHERE x.destination_id = dst.id AND x.locked_until >= {now}) AS remaining
                  FROM destinations dst
                  WHERE dst.rate_limit IS NOT NULL
+             ),
+             claimed AS (
+                 UPDATE deliveries SET locked_until = {lease}
+                 WHERE id IN (
+                     SELECT due.id FROM due
+                     LEFT JOIN budgets ON budgets.id = due.destination_id
+                     WHERE budgets.id IS NULL OR due.position <= budgets.remaining
+                     ORDER BY due.next_attempt_at, due.id
+                     LIMIT {limit}
+                 )
+                 RETURNING id, next_attempt_at
              )
-             UPDATE deliveries SET locked_until = {lease}
-             WHERE id IN (
-                 SELECT due.id FROM due
-                 LEFT JOIN budgets ON budgets.id = due.destination_id
-                 WHERE budgets.id IS NULL OR due.position <= budgets.remaining
-                 ORDER BY due.next_attempt_at, due.id
-                 LIMIT {limit}
-             )
-             RETURNING id"
+             SELECT id FROM claimed ORDER BY next_attempt_at, id"
         )
         .update_returning_all_as::<i64>()
         .await

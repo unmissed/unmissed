@@ -268,3 +268,29 @@ async fn each_destination_gets_its_own_delivery_and_retries(_app: Application) -
 
     Ok(())
 }
+
+#[laravel::test]
+async fn deliveries_are_claimed_oldest_due_first(app: Application) -> laravel::Result<()> {
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    let first = receive(&source).await?;
+    let second = receive(&source).await?;
+    let third = receive(&source).await?;
+    let (first, second, third) = (
+        delivery_for(&first).await?,
+        delivery_for(&second).await?,
+        delivery_for(&third).await?,
+    );
+    // The newest one has been due the longest, so it goes first; equal times go by id.
+    let earlier = laravel::now().timestamp().minus(1.minutes());
+    laravel::db::query!("UPDATE deliveries SET next_attempt_at = {earlier} WHERE id = {third.id}")
+        .statement()
+        .await?;
+    app.travel(1.seconds());
+
+    assert_eq!(deliveries::claim(10).await?, vec![third.id, first.id, second.id]);
+
+    Ok(())
+}
