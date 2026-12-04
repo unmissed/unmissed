@@ -51,7 +51,7 @@ export default function ConfirmDialog({
                 <AlertDialog.Backdrop className="fixed inset-0 z-50 min-h-dvh bg-ink/40 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0 supports-[-webkit-touch-callout:none]:absolute" />
                 <AlertDialog.Popup
                     initialFocus={destructive ? cancelButton : confirmButton}
-                    finalFocus={() => trigger.current?.isConnected || restingFocus()}
+                    finalFocus={() => trigger.current?.isConnected || focusHeadingLater()}
                     className="fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] flex-col max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl bg-white p-6 shadow-xl ring-1 ring-ink/10 outline-hidden transition-[scale,opacity] duration-150 data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0"
                 >
                     <AlertDialog.Title className="text-lg font-bold tracking-tight wrap-anywhere text-ink">
@@ -87,7 +87,12 @@ export default function ConfirmDialog({
     );
 }
 
-// The row holding the trigger is often gone once the action succeeds, so focus falls back to the page heading.
-function restingFocus() {
-    return document.querySelector<HTMLElement>('main h1') ?? true;
+// The trigger's row, or the whole page, is often gone once the action succeeds. Wait for the page to settle, then
+// give focus to its heading rather than leave it on the document.
+function focusHeadingLater() {
+    setTimeout(() => {
+        if (document.activeElement === document.body) document.querySelector<HTMLElement>('main h1')?.focus();
+    });
+
+    return false;
 }

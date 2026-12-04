@@ -5,6 +5,8 @@ import { useEffect } from 'react';
 import type { FlashData } from '@inertiajs/core';
 
 const SHOW_FOR_MS = 5000;
+// Screen readers only announce what changes after a live region is in the page, so the first toast waits a moment.
+export const ANNOUNCE_AFTER_MS = 250;
 
 // The flash already shown, so a remounted toaster doesn't show the same toast twice.
 let shownFlash: FlashData | undefined;
@@ -28,17 +30,31 @@ function FlashToasts() {
     const toasts = Toast.useToastManager();
 
     useEffect(() => {
+        const ready = Date.now() + ANNOUNCE_AFTER_MS;
+        let pending: ReturnType<typeof setTimeout> | undefined;
+
         const show = (next: FlashData) => {
             if (next !== shownFlash && typeof next.toast === 'string') {
-                toasts.close();
-                toasts.add({ description: next.toast });
+                const text = next.toast;
+                clearTimeout(pending);
+                pending = setTimeout(
+                    () => {
+                        toasts.close();
+                        toasts.add({ description: text });
+                    },
+                    Math.max(0, ready - Date.now()),
+                );
             }
             shownFlash = next;
         };
 
         show(flash);
+        const stop = router.on('flash', (event) => show(event.detail.flash));
 
-        return router.on('flash', (event) => show(event.detail.flash));
+        return () => {
+            stop();
+            clearTimeout(pending);
+        };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 

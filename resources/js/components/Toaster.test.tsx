@@ -11,7 +11,7 @@ vi.mock('@inertiajs/react', async (original) => ({
     usePage: () => ({ flash: pageFlash }),
 }));
 
-const { default: Toaster } = await import('./Toaster');
+const { default: Toaster, ANNOUNCE_AFTER_MS } = await import('./Toaster');
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -31,24 +31,28 @@ afterEach(async () => {
     vi.useRealTimers();
 });
 
+const wait = (ms: number) => act(async () => vi.advanceTimersByTime(ms));
+
 async function mount(flash: FlashData) {
     pageFlash = flash;
     await act(async () => root.render(<Toaster />));
+    await wait(ANNOUNCE_AFTER_MS);
 }
 
 async function remount() {
     await act(async () => root.unmount());
     root = createRoot(container);
     await act(async () => root.render(<Toaster />));
+    await wait(ANNOUNCE_AFTER_MS);
 }
 
 async function flashEvent(flash: FlashData) {
     await act(async () => {
         document.dispatchEvent(new CustomEvent('inertia:flash', { detail: { flash } }));
     });
+    await wait(1);
 }
 
-const wait = (ms: number) => act(async () => vi.advanceTimersByTime(ms));
 const viewport = () => document.querySelector<HTMLElement>('[role="region"][aria-live="polite"]');
 const shown = () =>
     Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]:not([data-ending-style])')).map(
@@ -56,6 +60,17 @@ const shown = () =>
     );
 
 describe('Toaster', () => {
+    it('puts the live region in the page before the first toast, so it is announced', async () => {
+        pageFlash = { toast: 'Source deleted.' };
+        await act(async () => root.render(<Toaster />));
+
+        expect(viewport()).not.toBeNull();
+        expect(shown()).toEqual([]);
+
+        await wait(ANNOUNCE_AFTER_MS);
+        expect(shown()).toEqual(['Source deleted.']);
+    });
+
     it('shows the flash toast in a live region', async () => {
         await mount({ toast: 'Source created.' });
 

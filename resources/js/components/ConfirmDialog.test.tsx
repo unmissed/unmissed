@@ -139,4 +139,34 @@ describe('ConfirmDialog', () => {
         expect(dialog()).toBeNull();
         expect(document.activeElement).toBe(container.querySelector('h1'));
     });
+
+    it('stays open on Cancel and Escape while the request runs', async () => {
+        await open();
+        await act(async () => button('Revoke token').click());
+        await act(async () => onConfirm.mock.calls[0][0].onStart());
+
+        await act(async () => button('Cancel').click());
+        await press('Escape');
+
+        expect(dialog()).not.toBeNull();
+    });
+
+    it('moves focus to the new page heading when the action leaves the page', async () => {
+        await open();
+        await act(async () => button('Revoke token').click());
+        await act(async () => onConfirm.mock.calls[0][0].onStart());
+        await act(async () =>
+            root.render(
+                <section>
+                    <main>
+                        <h1 tabIndex={-1}>Sources</h1>
+                    </main>
+                </section>,
+            ),
+        );
+        await settle();
+
+        expect(dialog()).toBeNull();
+        expect(document.activeElement?.textContent).toBe('Sources');
+    });
 });
