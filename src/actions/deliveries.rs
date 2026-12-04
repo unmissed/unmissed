@@ -12,6 +12,7 @@ use crate::models::{Delivery, DeliveryAttempt, DeliveryStatus, Destination, Webh
 const BACKOFF_SECONDS: [i64; 10] = [10, 30, 60, 300, 900, 1800, 3600, 7200, 14400, 28800];
 const RETRY_WINDOW_HOURS: i64 = 72;
 const LEASE_SECONDS: i64 = 60;
+const CLAIM_LOCK: i64 = 0x756e6d6973736564;
 const MAX_STORED_RESPONSE: usize = 2000;
 
 const SKIPPED_HEADERS: [&str; 10] = [
@@ -40,25 +41,50 @@ impl Outcome {
     }
 }
 
-/// Claims due deliveries for this worker, skipping rows other workers hold...
+/// Claims due deliveries for this worker, holding back any destination that has used up its rate limit...
 pub async fn claim(limit: i64) -> laravel::Result<Vec<i64>> {
     let now = laravel::now().timestamp();
     let lease = now.plus(LEASE_SECONDS.seconds());
+    let second_ago = now.minus(1.seconds());
+    let minute_ago = now.minus(1.minutes());
 
-    db::query!(
-        "UPDATE deliveries SET locked_until = {lease}
-         WHERE id IN (
-             SELECT id FROM deliveries
-             WHERE status IN ('pending', 'retrying')
-               AND next_attempt_at <= {now}
-               AND (locked_until IS NULL OR locked_until < {now})
-             ORDER BY next_attempt_at, id
-             LIMIT {limit}
-             FOR UPDATE SKIP LOCKED
-         )
-         RETURNING id"
-    )
-    .update_returning_all_as::<i64>()
+    // Workers claim one at a time, so two can't both spend the same destination's remaining budget...
+    db::transaction(async |_| {
+        db::query!("SELECT pg_advisory_xact_lock({CLAIM_LOCK})").statement().await?;
+
+        db::query!(
+            "WITH due AS (
+                 SELECT id, destination_id, next_attempt_at,
+                        ROW_NUMBER() OVER (PARTITION BY destination_id ORDER BY next_attempt_at, id) AS position
+                 FROM deliveries
+                 WHERE status IN ('pending', 'retrying')
+                   AND next_attempt_at <= {now}
+                   AND (locked_until IS NULL OR locked_until < {now})
+             ),
+             budgets AS (
+                 SELECT dst.id,
+                        dst.rate_limit
+                        - (SELECT COUNT(*) FROM delivery_attempts a JOIN deliveries x ON x.id = a.delivery_id
+                           WHERE x.destination_id = dst.id
+                             AND a.created_at > CASE dst.rate_limit_per WHEN 'second' THEN {second_ago} ELSE {minute_ago} END)
+                        - (SELECT COUNT(*) FROM deliveries x
+                           WHERE x.destination_id = dst.id AND x.locked_until >= {now}) AS remaining
+                 FROM destinations dst
+                 WHERE dst.rate_limit IS NOT NULL
+             )
+             UPDATE deliveries SET locked_until = {lease}
+             WHERE id IN (
+                 SELECT due.id FROM due
+                 LEFT JOIN budgets ON budgets.id = due.destination_id
+                 WHERE budgets.id IS NULL OR due.position <= budgets.remaining
+                 ORDER BY due.next_attempt_at, due.id
+                 LIMIT {limit}
+             )
+             RETURNING id"
+        )
+        .update_returning_all_as::<i64>()
+        .await
+    })
     .await
 }
 
@@ -101,8 +127,9 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
         return Ok(());
     }
 
-    let next_attempt_at = laravel::now().timestamp().plus(backoff(delivery.id, number).seconds());
-    let gives_up = next_attempt_at > delivery.created_at.plus(RETRY_WINDOW_HOURS.hours());
+    let now = laravel::now().timestamp();
+    let next_attempt_at = now.plus(backoff(delivery.id, number).seconds());
+    let gives_up = next_attempt_at > first_attempt_at(&delivery, now).await?.plus(RETRY_WINDOW_HOURS.hours());
 
     update!(delivery {
         status: if gives_up {
@@ -119,6 +146,17 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
     .await?;
 
     Ok(())
+}
+
+/// The retry window starts at the first try, so time spent queued behind a rate limit doesn't use it up...
+async fn first_attempt_at(delivery: &Delivery, now: Timestamp) -> laravel::Result<Timestamp> {
+    let first = DeliveryAttempt::query()
+        .filter(DeliveryAttempt::delivery_id.eq(delivery.id))
+        .order_by(DeliveryAttempt::id)
+        .value(DeliveryAttempt::created_at)
+        .await?;
+
+    Ok(first.unwrap_or(now))
 }
 
 /// Sends every due delivery once, returning how many were sent...

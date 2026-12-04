@@ -83,6 +83,7 @@ export default function Edit({
                                 </div>
                                 {errors.url && <FieldError message={errors.url} />}
                                 <FilterFields scheme={source.signature_scheme} errors={errors} />
+                                <RateFields key={destinations.length} errors={errors} />
                             </>
                         )}
                     </Form>
@@ -147,6 +148,7 @@ function DestinationRow({
                     </div>
                     {errors.url && <FieldError message={errors.url} />}
                     <FilterFields destination={destination} scheme={scheme} errors={errors} />
+                    <RateFields destination={destination} errors={errors} />
                 </>
             )}
         </Form>
@@ -228,6 +230,69 @@ function FilterFields({
             <p className="text-xs text-ink/60">
                 Only webhooks whose value matches are sent here, like {suggestion.example}. One per line, * matches
                 anything, and a line starting with ! leaves matches out. Clear the values to send everything.
+            </p>
+        </div>
+    );
+}
+
+function RateFields({
+    destination,
+    errors,
+}: {
+    destination?: Destination;
+    errors: Record<string, string | undefined>;
+}) {
+    const hasLimit = destination?.rate_limit != null;
+    const [open, setOpen] = useState(hasLimit || Boolean(errors.rate_limit));
+
+    if (!open) {
+        return (
+            <button
+                type="button"
+                onClick={() => setOpen(true)}
+                className="mt-2 block text-xs font-semibold text-kingfisher-deep hover:underline"
+            >
+                Limit how fast webhooks arrive here…
+            </button>
+        );
+    }
+
+    return (
+        <div className="mt-3 space-y-3 rounded-lg bg-paper/60 p-3">
+            <div className="flex flex-wrap items-center gap-2 text-sm text-ink">
+                <span>Up to</span>
+                <input
+                    name="rate_limit"
+                    type="number"
+                    min={1}
+                    max={100000}
+                    defaultValue={destination?.rate_limit ?? ''}
+                    placeholder="10"
+                    aria-label="Most webhooks"
+                    className="block w-24 rounded-lg border border-ink/20 bg-white px-3 py-2 text-sm text-ink"
+                />
+                <select
+                    name="rate_limit_per"
+                    defaultValue={destination?.rate_limit_per ?? 'second'}
+                    aria-label="Per"
+                    className="rounded-lg border border-ink/20 bg-white px-2 py-2 text-sm text-ink"
+                >
+                    <option value="second">webhooks per second</option>
+                    <option value="minute">webhooks per minute</option>
+                </select>
+            </div>
+            {errors.rate_limit && <FieldError message={errors.rate_limit} />}
+            {!hasLimit && (
+                <button
+                    type="button"
+                    onClick={() => setOpen(false)}
+                    className="text-xs font-semibold text-ink/60 hover:text-ink"
+                >
+                    Cancel, no limit
+                </button>
+            )}
+            <p className="text-xs text-ink/60">
+                Extra webhooks wait their turn. None are dropped. Leave blank for no limit.
             </p>
         </div>
     );

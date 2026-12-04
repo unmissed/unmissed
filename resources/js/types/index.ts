@@ -24,7 +24,11 @@ export interface Destination {
     filter_on: FilterOn | null;
     filter_field: string | null;
     filter_values: string | null;
+    rate_limit: number | null;
+    rate_limit_per: RatePer | null;
 }
+
+export type RatePer = 'second' | 'minute';
 
 export interface SourceSummary extends Source {
     receiving_url: string;

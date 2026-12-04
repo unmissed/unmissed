@@ -174,6 +174,12 @@ export default function Show({
                                 <div className="truncate font-mono text-[13px]" title={destination.url}>
                                     {destination.url}
                                 </div>
+                                {destination.rate_limit && (
+                                    <div className="truncate text-xs text-ink/55">
+                                        Up to {destination.rate_limit} webhooks per{' '}
+                                        {destination.rate_limit_per ?? 'second'}
+                                    </div>
+                                )}
                                 {destination.filter_field && (
                                     <div className="truncate text-xs text-ink/55">
                                         Only when {destination.filter_on === 'header' ? 'header ' : ''}
