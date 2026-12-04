@@ -10,6 +10,7 @@ pub struct Webhook {
     #[serde(skip)]
     pub body: Vec<u8>,
     pub content_type: Option<String>,
+    pub event_type: Option<String>,
     pub size: i64,
     pub rejection: Option<String>,
     #[serde(skip)]

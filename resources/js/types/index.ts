@@ -43,6 +43,7 @@ export interface SourceSummary extends Source {
 export interface EventRow {
     id: number;
     method: string;
+    event_type: string | null;
     size: number;
     content_type: string | null;
     created_at: string;
@@ -51,7 +52,7 @@ export interface EventRow {
     status: DeliveryStatus | null;
     destinations_count: number;
     delivered_count: number;
-    attempts_count: number | null;
+    most_attempts: number | null;
     next_attempt_at: string | null;
     last_status_code: number | null;
 }
@@ -68,6 +69,7 @@ export interface Webhook {
     id: number;
     source_id: number;
     method: string;
+    event_type: string | null;
     content_type: string | null;
     size: number;
     rejection: string | null;

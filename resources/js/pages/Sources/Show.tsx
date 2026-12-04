@@ -72,6 +72,20 @@ function ResendMatching({ source, filters, matching }: { source: Source; filters
 const selectClass =
     'rounded-lg border border-ink/20 bg-white px-2.5 py-2 text-sm text-ink shadow-xs outline-none focus:border-kingfisher focus:ring-2 focus:ring-kingfisher/25';
 
+function tries(count: number) {
+    return count === 1 ? '1 try' : `${count} tries`;
+}
+
+function attempts(event: EventRow) {
+    const most = event.most_attempts ?? 0;
+
+    if (event.destinations_count === 1) return tries(most);
+
+    const delivered = `${event.delivered_count} of ${event.destinations_count} delivered`;
+
+    return most > 1 ? `${delivered} · ${tries(most)}` : delivered;
+}
+
 function query(filters: EventFilters, before?: number) {
     const params = new URLSearchParams();
 
@@ -286,7 +300,7 @@ export default function Show({
                                         <Link
                                             href={`/webhooks/${event.id}`}
                                             className="absolute inset-0"
-                                            aria-label={`Webhook ${event.id}`}
+                                            aria-label={`Webhook ${event.id}${event.event_type ? `, ${event.event_type}` : ''}`}
                                         />
                                         {event.status ? (
                                             <StatusBadge status={event.status} />
@@ -310,16 +324,7 @@ export default function Show({
                                                     : 'Not forwarded'}
                                             </span>
                                         ) : (
-                                            <>
-                                                {event.attempts_count}
-                                                {event.destinations_count > 1 && (
-                                                    <span className="text-ink/50">
-                                                        {' '}
-                                                        · {event.delivered_count} of {event.destinations_count}{' '}
-                                                        delivered
-                                                    </span>
-                                                )}
-                                            </>
+                                            attempts(event)
                                         )}
                                         {event.status === 'retrying' && event.next_attempt_at && (
                                             <span className="text-ink/50">
@@ -331,8 +336,17 @@ export default function Show({
                                             <span className="text-ink/50"> · got {event.last_status_code}</span>
                                         )}
                                     </td>
-                                    <td className="px-5 py-3 text-right font-mono text-xs text-ink/55 group-hover:text-kingfisher-deep">
-                                        {event.method} #{event.id}
+                                    <td className="px-5 py-3 text-right font-mono text-xs whitespace-nowrap text-ink/55 group-hover:text-kingfisher-deep">
+                                        {event.event_type ? (
+                                            <>
+                                                <span className="inline-block max-w-40 truncate align-bottom text-ink sm:max-w-64">
+                                                    {event.event_type}
+                                                </span>{' '}
+                                                #{event.id}
+                                            </>
+                                        ) : (
+                                            `${event.method === 'POST' ? '' : `${event.method} `}#${event.id}`
+                                        )}
                                     </td>
                                 </tr>
                             ))}

@@ -171,6 +171,7 @@ struct SourceStats {
 struct EventRow {
     id: i64,
     method: String,
+    event_type: Option<String>,
     size: i64,
     content_type: Option<String>,
     created_at: Timestamp,
@@ -179,7 +180,8 @@ struct EventRow {
     status: Option<DeliveryStatus>,
     destinations_count: i64,
     delivered_count: i64,
-    attempts_count: Option<i64>,
+    /// The tries the hardest-to-reach destination needed, rather than a sum across destinations.
+    most_attempts: Option<i64>,
     next_attempt_at: Option<Timestamp>,
     last_status_code: Option<i32>,
 }
@@ -284,8 +286,8 @@ async fn events(
     // The worst outcome across destinations leads, so one failing destination is never hidden...
     let events = db::query!(
         "SELECT * FROM (
-             SELECT w.id, w.method, w.size, w.content_type, w.created_at, w.rejection, w.duplicate_of,
-                    d.status, d.destinations_count, d.delivered_count, d.attempts_count,
+             SELECT w.id, w.method, w.event_type, w.size, w.content_type, w.created_at, w.rejection, w.duplicate_of,
+                    d.status, d.destinations_count, d.delivered_count, d.most_attempts,
                     d.next_attempt_at, d.last_status_code,
                     CASE WHEN d.status IS NOT NULL THEN d.status
                          WHEN w.rejection IS NOT NULL THEN 'rejected'
@@ -296,7 +298,7 @@ async fn events(
                  SELECT (array_agg(status ORDER BY CASE status WHEN 'failed' THEN 0 WHEN 'retrying' THEN 1 WHEN 'pending' THEN 2 ELSE 3 END))[1] AS status,
                         COUNT(*) AS destinations_count,
                         COUNT(*) FILTER (WHERE status = 'delivered') AS delivered_count,
-                        SUM(attempts_count)::bigint AS attempts_count,
+                        MAX(attempts_count)::bigint AS most_attempts,
                         MIN(next_attempt_at) FILTER (WHERE status = 'retrying') AS next_attempt_at,
                         (array_agg(last_status_code ORDER BY CASE status WHEN 'failed' THEN 0 WHEN 'retrying' THEN 1 WHEN 'pending' THEN 2 ELSE 3 END))[1] AS last_status_code
                  FROM (
