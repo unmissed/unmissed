@@ -61,12 +61,12 @@ async fn invite_as(app: &Application, by: &User, email: &str, role: &[(&str, &st
 }
 
 /// Invites with a mail provider set up, and returns the token from the email.
-async fn invite_by_email(app: &Application, by: &User, email: &str) -> laravel::Result<String> {
+async fn invite_by_email(app: &Application, by: &User, email: &str, role: &[(&str, &str)]) -> laravel::Result<String> {
     let mail = mail::fake();
 
     app.post("/invites")
         .acting_as(by)
-        .form([("email", email)])
+        .form([("email", email)].iter().chain(role).collect::<Vec<_>>())
         .follow_redirects()
         .await
         .assert_inertia()
@@ -270,7 +270,7 @@ async fn an_emailed_invite_stays_in_their_inbox_and_joining_confirms_their_email
     app: Application,
 ) -> laravel::Result<()> {
     let admin = User::factory().create().await?;
-    let token = invite_by_email(&app, &admin, "sam@example.com").await?;
+    let token = invite_by_email(&app, &admin, "sam@example.com", &[]).await?;
 
     assert!(Invite::query().first_or_fail().await?.emailed_at.is_some());
 
@@ -320,6 +320,67 @@ async fn when_the_invite_email_fails_the_link_is_shown_instead(app: Application)
     join(&app, &token_in(&link)).await;
 
     assert!(teammate("sam@example.com").await?.email_verified_at.is_none());
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_mail)]
+async fn an_emailed_invite_replaced_by_a_link_keeps_nothing_from_the_first(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let emailed = invite_by_email(&app, &admin, "sam@example.com", &[("role", "admin")]).await?;
+
+    let _http = client::fake().with("api.resend.com/*", 500);
+    let page = app
+        .post("/invites")
+        .acting_as(&admin)
+        .form([("email", "sam@example.com"), ("role", "member")])
+        .follow_redirects()
+        .await
+        .assert_inertia();
+    let link = serde_json::to_value(page.page())?["flash"]["invite_link"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+
+    app.post(format!("/join?token={emailed}"))
+        .form([
+            ("password", "correct-horse-battery"),
+            ("password_confirmation", "correct-horse-battery"),
+        ])
+        .await
+        .assert_invalid(&["password"]);
+    join(&app, &token_in(&link)).await;
+
+    let sam = teammate("sam@example.com").await?;
+    assert_eq!(sam.role, Role::Member);
+    assert!(sam.email_verified_at.is_none());
+
+    Ok(())
+}
+
+fn app_on_https() -> Application {
+    app::testing::configure()
+        .with_envs([("APP_URL", "https://hooks.example.com")])
+        .create()
+}
+
+#[laravel::test(app = app_on_https)]
+async fn invite_links_always_use_the_public_address(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+
+    let page = app
+        .post("http://10.0.0.5:8080/invites")
+        .acting_as(&admin)
+        .form([("email", "sam@example.com")])
+        .follow_redirects()
+        .await
+        .assert_inertia();
+    let link = serde_json::to_value(page.page())?["flash"]["invite_link"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+
+    assert!(link.starts_with("https://hooks.example.com/join?token="), "{link}");
 
     Ok(())
 }

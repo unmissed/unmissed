@@ -23,9 +23,18 @@ pub struct Join {
     password: Password,
 }
 
-/// The link for an invite.
+/// The link for an invite, on `APP_URL` rather than whatever origin the admin's request came in
+/// on: behind a TLS proxy that isn't trusted, that would be `http://`, and the token would cross
+/// the network in the clear.
 pub fn link(token: &str) -> laravel::Result<String> {
-    Ok(format!("{}?token={token}", route!(create)?))
+    let route = route!(create)?;
+    let origin = laravel::url::to("/");
+    let path = route.strip_prefix(origin.trim_end_matches('/')).unwrap_or(&route);
+
+    Ok(format!(
+        "{}{path}?token={token}",
+        laravel::config().app.url.trim_end_matches('/')
+    ))
 }
 
 pub async fn create(Query(join): Query<JoinToken>) -> laravel::Result<Response> {
