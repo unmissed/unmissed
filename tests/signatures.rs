@@ -280,7 +280,7 @@ async fn the_signing_secret_is_required_kept_and_encrypted(app: Application) -> 
     Ok(())
 }
 
-/// A secret sealed with another server's key, as after a restore without the app key.
+/// A secret this server can't decrypt, as after a restore without the app key.
 const FOREIGN_SECRET: &str = "eyJpdiI6IkFBQUFBQUFBQUFBQUFBQUEiLCJ2YWx1ZSI6IkFBQUEiLCJtYWMiOiIwMCJ9";
 
 #[laravel::test]
