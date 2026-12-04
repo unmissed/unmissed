@@ -54,6 +54,9 @@ Open port 8080 and create your account, then invite your team from the Team page
 | `APP_KEY` | Generated | Encrypts sessions. If you leave it empty, one is generated and kept in the `data` volume. |
 | `TRUSTED_PROXIES` | None | The addresses of your HTTPS proxy, comma-separated (`10.0.0.2`, `172.16.0.0/12`). Without it, everyone behind the proxy shares one rate limit. `*` trusts any proxy: only use it with `BIND_ADDRESS=127.0.0.1`, or visitors could fake their address. |
 | `METRICS_TOKEN` | Off | Turns on Prometheus metrics at `/metrics`, for scrapers that send it as a bearer token. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Off | Sends traces to your OpenTelemetry collector. See [Tracing](#tracing). |
+
+Keep your settings in a `.env` file next to `docker-compose.yml`, one `NAME=value` per line, then run `docker compose up -d` again. Settings typed on the command line last only for that run.
 
 ### Monitoring
 
@@ -79,12 +82,13 @@ sum by (source) (rate(unmissed_webhooks_received_total[5m]) * on (job, instance,
 
 ### Tracing
 
-See where each webhook spent its time, from the moment it arrived to your app's answer. Set an OTLP endpoint, such as Jaeger, Grafana or Honeycomb, and traces start flowing:
+See where each webhook spent its time, from the moment it arrived to your app's answer. Add an OTLP endpoint, such as Jaeger, Grafana or Honeycomb, to `.env` and traces start flowing:
 
 ```ini
-OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
-OTEL_SERVICE_NAME=unmissed
+OTEL_EXPORTER_OTLP_ENDPOINT=https://otel.example.com:4318
 ```
+
+A hosted collector that needs a key takes it in `OTEL_EXPORTER_OTLP_HEADERS`, such as `x-honeycomb-team=your-key`. `OTEL_SERVICE_NAME` defaults to `unmissed`. Inside Docker, `localhost` is the container itself: for a collector on the same machine, use `http://host.docker.internal:4318` on Docker Desktop, or the machine's own address on Linux.
 
 Receiving URLs and destination URLs never leave in a trace. Source tokens show as `/in/REDACTED`, and other URLs keep only their host. If a sender includes a `traceparent`, the delivery joins its trace, so you can follow a webhook from the sender, through Unmissed, to your app. Tracing is off until an endpoint is set.
 
