@@ -1,20 +1,24 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
-use laravel::http::middleware::PreventRequestForgery;
+use laravel::http::middleware::{PreventRequestForgery, Throttle};
 use laravel::prelude::*;
-use laravel::routing::resource;
+use laravel::rate_limit::Limit;
+use laravel::routing::{Action, resource};
 
 use crate::http::handlers::{
     alerts, invites, joins, sessions, setup, sources, team, tokens, users, webhook_resends, webhooks,
 };
 
 pub fn routes(route: &mut Router) {
+    // Opening an invite link says whether its token works, so looking counts the same as joining.
+    let join = Throttle::per_minute(10).bucket("join");
+
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/setup", setup::create);
         route.post("/setup", setup::store);
         route.get("/login", sessions::create);
         route.post("/login", sessions::store);
-        route.get("/join", joins::create);
-        route.post("/join", joins::store);
+        route.get("/join", joins::create).middleware(join.clone());
+        route.post("/join", joins::store).middleware(join);
     });
 
     route.middleware(Authenticate).group(|route| {
@@ -24,7 +28,11 @@ pub fn routes(route: &mut Router) {
         resource!(sources::replays::{store});
         resource!(alerts::{index, store, destroy});
         route.get("/team", team::index);
-        resource!(invites::{store, destroy});
+        resource!(invites::{store, destroy}).middleware_for(
+            [Action::Store],
+            // The day first, so a 429 waits for the limit that's actually blocking.
+            Throttle::per_day(100).and(Limit::per_minute(10)).bucket("invites"),
+        );
         resource!(users::{update, destroy});
         route.get("/tokens", tokens::index);
         route.post("/tokens", tokens::store);

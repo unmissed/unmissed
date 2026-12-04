@@ -25,6 +25,7 @@ services:
             MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-alerts@example.com}
             RESEND_API_KEY: ${RESEND_API_KEY:-}
             METRICS_TOKEN: ${METRICS_TOKEN:-}
+            TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
         ports:
             - '${BIND_ADDRESS:-0.0.0.0}:${PORT:-8080}:8080'
         volumes:
