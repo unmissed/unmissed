@@ -1,15 +1,30 @@
 # Contributing
 
-Thanks for wanting to help. Unmissed doesn't accept outside pull requests yet, so any opened anyway will be closed with thanks.
+Thanks for wanting to help. Pull requests are welcome.
 
-## What helps
+Unmissed is very early, so code, APIs and plans change fast. A few habits keep your work from going to waste.
+
+## Before you open a pull request
+
+- **Small fixes**, like a typo or an obvious bug: open the pull request straight away.
+- **Anything bigger**, like a new feature or a change in behaviour: open an issue or start a [Discussion](https://github.com/unmissed/unmissed/discussions) first, so we can agree on the approach before you write the code.
+- **Keep it small and focused.** One change per pull request. Small pull requests get reviewed sooner.
+- **Run the checks** before you push:
+
+  ```sh
+  cargo fmt
+  cargo clippy --all-targets
+  cargo test
+  bun run types:check
+  bun run check
+  ```
+
+To set up your machine, follow [Development](README.md#development) in the README.
+
+## Other ways to help
 
 - **Report a bug.** [Open a bug report](https://github.com/unmissed/unmissed/issues/new?template=bug_report.yml) with the steps that cause it.
 - **Ask for a source.** If a service that sends you webhooks isn't supported yet, [request a source integration](https://github.com/unmissed/unmissed/issues/new?template=source_integration.yml).
 - **Share ideas and questions** in [Discussions](https://github.com/unmissed/unmissed/discussions).
 
-Found a security problem? Don't open an issue. Follow [SECURITY.md](SECURITY.md) instead.
-
-## Run it locally
-
-Follow [Development](README.md#development) in the README.
+Found a security problem? Don't open an issue or a pull request. Follow [SECURITY.md](SECURITY.md) instead.

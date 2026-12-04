@@ -1,4 +1,4 @@
-<!-- Not a maintainer? Outside pull requests aren't accepted yet. See CONTRIBUTING.md for what helps instead: https://github.com/unmissed/unmissed/blob/main/CONTRIBUTING.md -->
+<!-- Thanks for the pull request. For anything bigger than a small fix, link the issue or Discussion it came from. Contributing guide: https://github.com/unmissed/unmissed/blob/main/CONTRIBUTING.md -->
 
 ## What changed
 

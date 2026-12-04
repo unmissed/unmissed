@@ -56,7 +56,7 @@ Stripe and Svix show the signing secret only after you add the URL. Create the s
 | | Unmissed | [Hookdeck Event Gateway](https://hookdeck.com) | [Svix](https://www.svix.com) | [Convoy](https://getconvoy.io) | [Hook0](https://www.hook0.com) |
 | --- | --- | --- | --- | --- | --- |
 | Self-hosted | Yes | – | Yes | Yes | Yes |
-| Licence | AGPL-3.0, CLI MIT | – | MIT | Elastic License 2.0 | SSPL-1.0 |
+| Licence | AGPL-3.0-only, CLI MIT | – | MIT | Elastic License 2.0 | SSPL-1.0 |
 | Per-event pricing | No | Yes | Hosted only | No | Hosted only |
 | Resend past webhooks | Yes | Yes | Yes | Yes | Yes |
 | One webhook to several destinations | Yes | Yes | Yes | Yes | Yes |
@@ -73,7 +73,7 @@ Everything is free. No paid tier, no enterprise edition, no licence keys. Invite
 - **Ideas and questions** go in [Discussions](https://github.com/unmissed/unmissed/discussions).
 - **Found a bug?** [Report it](https://github.com/unmissed/unmissed/issues/new?template=bug_report.yml). Missing a source? [Request a source integration](https://github.com/unmissed/unmissed/issues/new?template=source_integration.yml).
 - **Found a vulnerability?** Report it privately as [SECURITY.md](SECURITY.md) explains, never in a public issue.
-- **Want to contribute?** Outside pull requests aren't accepted yet. [CONTRIBUTING.md](CONTRIBUTING.md) says what helps instead.
+- **Want to contribute?** Pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first.
 
 ## Development
 
@@ -95,4 +95,4 @@ The public API is described in [`openapi.yaml`](openapi.yaml).
 
 ## Licence
 
-The server is [AGPL-3.0](LICENSE). You can run it and change it freely. If you offer a modified version to others over a network, you must also offer them its source code.
+The server is [AGPL-3.0-only](LICENSE). You can run it and change it freely. If you offer a modified version to others over a network, you must also offer them its source code.
