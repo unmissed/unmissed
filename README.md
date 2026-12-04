@@ -51,7 +51,7 @@ Open port 8080 and create your account, then invite your team from the Team page
 | `APP_URL` | `http://localhost:8080` | The public address. Receiving URLs start with it. |
 | `PORT` | `8080` | The port on your machine. |
 | `BIND_ADDRESS` | `0.0.0.0` | Set `127.0.0.1` to accept connections from this machine only. |
-| `APP_KEY` | Generated | Encrypts sessions and signing secrets. If you leave it empty, one is generated and kept in the `data` volume. |
+| `APP_KEY` | Generated | Encrypts login cookies and signing secrets. If you leave it empty, one is generated and kept in the `data` volume. |
 | `TRUSTED_PROXIES` | None | The addresses of your HTTPS proxy, comma-separated (`10.0.0.2`, `172.16.0.0/12`). Without it, everyone behind the proxy shares one rate limit. `*` trusts any proxy: only use it with `BIND_ADDRESS=127.0.0.1`, or visitors could fake their address. |
 | `METRICS_TOKEN` | Off | Turns on Prometheus metrics at `/metrics`, for scrapers that send it as a bearer token. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Off | Sends traces to your OpenTelemetry collector. See [Tracing](#tracing). |
@@ -63,30 +63,34 @@ Keep your settings in a `.env` file next to `docker-compose.yml`, one `NAME=valu
 Everything lives in Postgres, except the key that unlocks your signing secrets. Save both:
 
 ```sh
-docker compose exec -T postgres pg_dump -U unmissed -Fc unmissed > unmissed.dump
-docker compose exec -T app cat /data/app_key > app_key   # not needed if you set APP_KEY yourself
+dir=~/unmissed-backups/$(date +%Y%m%d-%H%M%S)
+mkdir -p -m 700 "$dir"
+docker compose exec -T postgres pg_dump -U unmissed -Fc unmissed > "$dir/unmissed.dump"
+docker compose exec -T app cat /data/app_key > "$dir/app_key"   # not needed if you set APP_KEY yourself
 ```
 
-Keep `app_key` somewhere other than the dump. Without it, sources that check signatures stop accepting webhooks after a restore.
+Store `app_key` apart from the dump, for example in a password manager. Without it, sources that check signatures stop accepting webhooks after a restore.
 
-To restore on a new server, put the key in `.env` as `APP_KEY=...`, then:
+To restore, start from a fresh install that has never been started. Copy your `.env` over and add the saved key as `APP_KEY=...` (skip that if `.env` already sets it), then:
 
 ```sh
-docker compose up -d postgres
-docker compose exec -T postgres pg_restore -U unmissed -d unmissed --no-owner < unmissed.dump
+docker compose up -d --wait postgres
+docker compose exec -T postgres pg_restore -U unmissed -d unmissed --no-owner --single-transaction < unmissed.dump
 docker compose up -d
 ```
 
+If the restore prints an error, nothing was loaded: fix it and run it again.
+
 ### Upgrade
 
-Back up first, then get the new version and restart:
+Back up first, and only carry on if both commands finished without errors:
 
 ```sh
 git pull
 docker compose up -d --build
 ```
 
-The database updates itself on start. Receiving URLs are down for the few seconds the restart takes, and webhooks already received are sent once the worker is back.
+The database updates itself on start. Receiving URLs are briefly down while the app restarts and updates the database, and webhooks already received are sent once the worker is back.
 
 ### Forgot your password?
 
