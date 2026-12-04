@@ -3,7 +3,7 @@ import { Link, router } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
 const itemClass =
-    'block w-full px-3 py-2 text-left text-sm text-ink outline-hidden select-none data-highlighted:bg-paper-deep focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-kingfisher aria-[current=page]:font-semibold';
+    'block w-full px-3 py-2 text-left text-sm text-ink select-none data-highlighted:bg-paper-deep focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-kingfisher-deep aria-[current=page]:font-semibold';
 
 export default function UserMenu({ email, url }: { email: string; url: string }) {
     const [open, setOpen] = useState(false);

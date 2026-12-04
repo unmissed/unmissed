@@ -1,21 +1,11 @@
 // @vitest-environment happy-dom
-import { act, type ComponentProps } from 'react';
+import { router } from '@inertiajs/react';
+import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import UserMenu from './UserMenu';
 
-const navigated = new Set<() => void>();
-
-vi.mock('@inertiajs/react', () => ({
-    Link: ({ as, method, ...props }: ComponentProps<'a'> & { as?: string; method?: string }) =>
-        as === 'button' ? <button data-method={method} {...(props as ComponentProps<'button'>)} /> : <a {...props} />,
-    router: {
-        on: (event: string, callback: () => void) => {
-            if (event === 'navigate') navigated.add(callback);
-            return () => navigated.delete(callback);
-        },
-    },
-}));
+const visit = vi.spyOn(router, 'visit').mockImplementation(() => {});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -23,6 +13,7 @@ let container: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+    visit.mockClear();
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -74,8 +65,14 @@ describe('UserMenu', () => {
         expect(menu()!.textContent).toContain('sam@example.com');
         expect(items().map((item) => item.textContent)).toEqual(['Team', 'Account', 'Log out']);
         expect(items().map((item) => item.tagName)).toEqual(['A', 'A', 'BUTTON']);
-        expect(items().map((item) => item.getAttribute('href'))).toEqual(['/team', '/password/edit', '/logout']);
-        expect(items()[2].dataset.method).toBe('delete');
+        expect(items().map((item) => item.getAttribute('href'))).toEqual(['/team', '/password/edit', null]);
+    });
+
+    it('logs out with DELETE', async () => {
+        await open();
+        await act(async () => items()[2].click());
+
+        expect(visit).toHaveBeenCalledWith('/logout', expect.objectContaining({ method: 'delete' }));
     });
 
     it('marks the page you are on', async () => {
@@ -96,7 +93,9 @@ describe('UserMenu', () => {
 
     it('closes after navigating', async () => {
         await open();
-        await act(async () => navigated.forEach((callback) => callback()));
+        await act(async () => {
+            document.dispatchEvent(new CustomEvent('inertia:navigate', { detail: { page: {} } }));
+        });
         await settle();
 
         expect(trigger().getAttribute('aria-expanded')).toBe('false');
