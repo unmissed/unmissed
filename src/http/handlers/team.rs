@@ -15,16 +15,28 @@ pub async fn index(Authenticated(me): Authenticated<User>) -> laravel::Result<Pa
                 "id": user.id,
                 "email": user.email,
                 "role": user.role,
+                "verified": user.email_verified_at.is_some(),
                 "created_at": user.created_at,
                 "you": user.id == me.id,
             })
         })
         .collect();
-    let invites = Invite::query()
+    let invites: Vec<_> = Invite::query()
         .filter(Invite::expires_at.gt(laravel::now().timestamp()))
         .order_by(Invite::id)
         .get()
-        .await?;
+        .await?
+        .into_iter()
+        .map(|invite| {
+            json!({
+                "id": invite.id,
+                "email": invite.email,
+                "role": invite.role,
+                "expires_at": invite.expires_at,
+                "emailed": invite.emailed_at.is_some(),
+            })
+        })
+        .collect();
 
     Ok(inertia::render("Team/Index", props! { users, invites }))
 }

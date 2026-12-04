@@ -2,7 +2,7 @@ use laravel::auth::Authenticated;
 use laravel::db;
 use laravel::inertia;
 use laravel::mail::{self, Message};
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
@@ -27,7 +27,7 @@ pub async fn store(
 
     // Under the team lock, so two invites to one address can't both survive with different roles,
     // and an admin demoted on the way can't hand out a link.
-    db::transaction(async |_| {
+    let mut invite = db::transaction(async |_| {
         User::lock_team().await?;
 
         if !User::still_admin(me.id).await? {
@@ -44,9 +44,7 @@ pub async fn store(
             token_hash: Invite::hash(&token),
             expires_at: laravel::now().timestamp().plus((Invite::DAYS * 24).hours()),
         })
-        .await?;
-
-        Ok(())
+        .await
     })
     .await?;
 
@@ -57,22 +55,28 @@ pub async fn store(
             "You've been invited to help run Unmissed, where your team's webhooks are kept safe and replayed when apps go down.\n\nSet a password to join (the link works for {} days):\n\n{link}",
             Invite::DAYS
         ));
-    // The log mailer would write a live join link to the logs, so the link is only shown to copy...
-    if actions::mailer::delivers()
-        && let Err(error) = mail::to(form.email.as_str()).send(message).await
-    {
+
+    // The log mailer would write a live join link to the logs, so without a provider the link is
+    // only shown to copy.
+    let toast = if !actions::mailer::delivers() {
+        "Invite created. Send them the link."
+    } else if let Err(error) = mail::to(form.email.as_str()).send(message).await {
         tracing::warn!(%error, "Invite email couldn't be sent");
-    }
+        "The email didn't send. Send them the link instead."
+    } else {
+        // The link is only in their inbox, so joining through it proves they own the address.
+        update!(invite {
+            emailed_at: laravel::now()
+        })
+        .await?;
+        inertia::flash("toast", format!("Invite emailed. Only {} can use it.", form.email))?;
+
+        return Ok(redirect!(team::index));
+    };
 
     inertia::flash("invite_link", link)?;
-    inertia::flash(
-        "toast",
-        if actions::mailer::delivers() {
-            "Invite emailed. You can also send them the link."
-        } else {
-            "Invite created. Send them the link."
-        },
-    )?;
+    inertia::flash("invite_email", &form.email)?;
+    inertia::flash("toast", toast)?;
 
     Ok(redirect!(team::index))
 }
