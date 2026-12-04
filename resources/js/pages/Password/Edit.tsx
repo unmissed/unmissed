@@ -28,6 +28,7 @@ export default function Edit() {
                                 label="Current password"
                                 name="current_password"
                                 type="password"
+                                maxLength={72}
                                 autoComplete="current-password"
                                 required
                                 error={errors.current_password}
@@ -36,6 +37,7 @@ export default function Edit() {
                                 label="New password"
                                 name="password"
                                 type="password"
+                                maxLength={72}
                                 autoComplete="new-password"
                                 required
                                 hint="At least 8 characters."
@@ -45,6 +47,7 @@ export default function Edit() {
                                 label="Confirm new password"
                                 name="password_confirmation"
                                 type="password"
+                                maxLength={72}
                                 autoComplete="new-password"
                                 required
                                 error={errors.password_confirmation}

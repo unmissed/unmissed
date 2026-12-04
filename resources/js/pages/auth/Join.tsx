@@ -32,6 +32,7 @@ export default function Join({ email, role }: { email: string | null; role: Role
                             label="Password"
                             name="password"
                             type="password"
+                            maxLength={72}
                             autoComplete="new-password"
                             required
                             autoFocus
@@ -42,6 +43,7 @@ export default function Join({ email, role }: { email: string | null; role: Role
                             label="Confirm password"
                             name="password_confirmation"
                             type="password"
+                            maxLength={72}
                             autoComplete="new-password"
                             required
                             error={errors.password_confirmation}

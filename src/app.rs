@@ -111,26 +111,39 @@ fn plain_error_page(response: Response, error: &laravel::Error, request: &Reques
     if request.expects_json() || (status.is_server_error() && laravel::config().app.debug) {
         return response;
     }
-    let Some(message) = error_message(status, error) else {
+    let Some(message) = error_message(status, error, request.path()) else {
         return response;
     };
     let error = json!({ "status": status.as_u16(), "message": message });
 
     // CSRF protection runs before Inertia, so an expired page has no Inertia to render with...
-    match request.inertia() {
+    let mut page = match request.inertia() {
         Some(inertia) => inertia
             .render("Error", props! { error })
             .with_status(status)
             .into_response(),
         None => (status, view("errors.page", data! { error })).into_response(),
+    };
+
+    // The router's `Allow` and the like still apply to the new page...
+    for (name, value) in response.headers() {
+        if !page.headers().contains_key(name) {
+            page.headers_mut().append(name.clone(), value.clone());
+        }
     }
+
+    page
 }
 
-fn error_message(status: StatusCode, error: &laravel::Error) -> Option<&'static str> {
+fn error_message(status: StatusCode, error: &laravel::Error, path: &str) -> Option<&'static str> {
     match status.as_u16() {
         // A denial that gives its own message keeps it...
         403 if matches!(error.to_string().as_str(), "This action is unauthorized." | "Forbidden") => {
             Some(TeamPolicy::ADMINS_ONLY)
+        }
+        // People paste a receiving URL into a browser to check it...
+        405 if path.starts_with("/in/") => {
+            Some("This URL receives webhooks. Send it a POST and it shows up in Unmissed.")
         }
         404 | 405 => Some("This page doesn't exist."),
         419 => Some("This page expired. Reload and try again."),

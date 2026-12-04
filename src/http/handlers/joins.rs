@@ -25,7 +25,10 @@ pub struct Join {
         password.message("Use at least :min characters.")
     )]
     password: Password,
-    #[validate(same(password).message("The two passwords don't match."))]
+    #[validate(
+        required.message("Confirm your password."),
+        same(password).message("The two passwords don't match.")
+    )]
     password_confirmation: Password,
 }
 

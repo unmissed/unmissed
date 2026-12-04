@@ -26,6 +26,7 @@ export default function Setup() {
                             label="Password"
                             name="password"
                             type="password"
+                            maxLength={72}
                             autoComplete="new-password"
                             required
                             hint="At least 8 characters."
@@ -35,6 +36,7 @@ export default function Setup() {
                             label="Confirm password"
                             name="password_confirmation"
                             type="password"
+                            maxLength={72}
                             autoComplete="new-password"
                             required
                             error={errors.password_confirmation}

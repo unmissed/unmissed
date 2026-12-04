@@ -40,6 +40,22 @@ async fn mismatched_passwords_are_flagged_under_confirm_password(app: Applicatio
         .assert_invalid_messages(&[("password_confirmation", "The two passwords don't match.")])
         .assert_valid(&["password"]);
 
+    for blank in ["", "   "] {
+        app.post("/setup")
+            .form([
+                ("email", "admin@example.com"),
+                ("password", "correct-horse"),
+                ("password_confirmation", blank),
+            ])
+            .await
+            .assert_invalid_messages(&[("password_confirmation", "Confirm your password.")]);
+    }
+
+    app.post("/setup")
+        .form([("email", "admin@example.com"), ("password", "correct-horse")])
+        .await
+        .assert_invalid_messages(&[("password_confirmation", "Confirm your password.")]);
+
     app.post("/setup")
         .form([
             ("email", "not-an-email"),
@@ -123,6 +139,14 @@ async fn a_missing_page_says_it_doesnt_exist(app: Application) -> laravel::Resul
         .assert_inertia()
         .equals("error.message", "This page doesn't exist.");
 
+    app.get("/no-such-page")
+        .acting_as(&user)
+        .header("accept", "application/json")
+        .await
+        .assert_not_found()
+        .assert_header_contains("content-type", "application/json")
+        .assert_json_path("message", "Not Found");
+
     Ok(())
 }
 
@@ -157,7 +181,15 @@ async fn opening_a_receiving_url_in_a_browser_says_what_its_for(app: Application
     app.get(format!("/in/{}", source.token))
         .await
         .assert_status(405)
+        .assert_header_contains("allow", "POST")
         .assert_see("This URL receives webhooks. Send it a POST and it shows up in Unmissed.");
+
+    app.get(format!("/in/{}", source.token))
+        .header("accept", "application/json")
+        .await
+        .assert_status(405)
+        .assert_header_contains("allow", "POST")
+        .assert_json_path("message", "Method Not Allowed");
 
     Ok(())
 }

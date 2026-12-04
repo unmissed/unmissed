@@ -21,6 +21,7 @@ export default function Login() {
                             label="Password"
                             name="password"
                             type="password"
+                            maxLength={72}
                             autoComplete="current-password"
                             required
                             error={errors.password}

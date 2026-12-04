@@ -16,5 +16,4 @@ pub fn routes(route: &mut Router) {
         // Checked against Content-Length before the multipart body is kept as bytes...
         .middleware(LimitUploads::megabytes(25))
         .middleware(keep_multipart_bytes);
-    route.get("/in/{source:token}", ingest::show);
 }
