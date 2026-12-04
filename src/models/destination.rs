@@ -27,6 +27,8 @@ pub struct Destination {
     pub filter_values: Option<String>,
     pub rate_limit: Option<i32>,
     pub rate_limit_per: Option<RatePer>,
+    #[serde(skip)]
+    pub alerted_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

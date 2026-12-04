@@ -109,3 +109,11 @@ declare module '@inertiajs/core' {
         };
     }
 }
+
+export type AlertKind = 'email' | 'webhook';
+
+export interface Alert {
+    id: number;
+    kind: AlertKind;
+    target: string;
+}
