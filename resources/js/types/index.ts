@@ -11,6 +11,7 @@ export interface Source {
     dedupe_by: 'content' | 'id' | null;
     dedupe_on: FilterOn | null;
     dedupe_field: string | null;
+    retention_days: number | null;
     created_at: string;
     updated_at: string;
 }

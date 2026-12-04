@@ -37,6 +37,7 @@ pub struct Source {
     pub dedupe_by: Option<DedupeBy>,
     pub dedupe_on: Option<FilterOn>,
     pub dedupe_field: Option<String>,
+    pub retention_days: Option<i32>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

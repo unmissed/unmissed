@@ -33,6 +33,8 @@ pub struct SourceForm {
         max_length(200)
     )]
     pub dedupe_field: Option<String>,
+    #[validate(min_value(7).message("Keep webhooks for at least 7 days, or forever."), max_value(3650))]
+    pub retention_days: Option<i32>,
 }
 
 impl SourceForm {
