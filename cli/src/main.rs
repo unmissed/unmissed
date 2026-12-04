@@ -240,6 +240,8 @@ fn pick(sources: &[Source], wanted: Option<&str>) -> Result<Source, String> {
 fn listen(api: &Api, source: &Source, forward: &str) -> Result<(), String> {
     let stream_agent = stream_agent();
     let forward_agent = forwarding_agent();
+    // Without tz data, or with a bad TZDIR, times fall back to UTC rather than stopping the CLI.
+    let zone = TimeZone::try_system().ok();
     let mut after: Option<i64> = None;
     // A reconnect sends the last few seconds again, in case one committed while disconnected.
     let mut handled: Vec<(i64, Instant)> = Vec::new();
@@ -283,7 +285,10 @@ fn listen(api: &Api, source: &Source, forward: &str) -> Result<(), String> {
                                 // A webhook that committed late has a lower id, and mustn't move
                                 // the resume point back.
                                 after = after.max(Some(webhook.id));
-                                println!("{}", deliver(&forward_agent, forward, &webhook, &LOCAL_RETRY_WAITS));
+                                println!(
+                                    "{}",
+                                    deliver(&forward_agent, forward, &webhook, zone.as_ref(), &LOCAL_RETRY_WAITS)
+                                );
                             }
                             Err(error) => eprintln!("Skipped a webhook the CLI couldn't read: {error}"),
                         },
@@ -333,12 +338,17 @@ fn skipped(headers: &[(String, String)]) -> Vec<String> {
         .collect()
 }
 
-/// The time of day a webhook arrived, in `zone`. The server sends UTC, which rarely matches the
-/// clock of whoever is watching; an unreadable time is shown as it came.
-fn arrived_at(created_at: &str, zone: TimeZone) -> String {
-    match created_at.parse::<Timestamp>() {
-        Ok(at) => at.to_zoned_datetime(zone).strftime("%H:%M:%S").to_string(),
-        Err(_) => created_at.to_owned(),
+/// The time of day a webhook arrived, in the local `zone`. The server sends UTC, which rarely
+/// matches the clock of whoever is watching, so it's labelled when there's no local zone to use.
+/// An unreadable time is shown as it came.
+fn arrived_at(created_at: &str, zone: Option<&TimeZone>) -> String {
+    let Ok(at) = created_at.parse::<Timestamp>() else {
+        return created_at.to_owned();
+    };
+
+    match zone {
+        Some(zone) => at.to_zoned_datetime(zone.clone()).strftime("%H:%M:%S").to_string(),
+        None => format!("{} UTC", at.strftime("%H:%M:%S")),
     }
 }
 
@@ -347,8 +357,8 @@ fn arrived_at(created_at: &str, zone: TimeZone) -> String {
 /// When the app refuses the connection the webhook never arrived, so it's tried again after each
 /// of `waits`. Any answer, even a 500, is the app's and is shown once: sending it again would only
 /// repeat the bug being debugged. A timeout isn't retried either, since the app may have it.
-fn deliver(agent: &Agent, forward: &str, webhook: &Webhook, waits: &[Duration]) -> String {
-    let time = arrived_at(&webhook.created_at, TimeZone::system());
+fn deliver(agent: &Agent, forward: &str, webhook: &Webhook, zone: Option<&TimeZone>, waits: &[Duration]) -> String {
+    let time = arrived_at(&webhook.created_at, zone);
     let label = format!("{time}  {} #{}", webhook.method, webhook.id);
 
     if let Some(rejection) = &webhook.rejection {
@@ -479,9 +489,16 @@ mod tests {
         let india = TimeZone::fixed(Offset::from_seconds(5 * 3600 + 30 * 60).unwrap());
         let new_york = TimeZone::fixed(Offset::constant(-5));
 
-        assert_eq!(arrived_at("2026-12-04T12:03:11Z", india), "17:33:11");
-        assert_eq!(arrived_at("2026-12-04T02:03:11.482913Z", new_york), "21:03:11");
-        assert_eq!(arrived_at("yesterday", TimeZone::UTC), "yesterday");
+        assert_eq!(arrived_at("2026-12-04T12:03:11Z", Some(&india)), "17:33:11");
+        assert_eq!(arrived_at("2026-12-04T02:03:11.482913Z", Some(&new_york)), "21:03:11");
+        assert_eq!(arrived_at("yesterday", Some(&TimeZone::UTC)), "yesterday");
+    }
+
+    #[test]
+    fn labels_the_time_utc_when_the_local_time_zone_is_unknown() {
+        assert_eq!(arrived_at("2026-12-04T12:03:11Z", None), "12:03:11 UTC");
+        assert_eq!(arrived_at("2026-12-04T23:59:59.9Z", None), "23:59:59 UTC");
+        assert_eq!(arrived_at("yesterday", None), "yesterday");
     }
 
     #[test]
@@ -504,8 +521,10 @@ mod tests {
             &forwarding_agent(),
             &format!("http://127.0.0.1:{port}/"),
             &webhook(),
+            Some(&TimeZone::UTC),
             &NO_WAIT,
         );
+        assert!(line.starts_with("12:03:11  POST #7"), "{line}");
         assert!(line.ends_with("gave up after 2 retries"), "{line}");
     }
 
@@ -530,11 +549,13 @@ mod tests {
             &forwarding_agent(),
             &format!("http://127.0.0.1:{port}/"),
             &webhook(),
+            None,
             &NO_WAIT,
         );
         let request = server.join().unwrap();
 
         // Only one request was taken, so a retry would have ended in "gave up".
+        assert!(line.starts_with("12:03:11 UTC  POST #7"), "{line}");
         assert!(line.contains("→ 500"), "{line}");
         assert!(request.contains("x-kept: 1"));
         assert!(!request.contains("x-hop"));
