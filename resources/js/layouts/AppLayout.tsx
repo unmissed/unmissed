@@ -1,10 +1,12 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 import Toaster from '@/components/Toaster';
+import UserMenu from '@/components/UserMenu';
 import logo from '../../images/unmissed-logo-on-dark.svg';
 
 export default function AppLayout({ title, children }: { title: string; children: ReactNode }) {
-    const { auth } = usePage().props;
+    const { props, url } = usePage();
+    const { auth } = props;
 
     return (
         <div className="min-h-screen">
@@ -31,38 +33,13 @@ export default function AppLayout({ title, children }: { title: string; children
                             </Link>
                         )}
                         <Link
-                            href="/team"
-                            className="rounded-md px-3 py-1.5 font-medium text-paper/80 hover:bg-white/10 hover:text-paper focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-paper"
-                        >
-                            Team
-                        </Link>
-                        <Link
                             href="/tokens"
                             className="rounded-md px-3 py-1.5 font-medium text-paper/80 hover:bg-white/10 hover:text-paper focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-paper"
                         >
                             CLI
                         </Link>
                     </nav>
-                    {auth.user && (
-                        <div className="flex min-w-0 items-center gap-1 text-sm">
-                            <Link
-                                href="/password/edit"
-                                title="Change your password"
-                                className="min-w-0 truncate rounded-md px-3 py-1.5 text-paper/50 hover:bg-white/10 hover:text-paper"
-                            >
-                                <span className="hidden sm:inline">{auth.user.email}</span>
-                                <span className="sm:hidden">Password</span>
-                            </Link>
-                            <Link
-                                href="/logout"
-                                method="delete"
-                                as="button"
-                                className="shrink-0 rounded-md px-3 py-1.5 font-medium text-paper/80 hover:bg-white/10 hover:text-paper"
-                            >
-                                Log out
-                            </Link>
-                        </div>
-                    )}
+                    {auth.user && <UserMenu email={auth.user.email} url={url} />}
                 </div>
             </header>
 
