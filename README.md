@@ -132,7 +132,7 @@ OTEL_EXPORTER_OTLP_ENDPOINT=https://otel.example.com:4318
 
 A hosted collector that needs a key takes it in `OTEL_EXPORTER_OTLP_HEADERS`, such as `x-honeycomb-team=your-key`. `OTEL_SERVICE_NAME` defaults to `unmissed`. Inside Docker, `localhost` is the container itself: for a collector on the same machine, use `http://host.docker.internal:4318` on Docker Desktop, or the machine's own address on Linux.
 
-Receiving URLs and destination URLs never leave in a trace. Source tokens show as `/in/REDACTED`, and other URLs keep only their host. If a sender includes a `traceparent`, the delivery joins its trace, so you can follow a webhook from the sender, through Unmissed, to your app. Tracing is off until an endpoint is set.
+Receiving URLs and destination URLs never leave in a trace, or in a log line on stderr without a TTY, which is how Docker Compose runs Unmissed. Source tokens show as `/in/REDACTED`, and other URLs keep only their host. If a sender includes a `traceparent`, the delivery joins its trace, so you can follow a webhook from the sender, through Unmissed, to your app. Tracing is off until an endpoint is set.
 
 ### Coming from Hookdeck
 
