@@ -2,7 +2,7 @@ use laravel::db;
 use laravel::model::{create, update};
 
 use crate::actions::signatures;
-use crate::models::{Delivery, DeliveryStatus, Source, Webhook};
+use crate::models::{Delivery, DeliveryStatus, Destination, Source, Webhook};
 
 pub async fn receive(
     source: &Source,
@@ -18,6 +18,7 @@ pub async fn receive(
         .map(|(_, value)| value.clone());
     let size = body.len() as i64;
     let headers = serde_json::to_value(&headers)?;
+    let destinations = source.destinations().await?;
 
     db::transaction(async |_| {
         let webhook = create!(Webhook {
@@ -32,12 +33,15 @@ pub async fn receive(
         .await?;
 
         if webhook.rejection.is_none() {
-            create!(Delivery {
-                webhook_id: webhook.id,
-                status: DeliveryStatus::Pending,
-                next_attempt_at: laravel::now(),
-            })
-            .await?;
+            for destination in &destinations {
+                create!(Delivery {
+                    webhook_id: webhook.id,
+                    destination_id: destination.id,
+                    status: DeliveryStatus::Pending,
+                    next_attempt_at: laravel::now(),
+                })
+                .await?;
+            }
         }
 
         Ok(webhook)
@@ -45,27 +49,31 @@ pub async fn receive(
     .await
 }
 
-pub async fn resend(webhook: &Webhook) -> laravel::Result<()> {
-    let active = Delivery::query()
-        .filter(Delivery::webhook_id.eq(webhook.id))
-        .filter(Delivery::status.is_in([DeliveryStatus::Pending, DeliveryStatus::Retrying]))
-        .first()
-        .await?;
+pub async fn resend(webhook: &Webhook, destinations: &[Destination]) -> laravel::Result<()> {
+    for destination in destinations {
+        let active = Delivery::query()
+            .filter(Delivery::webhook_id.eq(webhook.id))
+            .filter(Delivery::destination_id.eq(destination.id))
+            .filter(Delivery::status.is_in([DeliveryStatus::Pending, DeliveryStatus::Retrying]))
+            .first()
+            .await?;
 
-    match active {
-        Some(mut delivery) => {
-            update!(delivery {
-                next_attempt_at: laravel::now()
-            })
-            .await?;
-        }
-        None => {
-            create!(Delivery {
-                webhook_id: webhook.id,
-                status: DeliveryStatus::Pending,
-                next_attempt_at: laravel::now(),
-            })
-            .await?;
+        match active {
+            Some(mut delivery) => {
+                update!(delivery {
+                    next_attempt_at: laravel::now()
+                })
+                .await?;
+            }
+            None => {
+                create!(Delivery {
+                    webhook_id: webhook.id,
+                    destination_id: destination.id,
+                    status: DeliveryStatus::Pending,
+                    next_attempt_at: laravel::now(),
+                })
+                .await?;
+            }
         }
     }
 

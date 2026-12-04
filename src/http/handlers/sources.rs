@@ -6,16 +6,19 @@ use laravel::time::Timestamp;
 use laravel::validation::invalid;
 use serde::Serialize;
 
+pub mod destinations;
+
 use crate::http::handlers::ingest;
-use crate::models::{DeliveryStatus, SignatureScheme, Source};
+use crate::models::{DeliveryStatus, Destination, SignatureScheme, Source};
 
 #[laravel::input(fills = Source)]
 #[validate(authenticated)]
 pub struct SourceForm {
     #[validate(required, max_length(255))]
     pub name: String,
-    #[validate(required, url, max_length(2048))]
-    pub forward_url: String,
+    #[fill(skip)]
+    #[validate(url, max_length(2048))]
+    pub forward_url: Option<String>,
     pub signature_scheme: Option<SignatureScheme>,
     #[fill(skip)]
     #[validate(max_length(1000))]
@@ -48,6 +51,7 @@ struct SourceSummary {
     #[serde(flatten)]
     source: Source,
     receiving_url: String,
+    destinations: Vec<String>,
     webhooks_count: i64,
     last_received_at: Option<Timestamp>,
 }
@@ -68,7 +72,9 @@ struct EventRow {
     created_at: Timestamp,
     rejection: Option<String>,
     status: Option<DeliveryStatus>,
-    attempts_count: Option<i32>,
+    destinations_count: i64,
+    delivered_count: i64,
+    attempts_count: Option<i64>,
     next_attempt_at: Option<Timestamp>,
     last_status_code: Option<i32>,
 }
@@ -78,6 +84,7 @@ const EVENTS_PER_PAGE: i64 = 50;
 #[laravel::auth::page(home)]
 pub async fn index() -> laravel::Result<Page> {
     let sources = Source::query().order_by(Source::name).get().await?;
+    let destinations = Destination::query().order_by(Destination::id).get().await?;
     let stats = db::query!(
         "SELECT source_id, COUNT(*) AS webhooks_count, MAX(created_at) AS last_received_at
          FROM webhooks GROUP BY source_id"
@@ -92,6 +99,11 @@ pub async fn index() -> laravel::Result<Page> {
 
             Ok(SourceSummary {
                 receiving_url: route!(ingest::store, &source)?,
+                destinations: destinations
+                    .iter()
+                    .filter(|destination| destination.source_id == source.id)
+                    .map(|destination| destination.url.clone())
+                    .collect(),
                 webhooks_count: stats.map_or(0, |stats| stats.webhooks_count),
                 last_received_at: stats.and_then(|stats| stats.last_received_at),
                 source,
@@ -108,11 +120,25 @@ pub async fn create() -> Page {
 
 pub async fn store(Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> {
     let signing_secret = form.signing_secret(None)?;
+    let Some(url) = form.forward_url.clone() else {
+        invalid!(forward_url => "Enter where to forward webhooks.");
+    };
 
-    let source = create!(Source {
-        token: Source::new_token(),
-        signing_secret: signing_secret,
-        ..form
+    let source = db::transaction(async |_| {
+        let source = create!(Source {
+            token: Source::new_token(),
+            signing_secret: signing_secret.clone(),
+            ..&form
+        })
+        .await?;
+
+        create!(Destination {
+            source_id: source.id,
+            url: url.clone(),
+        })
+        .await?;
+
+        Ok(source)
     })
     .await?;
 
@@ -125,14 +151,25 @@ pub async fn show(source: Source, Query(filters): Query<EventFilters>) -> larave
     let before = filters.before.unwrap_or(i64::MAX);
     let limit = EVENTS_PER_PAGE + 1;
 
+    // The worst outcome across destinations leads, so one failing destination is never hidden...
     let mut events = db::query!(
         "SELECT w.id, w.method, w.size, w.content_type, w.created_at, w.rejection,
-                d.status, d.attempts_count, d.next_attempt_at, d.last_status_code
+                d.status, d.destinations_count, d.delivered_count, d.attempts_count,
+                d.next_attempt_at, d.last_status_code
          FROM webhooks w
-         LEFT JOIN LATERAL (
-             SELECT status, attempts_count, next_attempt_at, last_status_code
-             FROM deliveries WHERE webhook_id = w.id ORDER BY id DESC LIMIT 1
-         ) d ON true
+         CROSS JOIN LATERAL (
+             SELECT (array_agg(status ORDER BY CASE status WHEN 'failed' THEN 0 WHEN 'retrying' THEN 1 WHEN 'pending' THEN 2 ELSE 3 END))[1] AS status,
+                    COUNT(*) AS destinations_count,
+                    COUNT(*) FILTER (WHERE status = 'delivered') AS delivered_count,
+                    SUM(attempts_count)::bigint AS attempts_count,
+                    MIN(next_attempt_at) FILTER (WHERE status = 'retrying') AS next_attempt_at,
+                    (array_agg(last_status_code ORDER BY CASE status WHEN 'failed' THEN 0 WHEN 'retrying' THEN 1 WHEN 'pending' THEN 2 ELSE 3 END))[1] AS last_status_code
+             FROM (
+                 SELECT DISTINCT ON (destination_id) *
+                 FROM deliveries WHERE webhook_id = w.id
+                 ORDER BY destination_id, id DESC
+             ) latest
+         ) d
          WHERE w.source_id = {source.id} AND w.id < {before}
          ORDER BY w.id DESC
          LIMIT {limit}"
@@ -148,10 +185,11 @@ pub async fn show(source: Source, Query(filters): Query<EventFilters>) -> larave
     };
 
     let receiving_url = route!(ingest::store, &source)?;
+    let destinations = source.destinations().await?;
 
     Ok(inertia::render(
         "Sources/Show",
-        props! { source, receiving_url, events, older, paged => filters.before.is_some() },
+        props! { source, receiving_url, destinations, events, older, paged => filters.before.is_some() },
     ))
 }
 
@@ -159,10 +197,11 @@ pub async fn edit(source: Source) -> laravel::Result<Page> {
     let receiving_url = route!(ingest::store, &source)?;
 
     let has_signing_secret = source.signing_secret.is_some();
+    let destinations = source.destinations().await?;
 
     Ok(inertia::render(
         "Sources/Edit",
-        props! { source, receiving_url, has_signing_secret },
+        props! { source, receiving_url, has_signing_secret, destinations },
     ))
 }
 

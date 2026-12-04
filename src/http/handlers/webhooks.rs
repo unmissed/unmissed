@@ -10,14 +10,17 @@ const MAX_SHOWN_BODY: usize = 1024 * 1024;
 struct DeliveryWithAttempts {
     #[serde(flatten)]
     delivery: Delivery,
+    url: Option<String>,
     attempts: Vec<DeliveryAttempt>,
 }
 
 pub async fn show(webhook: Webhook) -> laravel::Result<Page> {
     let source = Source::find_or_fail(webhook.source_id).await?;
+    let destinations = source.destinations().await?;
 
     let deliveries = Delivery::query()
         .filter(Delivery::webhook_id.eq(webhook.id))
+        .order_by(Delivery::destination_id)
         .order_by(Delivery::id.desc())
         .get()
         .await?;
@@ -37,6 +40,10 @@ pub async fn show(webhook: Webhook) -> laravel::Result<Page> {
             attempts = rest;
 
             DeliveryWithAttempts {
+                url: destinations
+                    .iter()
+                    .find(|destination| destination.id == delivery.destination_id)
+                    .map(|destination| destination.url.clone()),
                 delivery,
                 attempts: mine,
             }
@@ -51,6 +58,6 @@ pub async fn show(webhook: Webhook) -> laravel::Result<Page> {
 
     Ok(inertia::render(
         "Webhooks/Show",
-        props! { webhook, source, headers, body, body_truncated, deliveries },
+        props! { webhook, source, destinations, headers, body, body_truncated, deliveries },
     ))
 }

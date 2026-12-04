@@ -49,12 +49,15 @@ async fn a_forward_url_must_be_http(app: Application) -> laravel::Result<()> {
 #[laravel::test]
 async fn sources_can_be_edited_and_deleted(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let source = Source::factory().create().await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
     webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
 
     app.put(format!("/sources/{}", source.id))
         .acting_as(&user)
-        .form([("name", "Renamed"), ("forward_url", "https://app.test/new")])
+        .form([("name", "Renamed")])
         .await
         .assert_redirect();
     app.assert_database_has(
@@ -76,8 +79,14 @@ async fn sources_can_be_edited_and_deleted(app: Application) -> laravel::Result<
 #[laravel::test]
 async fn a_source_lists_its_webhooks_with_their_status(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let source = Source::factory().create().await?;
-    let other = Source::factory().create().await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    let other = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
     let webhook = webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
     webhooks::receive(&other, "POST", vec![], b"{}".to_vec()).await?;
 
@@ -101,7 +110,10 @@ async fn a_source_lists_its_webhooks_with_their_status(app: Application) -> lara
 #[laravel::test]
 async fn a_webhook_shows_its_headers_body_and_attempts(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let source = Source::factory().create().await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
     let webhook = webhooks::receive(
         &source,
         "POST",
@@ -126,7 +138,10 @@ async fn a_webhook_shows_its_headers_body_and_attempts(app: Application) -> lara
 #[laravel::test]
 async fn the_resend_button_queues_the_webhook_again(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let source = Source::factory().create().await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
     let webhook: Webhook = webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
     let mut delivery = Delivery::first_where(Delivery::webhook_id.eq(webhook.id))
         .await?
@@ -144,6 +159,137 @@ async fn the_resend_button_queues_the_webhook_again(app: Application) -> laravel
     app.assert_database_count("deliveries", 2).await;
     app.assert_database_has("deliveries", json!({ "webhook_id": webhook.id, "status": "pending" }))
         .await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn creating_a_source_adds_its_first_destination(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    app.post("/sources")
+        .acting_as(&user)
+        .form([("name", "Stripe")])
+        .await
+        .assert_invalid(&["forward_url"]);
+    app.assert_database_empty("sources").await;
+
+    app.post("/sources")
+        .acting_as(&user)
+        .form([("name", "Stripe"), ("forward_url", "https://app.test/stripe")])
+        .await
+        .assert_redirect();
+
+    let source = Source::first_where(Source::name.eq("Stripe")).await?.unwrap();
+    let destinations = source.destinations().await?;
+    assert_eq!(destinations.len(), 1);
+    assert_eq!(destinations[0].url, "https://app.test/stripe");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn destinations_can_be_added_edited_and_removed(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+
+    app.post(format!("/sources/{}/destinations", source.id))
+        .acting_as(&user)
+        .form([("url", "not a url"), ("_form", "new-destination")])
+        .await
+        .assert_invalid_in("new-destination", &["url"]);
+
+    app.post(format!("/sources/{}/destinations", source.id))
+        .acting_as(&user)
+        .form([("url", "https://analytics.test/hook")])
+        .await
+        .assert_redirect();
+
+    let destinations = source.destinations().await?;
+    assert_eq!(destinations.len(), 2);
+    let added = &destinations[1];
+
+    app.put(format!("/destinations/{}", added.id))
+        .acting_as(&user)
+        .form([("url", "https://analytics.test/v2")])
+        .await
+        .assert_redirect();
+    app.assert_database_has(
+        "destinations",
+        json!({ "id": added.id, "url": "https://analytics.test/v2" }),
+    )
+    .await;
+
+    app.delete(format!("/destinations/{}", added.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+    app.delete(format!("/destinations/{}", destinations[0].id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+    app.assert_database_count("destinations", 1).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_webhook_goes_to_every_destination_and_can_be_resent_to_one(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    app.post(format!("/sources/{}/destinations", source.id))
+        .acting_as(&user)
+        .form([("url", "https://analytics.test/hook")])
+        .await
+        .assert_redirect();
+    let destinations = source.destinations().await?;
+    let webhook = webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
+
+    for mut delivery in Delivery::query()
+        .filter(Delivery::webhook_id.eq(webhook.id))
+        .get()
+        .await?
+    {
+        let status = if delivery.destination_id == destinations[0].id {
+            app::models::DeliveryStatus::Delivered
+        } else {
+            app::models::DeliveryStatus::Failed
+        };
+        laravel::model::update!(delivery { status: status }).await?;
+    }
+
+    app.get(format!("/sources/{}", source.id))
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .first("events", |event| {
+            event
+                .equals("status", "failed")
+                .equals("destinations_count", 2)
+                .equals("delivered_count", 1)
+                .etc()
+        });
+
+    app.post(format!("/webhooks/{}/resends", webhook.id))
+        .acting_as(&user)
+        .form([("destination_id", destinations[1].id.to_string())])
+        .await
+        .assert_redirect();
+
+    let resent = Delivery::query()
+        .filter(Delivery::webhook_id.eq(webhook.id))
+        .order_by(Delivery::id.desc())
+        .first()
+        .await?
+        .unwrap();
+    assert_eq!(resent.destination_id, destinations[1].id);
+    app.assert_database_count("deliveries", 3).await;
 
     Ok(())
 }

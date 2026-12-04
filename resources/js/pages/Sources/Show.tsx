@@ -2,17 +2,18 @@ import { Link, usePoll } from '@inertiajs/react';
 import { buttonClass, Card, CopyField, PageHeader, StatusBadge } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { bytes, dateTime, timeAgo } from '@/lib/format';
-import type { EventRow, Source } from '@/types';
+import type { Destination, EventRow, Source } from '@/types';
 
 interface Props {
     source: Source;
     receiving_url: string;
+    destinations: Destination[];
     events: EventRow[];
     older: number | null;
     paged: boolean;
 }
 
-export default function Show({ source, receiving_url, events, older, paged }: Props) {
+export default function Show({ source, receiving_url, destinations, events, older, paged }: Props) {
     usePoll(3000, { only: ['events', 'older'] });
 
     return (
@@ -39,12 +40,13 @@ export default function Show({ source, receiving_url, events, older, paged }: Pr
                 </div>
                 <div className="min-w-0">
                     <div className="text-xs font-semibold tracking-wide text-ink/55 uppercase">Forwards to</div>
-                    <div
-                        className="mt-1.5 truncate rounded-lg px-1 py-2 font-mono text-[13px]"
-                        title={source.forward_url}
-                    >
-                        {source.forward_url}
-                    </div>
+                    <ul className="mt-1.5 space-y-1 px-1 py-2">
+                        {destinations.map((destination) => (
+                            <li key={destination.id} className="truncate font-mono text-[13px]" title={destination.url}>
+                                {destination.url}
+                            </li>
+                        ))}
+                    </ul>
                 </div>
             </Card>
 
@@ -88,7 +90,13 @@ export default function Show({ source, receiving_url, events, older, paged }: Pr
                                             className="absolute inset-0"
                                             aria-label={`Webhook ${event.id}`}
                                         />
-                                        <StatusBadge status={event.status ?? 'rejected'} />
+                                        {event.status ? (
+                                            <StatusBadge status={event.status} />
+                                        ) : event.rejection ? (
+                                            <StatusBadge status="rejected" />
+                                        ) : (
+                                            <span className="text-xs text-ink/55">Not sent</span>
+                                        )}
                                     </td>
                                     <td className="px-5 py-3 text-ink" title={dateTime(event.created_at)}>
                                         {timeAgo(event.created_at)}
@@ -98,7 +106,16 @@ export default function Show({ source, receiving_url, events, older, paged }: Pr
                                         {event.status === null ? (
                                             <span className="text-ink/50">Not forwarded</span>
                                         ) : (
-                                            event.attempts_count
+                                            <>
+                                                {event.attempts_count}
+                                                {event.destinations_count > 1 && (
+                                                    <span className="text-ink/50">
+                                                        {' '}
+                                                        · {event.delivered_count} of {event.destinations_count}{' '}
+                                                        delivered
+                                                    </span>
+                                                )}
+                                            </>
                                         )}
                                         {event.status === 'retrying' && event.next_attempt_at && (
                                             <span className="text-ink/50">

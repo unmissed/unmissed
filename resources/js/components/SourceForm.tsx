@@ -59,16 +59,17 @@ export default function SourceForm({
                         hint="Who sends these webhooks. Only you see it."
                         error={errors.name}
                     />
-                    <Field
-                        label="Forward to"
-                        name="forward_url"
-                        type="url"
-                        defaultValue={source?.forward_url}
-                        placeholder="https://your-app.com/webhooks/stripe"
-                        required
-                        hint="Your app's webhook endpoint. Every webhook is sent here until your app accepts it."
-                        error={errors.forward_url}
-                    />
+                    {!source && (
+                        <Field
+                            label="Forward to"
+                            name="forward_url"
+                            type="url"
+                            placeholder="https://your-app.com/webhooks/stripe"
+                            required
+                            hint="Your app's webhook endpoint. Every webhook is sent here until your app accepts it. You can add more destinations later."
+                            error={errors.forward_url}
+                        />
+                    )}
 
                     <label className="block">
                         <span className="text-sm font-semibold text-ink">Check signatures</span>

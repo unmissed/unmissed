@@ -3,7 +3,10 @@ use laravel::testing::prelude::*;
 
 #[laravel::test]
 async fn a_webhook_is_stored_exactly_as_sent(app: Application) -> laravel::Result<()> {
-    let source = Source::factory().create().await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
     let body = r#"{"type":"invoice.paid",  "amount": 4200}"#;
 
     app.post(format!("/in/{}", source.token))
@@ -34,7 +37,10 @@ async fn a_webhook_is_stored_exactly_as_sent(app: Application) -> laravel::Resul
 
 #[laravel::test]
 async fn put_and_patch_webhooks_are_accepted(app: Application) -> laravel::Result<()> {
-    let source = Source::factory().create().await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
     let url = format!("/in/{}", source.token);
 
     app.put(&url).body("a=1").await.assert_ok();
@@ -54,7 +60,10 @@ async fn an_unknown_token_is_not_found(app: Application) {
 
 #[laravel::test]
 async fn the_receiving_url_needs_no_session_or_csrf_token(app: Application) -> laravel::Result<()> {
-    let source = Source::factory().create().await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
 
     app.post(format!("/in/{}", source.token))
         .header("content-type", "application/x-www-form-urlencoded")

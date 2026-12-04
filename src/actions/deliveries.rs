@@ -7,7 +7,7 @@ use laravel::prelude::*;
 use laravel::task;
 use laravel::time::Timestamp;
 
-use crate::models::{Delivery, DeliveryAttempt, DeliveryStatus, Source, Webhook};
+use crate::models::{Delivery, DeliveryAttempt, DeliveryStatus, Destination, Webhook};
 
 const BACKOFF_SECONDS: [i64; 10] = [10, 30, 60, 300, 900, 1800, 3600, 7200, 14400, 28800];
 const RETRY_WINDOW_HOURS: i64 = 72;
@@ -69,17 +69,17 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
     let Some(webhook) = Webhook::find(delivery.webhook_id).await? else {
         return Ok(());
     };
-    let Some(source) = Source::find(webhook.source_id).await? else {
+    let Some(destination) = Destination::find(delivery.destination_id).await? else {
         return Ok(());
     };
 
     let number = delivery.attempts_count + 1;
-    let outcome = send(&webhook, &source.forward_url, number).await;
+    let outcome = send(&webhook, &destination.url, number).await;
 
     create!(DeliveryAttempt {
         delivery_id: delivery.id,
         number: number,
-        url: &source.forward_url,
+        url: &destination.url,
         status_code: outcome.status_code,
         error: outcome.error.clone(),
         response_body: outcome.response_body.clone(),

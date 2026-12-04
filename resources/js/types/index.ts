@@ -6,15 +6,21 @@ export interface Source {
     id: number;
     name: string;
     token: string;
-    forward_url: string;
     signature_scheme: SignatureScheme | null;
     signature_header: string | null;
     created_at: string;
     updated_at: string;
 }
 
+export interface Destination {
+    id: number;
+    source_id: number;
+    url: string;
+}
+
 export interface SourceSummary extends Source {
     receiving_url: string;
+    destinations: string[];
     webhooks_count: number;
     last_received_at: string | null;
 }
@@ -27,6 +33,8 @@ export interface EventRow {
     created_at: string;
     rejection: string | null;
     status: DeliveryStatus | null;
+    destinations_count: number;
+    delivered_count: number;
     attempts_count: number | null;
     next_attempt_at: string | null;
     last_status_code: number | null;
@@ -55,6 +63,8 @@ export interface DeliveryAttempt {
 
 export interface Delivery {
     id: number;
+    destination_id: number;
+    url: string | null;
     status: DeliveryStatus;
     attempts_count: number;
     next_attempt_at: string;
