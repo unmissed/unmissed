@@ -163,7 +163,7 @@ export default function SourceForm({
                                 aria-label="Event ID is in"
                                 className="rounded-lg border border-ink/20 bg-white px-2 py-2 text-sm text-ink"
                             >
-                                <option value="body">Body field</option>
+                                <option value="body">JSON body field</option>
                                 <option value="header">Header</option>
                             </select>
                             <input

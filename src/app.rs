@@ -1,4 +1,5 @@
 use laravel::foundation::ApplicationBuilder;
+use laravel::http::middleware::SpoofMethods;
 use laravel::{Application, inertia, model};
 
 use crate::http::middleware::HandleInertiaRequests;
@@ -25,6 +26,9 @@ pub fn configure() -> ApplicationBuilder {
             errors.dont_flash(["signing_secret"]);
         })
         .with_middleware(|middleware, _| {
+            // A webhook's method is whatever the sender used. A `_method` field or override header
+            // must never turn a signed POST into a PATCH, and the app's own forms send real methods.
+            middleware.remove::<SpoofMethods>();
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests));
             });

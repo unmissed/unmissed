@@ -103,7 +103,9 @@ async fn a_multipart_webhook_is_checked_and_forwarded_byte_for_byte(app: Applica
         signing_secret: Some("inbound-secret".to_owned()),
     })
     .await?;
-    let body = multipart_body();
+    // A `_method` field must not change the method the sender used...
+    let mut body = b"--xYzZY\r\nContent-Disposition: form-data; name=\"_method\"\r\n\r\nPATCH\r\n".to_vec();
+    body.extend(multipart_body());
     let mut mac = Hmac::<Sha256>::new_from_slice(b"inbound-secret").unwrap();
     mac.update(&body);
     let signature = format!("sha256={}", hex::encode(mac.finalize().into_bytes()));
@@ -117,12 +119,14 @@ async fn a_multipart_webhook_is_checked_and_forwarded_byte_for_byte(app: Applica
 
     let webhook = Webhook::first_where(Webhook::source_id.eq(source.id)).await?.unwrap();
     assert_eq!(webhook.body, body);
+    assert_eq!(webhook.method, "POST");
     assert_eq!(webhook.rejection, None);
     assert_eq!(webhook.content_type.as_deref(), Some(MULTIPART));
 
     deliveries::work(10, 1).await?;
     http.assert_sent(|request| {
         request.url() == "https://app.test/inbound"
+            && request.method() == laravel::http::Method::POST
             && request.body() == body.as_slice()
             && request.has_header("content-type", MULTIPART)
     });
