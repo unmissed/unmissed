@@ -114,13 +114,6 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
     })
     .await?;
 
-    metrics::count(
-        metrics::ATTEMPTS,
-        destination.id,
-        if outcome.is_success() { "success" } else { "failure" },
-    )
-    .await;
-
     if outcome.is_success() {
         update!(delivery {
             status: DeliveryStatus::Delivered,
@@ -131,6 +124,9 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
             last_error: None::<String>,
         })
         .await?;
+
+        // Counted only once the lease is released, so a slow counter can never lead to a resend...
+        metrics::count(metrics::ATTEMPTS, destination.id, "success").await;
 
         if let Err(error) = alerts::delivered(&destination).await {
             tracing::warn!(destination.id = destination.id, %error, "Recovery alert failed");
@@ -157,6 +153,7 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
     })
     .await?;
 
+    metrics::count(metrics::ATTEMPTS, destination.id, "failure").await;
     if gives_up {
         metrics::count(metrics::GAVE_UP, destination.id, "").await;
     }

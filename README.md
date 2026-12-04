@@ -22,7 +22,7 @@
 - **Sent twice? Handled once.** When a sender repeats a webhook, your app gets it only once, so no customer is charged twice.
 - **Debug with real webhooks on your laptop.** `unmissed listen` sends live traffic to your local app, without touching production.
 - **Bring the whole team.** Invite as many teammates as you like, free.
-- **See trouble coming.** Prometheus metrics and OpenTelemetry traces show backlogs and slow destinations before anyone notices.
+- **See trouble coming.** Prometheus metrics show backlogs and failing destinations before anyone notices.
 - **Your data stays yours.** Runs on your server, not someone else's.
 - **Keep history as long as you want.** Forever by default, or let each source clean up after 7, 30 or 90 days.
 - **No per-event bill.** Free to self-host.
@@ -69,7 +69,6 @@ scrape_configs:
 
 You get webhooks received per source (accepted, rejected or duplicate), send attempts and give-ups per destination, how many webhooks are waiting and how old the oldest is, and which destinations are down. Alert on `unmissed_oldest_waiting_seconds` to hear about a backlog before it matters.
 
-For traces of every request and send, set the standard `OTEL_EXPORTER_OTLP_ENDPOINT` (and `OTEL_EXPORTER_OTLP_HEADERS` if your tool needs a key). Anything that speaks OpenTelemetry works: Grafana, Honeycomb, Sentry, Datadog.
 
 ## In your app
 

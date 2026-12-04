@@ -56,9 +56,19 @@ async fn webhooks_received_and_attempts_are_counted(app: Application) -> laravel
             .contains(r#"destination="app.test""#)
     );
     assert!(!rendered.contains("secret"), "destination URLs stay out of labels");
+    assert!(line(r#"destination="app.test",source="Stripe \"live\"",result="success""#).ends_with(" 2"));
     assert!(line(r#"destination="down.test",source="Stripe \"live\"",result="failure""#).ends_with(" 2"));
     assert!(line(&format!(r#"unmissed_deliveries_waiting{{destination_id="{down}""#)).ends_with(" 2"));
     assert!(line(&format!(r#"unmissed_deliveries_waiting{{destination_id="{up}""#)).ends_with(" 0"));
+
+    app.travel(1.hours());
+    let rendered = metrics::render().await?;
+    let oldest = rendered
+        .lines()
+        .find(|line| line.starts_with(&format!(r#"unmissed_oldest_waiting_seconds{{destination_id="{down}""#)))
+        .and_then(|line| line.rsplit(' ').next()?.parse::<i64>().ok())
+        .unwrap_or_default();
+    assert!(oldest > 0, "the backlog's age shows while webhooks wait");
 
     for _ in 0..12 {
         app.travel(8.hours());

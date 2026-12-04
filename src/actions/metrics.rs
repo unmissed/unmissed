@@ -59,10 +59,11 @@ pub async fn render() -> laravel::Result<String> {
     .select_as::<Counter>()
     .await?;
 
+    let now = laravel::now().timestamp();
     let backlogs = db::query!(
         "SELECT dst.id AS destination_id, dst.url, s.name AS source,
                 COUNT(d.id) AS waiting,
-                COALESCE(EXTRACT(EPOCH FROM now() - MIN(d.created_at)), 0)::bigint AS oldest_seconds,
+                COALESCE(EXTRACT(EPOCH FROM {now} - MIN(d.created_at)), 0)::bigint AS oldest_seconds,
                 dst.alerted_at IS NOT NULL AS down
          FROM destinations dst
          JOIN sources s ON s.id = dst.source_id
