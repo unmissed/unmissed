@@ -25,7 +25,7 @@ function UncheckedBanner({ source, admin }: { source: Source; admin: boolean }) 
     return (
         <div
             role="alert"
-            className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-amber/15 px-4 py-3 text-sm text-amber-deep"
+            className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-amber/15 px-4 py-3 text-sm text-amber-ink"
         >
             <p>
                 Signatures aren't checked yet, so a fake webhook would get through.{' '}
