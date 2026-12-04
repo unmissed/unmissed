@@ -9,7 +9,7 @@ interface Props {
 }
 
 export default function Error({ error }: Props) {
-    const signedIn = usePage().props.auth.user !== null;
+    const signedIn = usePage().props.auth?.user != null;
 
     return (
         <div className="flex min-h-screen flex-col items-center justify-center px-6 text-center">

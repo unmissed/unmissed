@@ -30,7 +30,8 @@ pub fn routes(route: &mut Router) {
         route.get("/team", team::index);
         resource!(invites::{store, destroy}).middleware_for(
             [Action::Store],
-            Throttle::per_minute(10).and(Limit::per_day(100)).bucket("invites"),
+            // The day first, so a 429 waits for the limit that's actually blocking.
+            Throttle::per_day(100).and(Limit::per_minute(10)).bucket("invites"),
         );
         resource!(users::{update, destroy});
         route.get("/tokens", tokens::index);

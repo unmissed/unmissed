@@ -52,6 +52,7 @@ Open port 8080 and create your account, then invite your team from the Team page
 | `PORT` | `8080` | The port on your machine. |
 | `BIND_ADDRESS` | `0.0.0.0` | Set `127.0.0.1` to accept connections from this machine only. |
 | `APP_KEY` | Generated | Encrypts sessions. If you leave it empty, one is generated and kept in the `data` volume. |
+| `TRUSTED_PROXIES` | None | The addresses of your HTTPS proxy, comma-separated (`10.0.0.2`, `172.16.0.0/12`). Without it, everyone behind the proxy shares one rate limit. `*` trusts any proxy: only use it with `BIND_ADDRESS=127.0.0.1`, or visitors could fake their address. |
 | `METRICS_TOKEN` | Off | Turns on Prometheus metrics at `/metrics`, for scrapers that send it as a bearer token. |
 
 ### Monitoring

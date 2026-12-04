@@ -45,7 +45,7 @@ pub fn configure() -> ApplicationBuilder {
         .with_errors(|errors, _| {
             errors.dont_flash(["signing_secret"]);
             errors.render(|error: &TooManyAttempts, request, status| {
-                if request.wants_json() {
+                if request.expects_json() {
                     return None;
                 }
                 let message = too_many_attempts(request, error.retry_after().as_millis().div_ceil(1_000).max(1));
@@ -62,6 +62,14 @@ pub fn configure() -> ApplicationBuilder {
             });
         })
         .with_middleware(|middleware, _| {
+            // Behind a proxy every visitor shares its address, so rate limits would too. Trusting it
+            // is opt-in: a trusted proxy's `X-Forwarded-For` decides who the visitor is.
+            let proxies = std::env::var("TRUSTED_PROXIES").unwrap_or_default();
+            if !proxies.trim().is_empty()
+                && let Err(error) = middleware.try_trust_proxies(proxies.split(',').map(str::trim))
+            {
+                eprintln!("TRUSTED_PROXIES is ignored: {error}");
+            }
             // A webhook's method is whatever the sender used. A `_method` field or override header
             // must never turn a signed POST into a PATCH, and the app's own forms send real methods.
             middleware.remove::<SpoofMethods>();
@@ -74,10 +82,12 @@ pub fn configure() -> ApplicationBuilder {
 
 /// What a throttled page says, with the same wait as its `Retry-After` header.
 fn too_many_attempts(request: &Request, seconds: u128) -> String {
-    let wait = if seconds == 1 {
-        "1 second".to_owned()
-    } else {
-        format!("{seconds} seconds")
+    let minutes = seconds.div_ceil(60);
+    let wait = match seconds {
+        1 => "1 second".to_owned(),
+        2..60 => format!("{seconds} seconds"),
+        _ if minutes == 1 => "1 minute".to_owned(),
+        _ => format!("{minutes} minutes"),
     };
 
     if request.route_is(invites::store) {

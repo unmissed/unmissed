@@ -180,3 +180,37 @@ async fn too_many_wrong_passwords_get_the_same_page(app: Application) -> laravel
 
     Ok(())
 }
+
+#[laravel::test]
+async fn an_admin_can_send_a_hundred_invites_a_day(app: Application) -> laravel::Result<()> {
+    let _mail = mail::fake();
+    app.freeze_time();
+    let admin = User::factory().create().await?;
+
+    for n in 0..100 {
+        invite(&app, &admin, &format!("teammate{n}@example.com"))
+            .await
+            .assert_redirect_to("/team");
+        app.travel(6.seconds());
+    }
+
+    // The wait is the day's, not the minute's, so trying again then works.
+    let refused = invite(&app, &admin, "one-too-many@example.com").await;
+    refused
+        .assert_status(429)
+        .assert_inertia()
+        .satisfies("error", |error: serde_json::Value| {
+            error["message"]
+                .as_str()
+                .is_some_and(|message| message.ends_with("minutes."))
+        });
+    let wait: u64 = refused.header("retry-after").unwrap().parse()?;
+    assert!(wait > 60, "{wait}");
+
+    app.travel((wait as i64).seconds());
+    invite(&app, &admin, "one-too-many@example.com")
+        .await
+        .assert_redirect_to("/team");
+
+    Ok(())
+}
