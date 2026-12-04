@@ -1,4 +1,5 @@
 import { Deferred, Link, router, usePage, usePoll } from '@inertiajs/react';
+import { cn } from 'cn';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { retentionLabel, senderName } from '@/components/SourceForm';
 import { Button, buttonClass, Card, CopyField, PageHeader, StatusBadge } from '@/components/ui';
@@ -134,7 +135,7 @@ function FilterBar({ source, filters, children }: { source: Source; filters: Eve
                 onChange={(event) => setQ(event.target.value)}
                 placeholder="Search body, headers or #number"
                 aria-label="Search webhooks"
-                className={`${selectClass} min-w-0 flex-1 basis-56 px-3`}
+                className={cn(selectClass, 'min-w-0 flex-1 basis-56 px-3')}
             />
             <select
                 value={filters.status ?? ''}
@@ -258,7 +259,7 @@ export default function Show({
                 <Card className="mt-4 px-6 py-12 text-center">
                     <h3 className="font-bold text-ink">No webhooks match</h3>
                     <p className="mt-2 text-sm text-ink/65">Try different filters.</p>
-                    <Link href={`/sources/${source.id}`} className={`${buttonClass('secondary')} mt-4`}>
+                    <Link href={`/sources/${source.id}`} className={cn(buttonClass('secondary'), 'mt-4')}>
                         Clear filters
                     </Link>
                 </Card>

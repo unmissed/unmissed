@@ -1,4 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
+import { cn } from 'cn';
 import { buttonClass, Card, CopyField, PageHeader } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { timeAgo } from '@/lib/format';
@@ -42,8 +43,8 @@ function HealthBadge({ source, health }: { source: SourceSummary; health: Source
     const { label, tone, query } = describe(health);
 
     return (
-        <Link href={`/sources/${source.id}${query}`} className={`${chipClass} ${tones[tone].className}`}>
-            <span className={`size-1.5 rounded-full ${tones[tone].dot}`} />
+        <Link href={`/sources/${source.id}${query}`} className={cn(chipClass, tones[tone].className)}>
+            <span className={cn('size-1.5 rounded-full', tones[tone].dot)} />
             {label}
         </Link>
     );
@@ -72,7 +73,7 @@ export default function Index({ sources }: { sources: SourceSummary[] }) {
                                 Add a source for each service that sends you webhooks. You get a URL to give that
                                 service, and Unmissed passes every webhook on to your app.
                             </p>
-                            <Link href="/sources/create" className={`${buttonClass()} mt-6`}>
+                            <Link href="/sources/create" className={cn(buttonClass(), 'mt-6')}>
                                 New source
                             </Link>
                         </>
@@ -104,7 +105,7 @@ export default function Index({ sources }: { sources: SourceSummary[] }) {
                                         <div className="mt-2 flex flex-wrap gap-2">
                                             {source.health && <HealthBadge source={source} health={source.health} />}
                                             {source.signatures_unchecked && (
-                                                <span className={`${chipClass} bg-amber/15 text-amber-ink`}>
+                                                <span className={cn(chipClass, 'bg-amber/15 text-amber-ink')}>
                                                     Signatures not checked
                                                 </span>
                                             )}
@@ -129,7 +130,7 @@ export default function Index({ sources }: { sources: SourceSummary[] }) {
                                 </div>
                                 <Link
                                     href={`/sources/${source.id}`}
-                                    className={`${buttonClass('secondary')} w-full sm:w-auto`}
+                                    className={cn(buttonClass('secondary'), 'w-full sm:w-auto')}
                                 >
                                     View webhooks
                                 </Link>

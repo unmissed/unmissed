@@ -1,4 +1,5 @@
 import { Form, Link, usePage, usePoll } from '@inertiajs/react';
+import { cn } from 'cn';
 import { LocalhostAttemptHint } from '@/components/LocalhostHint';
 import { Button, Card, PageHeader, StatusBadge } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
@@ -271,7 +272,7 @@ function Stat({ label, value, title, mono }: { label: string; value: string; tit
         <div className="min-w-0 bg-white px-4 py-3">
             <dt className="text-xs font-semibold tracking-wide text-ink/55 uppercase">{label}</dt>
             <dd
-                className={`mt-1 truncate text-sm text-ink ${mono ? 'font-mono' : 'font-semibold'}`}
+                className={cn('mt-1 truncate text-sm text-ink', mono ? 'font-mono' : 'font-semibold')}
                 title={title ?? value}
             >
                 {value}
@@ -304,7 +305,7 @@ function Attempt({ attempt }: { attempt: DeliveryAttempt }) {
             <details>
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-3">
                     <span className="flex min-w-0 items-center gap-2">
-                        <span className={`size-1.5 shrink-0 rounded-full ${ok ? 'bg-kingfisher' : 'bg-red-600'}`} />
+                        <span className={cn('size-1.5 shrink-0 rounded-full', ok ? 'bg-kingfisher' : 'bg-red-600')} />
                         <span className="font-semibold text-ink">Attempt {attempt.number}</span>
                         <span className="truncate font-mono text-ink/70">
                             {attempt.status_code !== null ? `HTTP ${attempt.status_code}` : 'No response'}

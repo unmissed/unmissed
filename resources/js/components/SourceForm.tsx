@@ -1,4 +1,5 @@
 import { Form } from '@inertiajs/react';
+import { cn } from 'cn';
 import { useRef, useState } from 'react';
 import { LocalhostHint } from '@/components/LocalhostHint';
 import { Button, Field } from '@/components/ui';
@@ -231,7 +232,7 @@ export default function SourceForm({
                                 value={retention}
                                 onChange={(event) => setRetention(event.target.value)}
                                 aria-label="Keep webhooks"
-                                className={`${controlClass} block min-w-0 flex-1`}
+                                className={cn(controlClass, 'block min-w-0 flex-1')}
                             >
                                 <option value="">Forever</option>
                                 {RETENTION_DAYS.map((days) => (
@@ -250,7 +251,7 @@ export default function SourceForm({
                                     max={3650}
                                     required
                                     aria-label="Days to keep webhooks"
-                                    className={`${controlClass} block w-28`}
+                                    className={cn(controlClass, 'block w-28')}
                                 />
                             )}
                         </div>
