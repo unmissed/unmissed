@@ -1,11 +1,13 @@
-import { Form, router } from '@inertiajs/react';
+import { Form, Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 import { Button, Card, PageHeader } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
-import type { Alert, AlertKind } from '@/types';
+import { dateTime } from '@/lib/format';
+import type { Alert, AlertKind, Outage } from '@/types';
 
 interface Props {
     alerts: Alert[];
+    outages: Outage[];
     email_ready: boolean;
 }
 
@@ -14,7 +16,7 @@ const placeholders: Record<AlertKind, string> = {
     webhook: 'https://hooks.slack.com/services/…',
 };
 
-export default function Index({ alerts, email_ready }: Props) {
+export default function Index({ alerts, outages, email_ready }: Props) {
     const [kind, setKind] = useState<AlertKind>('email');
 
     function remove(alert: Alert) {
@@ -31,7 +33,9 @@ export default function Index({ alerts, email_ready }: Props) {
                 are held and retried either way.
             </p>
 
-            <Card className="mt-6 max-w-2xl p-6">
+            <RightNow outages={outages} />
+
+            <Card className="mt-4 max-w-2xl p-6">
                 {alerts.length > 0 && (
                     <ul className="mb-5 divide-y divide-ink/8 border-b border-ink/10 pb-1">
                         {alerts.map((alert) => (
@@ -106,4 +110,36 @@ export default function Index({ alerts, email_ready }: Props) {
             </Card>
         </AppLayout>
     );
+}
+
+function RightNow({ outages }: { outages: Outage[] }) {
+    return (
+        <Card className="mt-6 max-w-2xl p-6">
+            <h2 className="text-sm font-semibold text-ink">Right now</h2>
+            {outages.length === 0 ? (
+                <p className="mt-2 flex items-center gap-2 text-sm text-ink/70">
+                    <span className="size-2 shrink-0 rounded-full bg-kingfisher" aria-hidden />
+                    All your apps are accepting webhooks.
+                </p>
+            ) : (
+                <ul className="mt-2 space-y-2">
+                    {outages.map((outage) => (
+                        <li key={`${outage.source_id}-${outage.host}-${outage.since}`} className="flex gap-2 text-sm">
+                            <span className="mt-1.5 size-2 shrink-0 rounded-full bg-amber" aria-hidden />
+                            <Link href={`/sources/${outage.source_id}`} className="text-ink hover:underline">
+                                {outageLine(outage)}
+                            </Link>
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </Card>
+    );
+}
+
+function outageLine({ host, since, waiting, source_name }: Outage): string {
+    const webhooks = waiting === 1 ? '1 webhook' : `${waiting} webhooks`;
+    const are = waiting === 1 ? 'is' : 'are';
+
+    return `${host} has been down since ${dateTime(since)}. ${webhooks} from ${source_name} ${are} waiting.`;
 }

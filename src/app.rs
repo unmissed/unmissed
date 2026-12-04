@@ -1,4 +1,5 @@
 use laravel::foundation::ApplicationBuilder;
+use laravel::http::client::Client;
 use laravel::http::middleware::SpoofMethods;
 use laravel::inertia::props;
 use laravel::prelude::*;
@@ -24,6 +25,8 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_services(|services| {
             services.instance(PendingCounts::default());
+            // Apps and alert URLs see Unmissed calling, unless a sender's own User-Agent is forwarded...
+            services.instance(Client::new().user_agent(concat!("Unmissed/", env!("CARGO_PKG_VERSION"))));
         })
         .with_ticks(|ticks, _| {
             ticks

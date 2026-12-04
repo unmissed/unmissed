@@ -41,17 +41,28 @@ pub async fn index(Authenticated(me): Authenticated<User>) -> laravel::Result<Pa
     me.authorize(TeamPolicy::manage, ()).await?;
 
     let alerts = Alert::query().order_by(Alert::id).get().await?;
+    let outages = actions::alerts::outages().await?;
     let email_ready = actions::mailer::delivers();
 
-    Ok(inertia::render("Alerts/Index", props! { alerts, email_ready }))
+    Ok(inertia::render("Alerts/Index", props! { alerts, outages, email_ready }))
 }
 
 pub async fn store(Valid(form): Valid<AlertForm>) -> laravel::Result<Redirect> {
     let form = form.checked()?;
 
-    create!(Alert { ..form }).await?;
+    let alert = create!(Alert { ..form }).await?;
+    let caught_up = actions::alerts::catch_up(&alert).await;
 
-    inertia::flash("toast", "Alert added. Send a test to check it arrives.")?;
+    let toast = match (caught_up.down, caught_up.reached.as_slice()) {
+        (0, _) => "Alert added. Send a test to check it arrives.".to_owned(),
+        (_, []) => "Alert added, but it couldn't be reached. Send a test to check it.".to_owned(),
+        (_, [host]) => format!("Alert added. {host} is down right now, so we just sent it."),
+        (_, hosts) => format!(
+            "Alert added. {} apps are down right now, so we just sent those alerts.",
+            hosts.len()
+        ),
+    };
+    inertia::flash("toast", toast)?;
 
     Ok(redirect!(index))
 }

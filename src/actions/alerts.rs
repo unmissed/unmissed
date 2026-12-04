@@ -2,9 +2,12 @@ use laravel::db;
 use laravel::http::client;
 use laravel::mail::{self, Mailable, Message};
 use laravel::prelude::*;
+use laravel::task;
+use laravel::time::Timestamp;
+use serde::Serialize;
 use serde_json::json;
 
-use crate::actions::deliveries;
+use crate::actions::{deliveries, mailer};
 use crate::http::handlers::sources;
 use crate::models::{Alert, AlertKind, Delivery, Destination, Source};
 
@@ -106,6 +109,120 @@ pub async fn delivered(destination: &Destination) -> laravel::Result<()> {
     .await;
 
     Ok(())
+}
+
+/// An app that isn't accepting webhooks right now, shown by its host only...
+#[derive(Clone, Debug, Serialize)]
+pub struct Outage {
+    pub host: String,
+    pub since: Timestamp,
+    pub source_id: i64,
+    pub source_name: String,
+    pub waiting: i64,
+}
+
+#[derive(db::FromRow)]
+struct OutageRow {
+    url: String,
+    since: Timestamp,
+    source_id: i64,
+    source_name: String,
+    waiting: i64,
+}
+
+/// Every app that's down, longest first, with how many webhooks are waiting for it.
+pub async fn outages() -> laravel::Result<Vec<Outage>> {
+    let rows = db::query!(
+        "SELECT d.url, d.alerted_at AS since, s.id AS source_id, s.name AS source_name,
+                (SELECT COUNT(*) FROM deliveries
+                 WHERE destination_id = d.id AND status IN ('pending', 'retrying')) AS waiting
+         FROM destinations d JOIN sources s ON s.id = d.source_id
+         WHERE d.alerted_at IS NOT NULL
+         ORDER BY d.alerted_at, d.id"
+    )
+    .select_as::<OutageRow>()
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|row| Outage {
+            host: host(&row.url),
+            since: row.since,
+            source_id: row.source_id,
+            source_name: row.source_name,
+            waiting: row.waiting,
+        })
+        .collect())
+}
+
+/// What a new alert was told about the apps already down.
+#[derive(Debug, Default)]
+pub struct CatchUp {
+    pub down: usize,
+    pub reached: Vec<String>,
+}
+
+/// A new alert missed the down messages already sent, so it gets one for each app still down...
+///
+/// Never fails: the alert is saved by now, and a send that can't get through is logged.
+pub async fn catch_up(alert: &Alert) -> CatchUp {
+    // An email would only be written to the log, so nothing would really be sent...
+    if alert.kind == AlertKind::Email && !mailer::delivers() {
+        return CatchUp::default();
+    }
+
+    let outages = match outages().await {
+        Ok(outages) => outages,
+        Err(error) => {
+            tracing::error!(%error, "Couldn't load the apps that are down");
+            return CatchUp::default();
+        }
+    };
+    let down = outages.len();
+
+    // All at once, so a dead alert URL costs one timeout rather than one per app...
+    let sent = task::map(outages, down.max(1), async |outage| {
+        match send_to(alert, &late_down(&outage)).await {
+            Ok(()) => Ok::<_, laravel::Error>(Some(outage.host)),
+            Err(error) => {
+                tracing::warn!(alert.id = alert.id, %error, "Late alert couldn't be sent");
+                Ok(None)
+            }
+        }
+    })
+    .await
+    .unwrap_or_default();
+
+    CatchUp {
+        down,
+        reached: sent.into_iter().flatten().collect(),
+    }
+}
+
+fn late_down(outage: &Outage) -> AlertMessage {
+    let host = &outage.host;
+    let down_since = format!(
+        "{host} has been down since {}.",
+        outage.since.format("%Y-%m-%d %H:%M UTC")
+    );
+    let body = match outage.waiting {
+        0 => format!("{down_since} We'll tell you when it's back."),
+        1 => format!(
+            "{down_since} 1 webhook from {} is safe: Unmissed is holding it and will keep retrying. We'll tell you when it's back.",
+            outage.source_name
+        ),
+        waiting => format!(
+            "{down_since} {waiting} webhooks from {} are safe: Unmissed is holding them and will keep retrying. We'll tell you when it's back.",
+            outage.source_name
+        ),
+    };
+
+    AlertMessage {
+        event: "destination.down",
+        subject: format!("{host} isn't accepting webhooks"),
+        body,
+        url: route!(sources::show, outage.source_id).ok(),
+    }
 }
 
 /// Just the host, since a destination URL can carry a secret in its path or query...
