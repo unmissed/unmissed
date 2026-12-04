@@ -1,4 +1,5 @@
 import { Form, router, usePage } from '@inertiajs/react';
+import { cn } from 'cn';
 import { Button, Card, CopyField, PageHeader } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { timeAgo } from '@/lib/format';
@@ -26,9 +27,10 @@ const selectClass =
 function RoleBadge({ role }: { role: Role }) {
     return (
         <span
-            className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                role === 'admin' ? 'bg-amber/15 text-amber-ink' : 'bg-ink/5 text-ink/60'
-            }`}
+            className={cn(
+                'rounded-full px-2.5 py-0.5 text-xs font-semibold',
+                role === 'admin' ? 'bg-amber/15 text-amber-ink' : 'bg-ink/5 text-ink/60',
+            )}
         >
             {role === 'admin' ? 'Admin' : 'Member'}
         </span>
