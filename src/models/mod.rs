@@ -1,4 +1,5 @@
 mod alert;
+mod api_token;
 mod delivery;
 mod destination;
 mod invite;
@@ -7,6 +8,7 @@ mod user;
 mod webhook;
 
 pub use alert::{Alert, AlertKind};
+pub use api_token::ApiToken;
 pub use delivery::{Delivery, DeliveryAttempt, DeliveryStatus};
 pub use destination::{Destination, FilterOn, RatePer};
 pub use invite::Invite;

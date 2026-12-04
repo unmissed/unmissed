@@ -20,6 +20,7 @@
 - **Spikes don't knock your app over.** Cap how fast each destination gets webhooks. The rest wait their turn; none are dropped.
 - **Find any webhook in seconds.** Search bodies and headers, and filter by status and time.
 - **Sent twice? Handled once.** When a sender repeats a webhook, your app gets it only once, so no customer is charged twice.
+- **Debug with real webhooks on your laptop.** `unmissed listen` sends live traffic to your local app, without touching production.
 - **Bring the whole team.** Invite as many teammates as you like, free.
 - **Your data stays yours.** Runs on your server, not someone else's.
 - **Keep history as long as you want.** Forever by default, or let each source clean up after 7, 30 or 90 days.
@@ -62,6 +63,19 @@ Reply with any `2xx` status to accept it.
 Some senders sign a timestamp and reject old ones; Stripe allows 5 minutes by default. If webhooks may reach your app late, raise that tolerance in your app.
 
 Limits: bodies up to 25 MB. Multipart (file upload) bodies aren't supported yet.
+
+## On your laptop
+
+The `unmissed` CLI sends every new webhook a source receives to the app on your machine. Your other destinations still get theirs.
+
+```sh
+cargo install --path cli
+export UNMISSED_URL=https://hooks.example.com
+export UNMISSED_TOKEN=unm_...   # from the CLI page
+unmissed listen Stripe --forward http://localhost:3000/webhooks
+```
+
+If the connection drops, it reconnects and picks up where it left off.
 
 ## Development
 
