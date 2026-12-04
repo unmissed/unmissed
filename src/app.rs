@@ -13,9 +13,11 @@ use crate::http::middleware::{HandleInertiaRequests, same_origin_referrer};
 use crate::models::{TeamPolicy, User};
 use crate::routes;
 
+laravel::db::migrations!(fn migrations = "database/migrations");
+
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
-        .with_migrations(laravel::db::migrations!("database/migrations"))
+        .with_migrations(migrations())
         .with_schema(laravel::db::schema!("database/schema"))
         .with_logging(|logging, config| {
             crate::redacted_stderr::warn_unredacted(&config.logging);
