@@ -1,5 +1,6 @@
 import { Form, router, usePage } from '@inertiajs/react';
 import { cn } from 'cn';
+import ConfirmDialog from '@/components/ConfirmDialog';
 import { Button, Card, CopyField, PageHeader } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { timeAgo } from '@/lib/format';
@@ -45,12 +46,6 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
         router.patch(`/users/${member.id}`, { role }, { preserveScroll: true });
     }
 
-    function remove(member: Member) {
-        if (confirm(`Remove ${member.email}? They won't be able to sign in.`)) {
-            router.delete(`/users/${member.id}`, { preserveScroll: true });
-        }
-    }
-
     function resetPassword(member: Member) {
         router.post(`/users/${member.id}/password-resets`, {}, { preserveScroll: true });
     }
@@ -89,9 +84,17 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                                     <Button variant="secondary" onClick={() => resetPassword(member)}>
                                         Reset password
                                     </Button>
-                                    <Button variant="danger" onClick={() => remove(member)}>
+                                    <ConfirmDialog
+                                        destructive
+                                        title={`Remove ${member.email}?`}
+                                        description="They won't be able to sign in."
+                                        action="Remove member"
+                                        onConfirm={(visit) =>
+                                            router.delete(`/users/${member.id}`, { ...visit, preserveScroll: true })
+                                        }
+                                    >
                                         Remove
-                                    </Button>
+                                    </ConfirmDialog>
                                 </>
                             ) : (
                                 <RoleBadge role={member.role} />

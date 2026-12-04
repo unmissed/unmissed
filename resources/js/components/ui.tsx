@@ -6,6 +6,7 @@ const buttonVariants = {
     primary: 'bg-amber text-ink hover:bg-amber-deep',
     secondary: 'bg-white text-ink ring-1 ring-ink/15 hover:bg-paper-deep',
     danger: 'bg-white text-red-700 ring-1 ring-red-700/25 hover:bg-red-50',
+    destructive: 'bg-red-700 text-white hover:bg-red-800',
 };
 
 export function buttonClass(variant: keyof typeof buttonVariants = 'primary') {
@@ -121,7 +122,9 @@ export function PageHeader({
         <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="min-w-0">
                 {eyebrow && <div className="mb-1 truncate text-sm text-ink/60">{eyebrow}</div>}
-                <h1 className="truncate text-2xl font-bold tracking-tight text-ink">{title}</h1>
+                <h1 tabIndex={-1} className="truncate text-2xl font-bold tracking-tight text-ink outline-hidden">
+                    {title}
+                </h1>
             </div>
             {children && <div className="flex items-center gap-2">{children}</div>}
         </div>

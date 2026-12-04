@@ -1,5 +1,6 @@
 import { Menu } from '@base-ui/react/menu';
 import { Link, router } from '@inertiajs/react';
+import { CaretDownIcon } from '@phosphor-icons/react/dist/ssr/CaretDown';
 import { useEffect, useState } from 'react';
 
 const itemClass =
@@ -24,9 +25,7 @@ export default function UserMenu({ email, url }: { email: string; url: string })
                 >
                     {email.charAt(0).toUpperCase()}
                 </span>
-                <svg aria-hidden viewBox="0 0 16 16" className="mr-0.5 size-4" fill="none" stroke="currentColor">
-                    <path d="M4 6l4 4 4-4" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
+                <CaretDownIcon weight="bold" aria-hidden className="mr-0.5 size-4" />
             </Menu.Trigger>
 
             <Menu.Portal>

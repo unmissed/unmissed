@@ -1,5 +1,6 @@
 import { Form, Link, router } from '@inertiajs/react';
 import { useState } from 'react';
+import ConfirmDialog from '@/components/ConfirmDialog';
 import { Button, Card, PageHeader } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { dateTime } from '@/lib/format';
@@ -18,12 +19,6 @@ const placeholders: Record<AlertKind, string> = {
 
 export default function Index({ alerts, outages, email_ready }: Props) {
     const [kind, setKind] = useState<AlertKind>('email');
-
-    function remove(alert: Alert) {
-        if (confirm(`Stop sending alerts to ${alert.target}?`)) {
-            router.delete(`/alerts/${alert.id}`, { preserveScroll: true });
-        }
-    }
 
     return (
         <AppLayout title="Alerts">
@@ -57,9 +52,17 @@ export default function Index({ alerts, outages, email_ready }: Props) {
                                 >
                                     Send test
                                 </Button>
-                                <Button variant="danger" onClick={() => remove(alert)}>
+                                <ConfirmDialog
+                                    destructive
+                                    title="Stop these alerts?"
+                                    description={`Alerts stop going to ${alert.target}.`}
+                                    action="Stop alerts"
+                                    onConfirm={(visit) =>
+                                        router.delete(`/alerts/${alert.id}`, { ...visit, preserveScroll: true })
+                                    }
+                                >
                                     Remove
-                                </Button>
+                                </ConfirmDialog>
                             </li>
                         ))}
                     </ul>

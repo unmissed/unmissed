@@ -2,7 +2,8 @@ import { Deferred, Link, router, usePage, usePoll } from '@inertiajs/react';
 import { cn } from 'cn';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { retentionLabel, senderName } from '@/components/SourceForm';
-import { Button, buttonClass, Card, CopyField, PageHeader, StatusBadge } from '@/components/ui';
+import ConfirmDialog from '@/components/ConfirmDialog';
+import { buttonClass, Card, CopyField, PageHeader, StatusBadge } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { bytes, dateTime, timeAgo } from '@/lib/format';
 import type { Destination, EventFilters, EventRow, Source } from '@/types';
@@ -44,29 +45,27 @@ function UncheckedBanner({ source, admin }: { source: Source; admin: boolean }) 
 const MAX_REPLAY = 1000;
 
 function ResendMatching({ source, filters, matching }: { source: Source; filters: EventFilters; matching: number }) {
-    const [sending, setSending] = useState(false);
-
     if (matching === 0) return null;
 
     const count = Math.min(matching, MAX_REPLAY);
     const label = matching > MAX_REPLAY ? `Resend newest ${count.toLocaleString()}` : `Resend ${count} matching`;
 
-    function resend() {
-        const what = count === 1 ? 'this webhook' : `these ${count.toLocaleString()} webhooks`;
-
-        if (confirm(`Send ${what} to your app again?`)) {
-            router.post(`/sources/${source.id}/replays${query(filters)}`, undefined, {
-                preserveScroll: true,
-                onStart: () => setSending(true),
-                onFinish: () => setSending(false),
-            });
-        }
-    }
+    const webhooks = count === 1 ? '1 webhook' : `${count.toLocaleString()} webhooks`;
 
     return (
-        <Button variant="secondary" onClick={resend} disabled={sending}>
+        <ConfirmDialog
+            title={`Resend ${webhooks}?`}
+            description={count === 1 ? 'It goes to your app again.' : 'They go to your app again.'}
+            action={`Resend ${webhooks}`}
+            onConfirm={(visit) =>
+                router.post(`/sources/${source.id}/replays${query(filters)}`, undefined, {
+                    ...visit,
+                    preserveScroll: true,
+                })
+            }
+        >
             {label}
-        </Button>
+        </ConfirmDialog>
     );
 }
 
