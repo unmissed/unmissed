@@ -5,7 +5,7 @@ use laravel::validation::invalid;
 
 use crate::actions::filters;
 use crate::http::handlers::sources;
-use crate::models::{Destination, FilterOn, Source};
+use crate::models::{Destination, FilterOn, RatePer, Source};
 
 #[laravel::input(fills = Destination)]
 #[validate(authenticated)]
@@ -20,11 +20,16 @@ pub struct DestinationForm {
     pub filter_field: Option<String>,
     #[validate(max_length(2000))]
     pub filter_values: Option<String>,
+    #[validate(min_value(1).message("Enter at least 1, or clear it for no limit."), max_value(100000))]
+    pub rate_limit: Option<i32>,
+    pub rate_limit_per: Option<RatePer>,
 }
 
 impl DestinationForm {
     /// Blank values mean the destination gets every webhook, whatever the field says...
     fn normalized(mut self) -> laravel::Result<Self> {
+        self.rate_limit_per = self.rate_limit.map(|_| self.rate_limit_per.unwrap_or(RatePer::Second));
+
         let Some(values) = self.filter_values.as_deref() else {
             self.filter_on = None;
             self.filter_field = None;
