@@ -1,0 +1,536 @@
+openapi: 3.1.1
+info:
+    title: Unmissed
+    version: 0.1.0
+    summary: The open-source webhook inbox you run on your own server.
+    description: |
+        The HTTP endpoints an Unmissed server answers outside its web pages: the receiving URL that
+        sources send webhooks to, the API the `unmissed` CLI uses, Prometheus metrics and the health
+        check.
+
+        Each server runs on its own, so every URL starts with that server's `APP_URL`.
+
+        Errors that don't come from Unmissed itself, like an unknown receiving URL, answer in JSON when
+        the request's `Accept` header asks for JSON, and with a plain HTML page otherwise. The CLI API's
+        errors are always JSON.
+    license:
+        name: AGPL-3.0
+        url: https://github.com/unmissed/unmissed/blob/main/LICENSE
+servers:
+    - url: '{app_url}'
+      description: Your Unmissed server.
+      variables:
+          app_url:
+              default: http://localhost:8080
+              description: The `APP_URL` your server runs with.
+tags:
+    - name: Receiving
+      description: Where sources send their webhooks.
+    - name: CLI
+      description: What the `unmissed` CLI uses to send webhooks to the app on your laptop.
+    - name: Monitoring
+      description: Metrics and health checks for your own monitoring.
+paths:
+    /in/{source}:
+        description: |
+            The receiving URL for one source. Give it to the sender, such as Stripe, in place of your
+            app's URL.
+
+            Unmissed keeps each webhook's method, headers and body, with the body byte for byte, and
+            sends it on to each of the source's destinations. While a destination is down its webhooks
+            are held, and Unmissed keeps trying for up to 3 days.
+
+            Other methods, such as `GET` from a browser, get `405 Method Not Allowed` with an
+            `Allow: PUT,POST,PATCH` header. `OPTIONS` gets an empty `200` with the same header.
+        parameters:
+            - $ref: '#/components/parameters/SourceToken'
+        post:
+            operationId: receiveWebhook
+            summary: Receive a webhook
+            tags: [Receiving]
+            security: []
+            requestBody:
+                $ref: '#/components/requestBodies/Webhook'
+            responses:
+                '200':
+                    $ref: '#/components/responses/Received'
+                '400':
+                    $ref: '#/components/responses/BadRequest'
+                '401':
+                    $ref: '#/components/responses/Rejected'
+                '404':
+                    $ref: '#/components/responses/UnknownSource'
+                '413':
+                    $ref: '#/components/responses/TooLarge'
+                '500':
+                    $ref: '#/components/responses/ServerError'
+                '503':
+                    $ref: '#/components/responses/ServerError'
+        put:
+            operationId: receiveWebhookPut
+            summary: Receive a webhook sent with PUT
+            tags: [Receiving]
+            security: []
+            requestBody:
+                $ref: '#/components/requestBodies/Webhook'
+            responses:
+                '200':
+                    $ref: '#/components/responses/Received'
+                '400':
+                    $ref: '#/components/responses/BadRequest'
+                '401':
+                    $ref: '#/components/responses/Rejected'
+                '404':
+                    $ref: '#/components/responses/UnknownSource'
+                '413':
+                    $ref: '#/components/responses/TooLarge'
+                '500':
+                    $ref: '#/components/responses/ServerError'
+                '503':
+                    $ref: '#/components/responses/ServerError'
+        patch:
+            operationId: receiveWebhookPatch
+            summary: Receive a webhook sent with PATCH
+            tags: [Receiving]
+            security: []
+            requestBody:
+                $ref: '#/components/requestBodies/Webhook'
+            responses:
+                '200':
+                    $ref: '#/components/responses/Received'
+                '400':
+                    $ref: '#/components/responses/BadRequest'
+                '401':
+                    $ref: '#/components/responses/Rejected'
+                '404':
+                    $ref: '#/components/responses/UnknownSource'
+                '413':
+                    $ref: '#/components/responses/TooLarge'
+                '500':
+                    $ref: '#/components/responses/ServerError'
+                '503':
+                    $ref: '#/components/responses/ServerError'
+    /api/sources:
+        get:
+            operationId: listSources
+            summary: List sources
+            description: Every source on the server, oldest first. The CLI uses it to find a source by name.
+            tags: [CLI]
+            security:
+                - apiToken: []
+            responses:
+                '200':
+                    description: The sources.
+                    content:
+                        application/json:
+                            schema:
+                                type: array
+                                items:
+                                    $ref: '#/components/schemas/Source'
+                            example:
+                                - id: 1
+                                  name: Stripe
+                                - id: 2
+                                  name: GitHub
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+                '500':
+                    $ref: '#/components/responses/ApiServerError'
+                '503':
+                    $ref: '#/components/responses/ApiServerError'
+    /api/sources/{source}/stream:
+        get:
+            operationId: streamWebhooks
+            summary: Stream a source's webhooks
+            description: |
+                Sends each webhook the source receives as it arrives, as
+                [server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html).
+                `unmissed listen` uses it to send live webhooks to the app on your laptop. The source's
+                other destinations still get theirs.
+
+                The stream has three kinds of event:
+
+                - `ready` comes first. Its data is the id the stream starts after, as text: `after` when
+                  you give it, otherwise the source's newest webhook, or `0` if it has none.
+                - `webhook` is one webhook. Its `id` field is the webhook's id, and its data is a
+                  `StreamedWebhook` as JSON (see the schema below). Webhooks come oldest first, including
+                  ones Unmissed rejected or marked as duplicates.
+                - `ping` comes about every 15 seconds while there's nothing new to send, so a client can
+                  tell a quiet source from a dead connection. Ignore its data, which is a single line
+                  break.
+
+                The server may also send comment lines (starting with `:`) to keep the connection open.
+
+                The stream never sends a final event. The server closes it when the token is revoked, when
+                the server restarts or when something goes wrong, so treat any close as a dropped
+                connection and reconnect. A revoked token is noticed within about 15 seconds once there's
+                nothing new to send. While the stream is still catching up on older webhooks, it keeps
+                sending them.
+
+                To pick up after a dropped connection, pass the highest webhook id you've received as
+                `after`, or the `ready` id if you haven't received any. The stream then first sends the
+                source's webhooks from the last 30 seconds again, up to and including `after`, since one
+                can be saved after a webhook with a higher id. Skip the ones you already have. A webhook
+                can also arrive out of id order for the same reason, so keep the highest id, not the
+                latest.
+            tags: [CLI]
+            security:
+                - apiToken: []
+            parameters:
+                - name: source
+                  in: path
+                  required: true
+                  description: The source's id, from [List sources](#tag/CLI/operation/listSources).
+                  schema:
+                      type: integer
+                      format: int64
+                - name: after
+                  in: query
+                  required: false
+                  description: |
+                      Start after this webhook id, to pick up where a dropped stream left off. Without it,
+                      or if it isn't a whole number, the stream starts with the next new webhook. `0` sends
+                      everything the source still has.
+                  schema:
+                      type: integer
+                      format: int64
+            responses:
+                '200':
+                    description: An endless stream of events.
+                    content:
+                        text/event-stream:
+                            schema:
+                                type: string
+                                description: Server-sent events named `ready`, `webhook` and `ping`.
+                            example: |+
+                                event: ready
+                                data: 41
+
+                                event: webhook
+                                data: {"id":42,"method":"POST","headers":[["content-type","application/json"],["stripe-signature","t=1764936000,v1=5257a8..."]],"body":"eyJpZCI6ImV2XzEifQ==","rejection":null,"duplicate_of":null,"created_at":"2026-12-05T12:00:00Z"}
+                                id: 42
+
+                                event: ping
+                                data:
+                                data:
+
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+                '404':
+                    description: There's no source with that id.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorMessage'
+                            example:
+                                message: Not Found
+                '500':
+                    $ref: '#/components/responses/ApiServerError'
+                '503':
+                    $ref: '#/components/responses/ApiServerError'
+    /metrics:
+        get:
+            operationId: getMetrics
+            summary: Read Prometheus metrics
+            description: |
+                Webhooks received per source, send attempts and give-ups per destination, how many
+                webhooks are waiting and how old the oldest is, and which destinations are down.
+
+                Off until you set `METRICS_TOKEN`. Until then, this URL answers `404`.
+            tags: [Monitoring]
+            security:
+                - metricsToken: []
+            responses:
+                '200':
+                    description: |
+                        The metrics in the Prometheus text format, version 0.0.4. The `Content-Type` is
+                        `text/plain; version=0.0.4; charset=utf-8`.
+                    content:
+                        text/plain:
+                            schema:
+                                type: string
+                            example: |
+                                # TYPE unmissed_webhooks_received_total counter
+                                unmissed_webhooks_received_total{source_id="1",outcome="accepted"} 12
+                '401':
+                    description: The bearer token is missing or isn't `METRICS_TOKEN`.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorMessage'
+                        text/html:
+                            schema:
+                                type: string
+                '404':
+                    description: Metrics are off, because `METRICS_TOKEN` isn't set.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorMessage'
+                            example:
+                                message: Not Found
+                        text/html:
+                            schema:
+                                type: string
+                '500':
+                    $ref: '#/components/responses/ServerError'
+                '503':
+                    $ref: '#/components/responses/ServerError'
+    /up:
+        get:
+            operationId: checkHealth
+            summary: Check the server is up
+            description: For load balancers and uptime monitors. It doesn't check the database.
+            tags: [Monitoring]
+            security: []
+            responses:
+                '200':
+                    description: The server is up.
+                    content:
+                        text/html:
+                            schema:
+                                type: string
+                '503':
+                    description: The server is running, but the app failed to start.
+                    content:
+                        text/html:
+                            schema:
+                                type: string
+components:
+    securitySchemes:
+        apiToken:
+            type: http
+            scheme: bearer
+            bearerFormat: unm_ followed by 40 letters and digits
+            description: A token from the CLI page in Unmissed. Revoke it there to stop it working.
+        metricsToken:
+            type: http
+            scheme: bearer
+            description: The `METRICS_TOKEN` the server runs with.
+    parameters:
+        SourceToken:
+            name: source
+            in: path
+            required: true
+            description: The source's token, the last part of its receiving URL.
+            schema:
+                type: string
+            example: Xb3kQ9mZr2LpV7cT1wYhN8sDfA4gJ6eU
+    requestBodies:
+        Webhook:
+            description: |
+                The webhook, up to 25 MB (26,214,400 bytes). Any format works, but a body sent as JSON
+                (`application/json` or a `+json` type) has to be valid JSON. Unmissed keeps the body byte
+                for byte, file uploads in multipart bodies included, so the sender's signature still
+                checks out at your app.
+
+                If the source has a signing secret, the sender's signature header is checked first, such
+                as `stripe-signature` or `x-hub-signature-256`.
+            required: false
+            content:
+                '*/*':
+                    schema: {}
+    responses:
+        Received:
+            description: |
+                Unmissed has the webhook. It's sent on to each destination whose filters it matches.
+
+                A webhook the source already received in the last 7 days, by the source's duplicate rule,
+                comes back with `duplicate: true` and isn't sent again.
+
+                For a Slack source, Slack's `url_verification` request gets its `challenge` back instead
+                and isn't kept. Once the source has a signing secret, the request has to pass the
+                signature check first.
+            content:
+                application/json:
+                    schema:
+                        oneOf:
+                            - $ref: '#/components/schemas/Received'
+                            - $ref: '#/components/schemas/SlackChallenge'
+                    examples:
+                        received:
+                            summary: Received
+                            value:
+                                received: true
+                        duplicate:
+                            summary: Already received
+                            value:
+                                received: true
+                                duplicate: true
+                        slack:
+                            summary: Slack URL check
+                            value:
+                                challenge: 3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P
+        BadRequest:
+            description: |
+                Unmissed can't take the request, and nothing is kept. Either the `Content-Type` says JSON
+                and the body isn't valid JSON, or the request had more than one `Content-Type` header and
+                they differ.
+            content:
+                application/json:
+                    schema:
+                        oneOf:
+                            - $ref: '#/components/schemas/ErrorMessage'
+                            - $ref: '#/components/schemas/WebhookError'
+                    examples:
+                        json:
+                            summary: Not valid JSON
+                            value:
+                                message: 'Invalid JSON body: expected value at line 1 column 1'
+                        contentTypes:
+                            summary: Differing Content-Type headers
+                            value:
+                                error: Send a single Content-Type header.
+                text/html:
+                    schema:
+                        type: string
+        Rejected:
+            description: |
+                The signature check failed. Unmissed keeps the webhook so you can see it, but doesn't
+                send it to any destination.
+            content:
+                application/json:
+                    schema:
+                        $ref: '#/components/schemas/WebhookError'
+                    examples:
+                        missing:
+                            value:
+                                error: The signature header is missing.
+                        mismatch:
+                            value:
+                                error: The signature doesn't match. Check the signing secret.
+                        stale:
+                            value:
+                                error: The signature's timestamp is more than 5 minutes off.
+                        unreadable:
+                            value:
+                                error: The signing secret can't be read with this server's key. Enter it again on the source's page.
+        UnknownSource:
+            description: No source has that token. It may have been deleted.
+            content:
+                application/json:
+                    schema:
+                        $ref: '#/components/schemas/ErrorMessage'
+                    example:
+                        message: Not Found
+                text/html:
+                    schema:
+                        type: string
+        TooLarge:
+            description: The body is over 25 MB. Nothing is kept.
+            content:
+                application/json:
+                    schema:
+                        $ref: '#/components/schemas/ErrorMessage'
+                    example:
+                        message: The POST data is too large.
+                text/html:
+                    schema:
+                        type: string
+        ServerError:
+            description: |
+                Something went wrong on the server, such as the database being down. A `503` means the
+                request took more than 30 seconds. Try again.
+            content:
+                application/json:
+                    schema:
+                        $ref: '#/components/schemas/ErrorMessage'
+                text/html:
+                    schema:
+                        type: string
+        ApiServerError:
+            description: |
+                Something went wrong on the server, such as the database being down. A `503` means the
+                request took more than 30 seconds. Try again.
+            content:
+                application/json:
+                    schema:
+                        $ref: '#/components/schemas/ErrorMessage'
+        Unauthenticated:
+            description: The bearer token is missing, unknown or revoked.
+            content:
+                application/json:
+                    schema:
+                        $ref: '#/components/schemas/ErrorMessage'
+                    example:
+                        message: Unauthenticated.
+    schemas:
+        Source:
+            type: object
+            description: The service that sends webhooks, like Stripe.
+            required: [id, name]
+            properties:
+                id:
+                    type: integer
+                    format: int64
+                name:
+                    type: string
+            additionalProperties: false
+        StreamedWebhook:
+            type: object
+            description: The data of a `webhook` event on the stream.
+            required: [id, method, headers, body, rejection, duplicate_of, created_at]
+            properties:
+                id:
+                    type: integer
+                    format: int64
+                method:
+                    type: string
+                    description: The method the source sent it with.
+                    examples: [POST]
+                headers:
+                    type: array
+                    description: The headers as sent, in order, as `[name, value]` pairs. Names are lowercase.
+                    items:
+                        type: array
+                        prefixItems:
+                            - type: string
+                            - type: string
+                        minItems: 2
+                        maxItems: 2
+                body:
+                    type: string
+                    contentEncoding: base64
+                    description: The body exactly as sent, base64-encoded.
+                rejection:
+                    type: [string, 'null']
+                    description: Why the signature check failed, or `null` if it passed or there wasn't one.
+                duplicate_of:
+                    type: [integer, 'null']
+                    format: int64
+                    description: The id of the webhook this one repeats, or `null`.
+                created_at:
+                    type: string
+                    format: date-time
+                    description: When Unmissed received it.
+            additionalProperties: false
+        Received:
+            type: object
+            required: [received]
+            properties:
+                received:
+                    const: true
+                duplicate:
+                    const: true
+                    description: Only there when the source already received this webhook.
+            additionalProperties: false
+        SlackChallenge:
+            type: object
+            required: [challenge]
+            properties:
+                challenge:
+                    type: string
+            additionalProperties: false
+        WebhookError:
+            type: object
+            required: [error]
+            properties:
+                error:
+                    type: string
+            additionalProperties: false
+        ErrorMessage:
+            type: object
+            required: [message]
+            properties:
+                message:
+                    type: string

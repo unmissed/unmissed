@@ -91,6 +91,8 @@ Log in as `dev@unmissed.test` with `password`. The seed adds three sources with 
 
 Run the tests with `cargo test`. They use the database in `.env`, or in `.env.testing` if you create one. Running several checkouts? Give each its own `DB_SCHEMA` in `.env` and they can share one database.
 
+The public API is described in [`openapi.yaml`](openapi.yaml).
+
 ## Licence
 
 The server is [AGPL-3.0](LICENSE). You can run it and change it freely. If you offer a modified version to others over a network, you must also offer them its source code.
