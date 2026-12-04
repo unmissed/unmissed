@@ -1,0 +1,53 @@
+import { Form, Link, usePage } from '@inertiajs/react';
+import { Button, Field } from '@/components/ui';
+import AuthLayout from '@/layouts/AuthLayout';
+
+export default function Join({ email }: { email: string | null }) {
+    const { url } = usePage();
+
+    if (!email) {
+        return (
+            <AuthLayout
+                title="This invite link no longer works"
+                subtitle="It was used, cancelled or is over 7 days old. Ask a teammate for a new one."
+            >
+                <Link href="/login" className="text-sm font-semibold text-kingfisher-deep hover:underline">
+                    Sign in instead
+                </Link>
+            </AuthLayout>
+        );
+    }
+
+    return (
+        <AuthLayout title="Join your team on Unmissed" subtitle={`Set a password for ${email}.`}>
+            <Form action={url} method="post" className="space-y-4" resetOnError={['password', 'password_confirmation']}>
+                {({ errors, processing }) => (
+                    <>
+                        <input type="email" name="username" value={email} autoComplete="username" readOnly hidden />
+                        <Field
+                            label="Password"
+                            name="password"
+                            type="password"
+                            autoComplete="new-password"
+                            required
+                            autoFocus
+                            hint="At least 8 characters."
+                            error={errors.password}
+                        />
+                        <Field
+                            label="Confirm password"
+                            name="password_confirmation"
+                            type="password"
+                            autoComplete="new-password"
+                            required
+                            error={errors.password_confirmation}
+                        />
+                        <Button type="submit" disabled={processing} className="w-full">
+                            Join
+                        </Button>
+                    </>
+                )}
+            </Form>
+        </AuthLayout>
+    );
+}

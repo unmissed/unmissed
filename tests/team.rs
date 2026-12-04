@@ -1,0 +1,139 @@
+use app::models::{Invite, User};
+use laravel::mail;
+use laravel::testing::prelude::*;
+use serde_json::json;
+
+async fn invite(app: &Application, by: &User, email: &str) -> laravel::Result<String> {
+    let mail = mail::fake();
+
+    let page = app
+        .post("/invites")
+        .acting_as(by)
+        .form([("email", email)])
+        .follow_redirects()
+        .await
+        .assert_inertia();
+
+    // Without a mail provider the link is only shown to copy, never written to the log...
+    mail.assert_nothing_sent();
+
+    let link = serde_json::to_value(page.page())?["flash"]["invite_link"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(link.contains("/join/"), "the team page shows the invite link");
+    let token = link.split("/join/").nth(1).unwrap_or_default().to_owned();
+
+    Ok(token)
+}
+
+#[laravel::test]
+async fn an_invited_teammate_sets_a_password_and_gets_the_same_access(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let token = invite(&app, &admin, "Sam@Example.com").await?;
+
+    app.get(format!("/join/{token}"))
+        .await
+        .assert_inertia()
+        .component("auth/Join")
+        .equals("email", "sam@example.com");
+
+    app.post(format!("/join/{token}"))
+        .form([
+            ("password", "correct-horse-battery"),
+            ("password_confirmation", "correct-horse-battery"),
+        ])
+        .await
+        .assert_redirect_to("/sources")
+        .assert_authenticated();
+
+    let sam = User::query()
+        .filter(User::email.eq("sam@example.com"))
+        .first_or_fail()
+        .await?;
+    app.assert_database_count("invites", 0).await;
+    app.get("/team")
+        .acting_as(&sam)
+        .await
+        .assert_inertia()
+        .has_count("users", 2);
+
+    app.get(format!("/join/{token}"))
+        .await
+        .assert_inertia()
+        .equals("email", serde_json::Value::Null);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn invites_expire_and_can_be_replaced_or_cancelled(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let first = invite(&app, &admin, "sam@example.com").await?;
+    let second = invite(&app, &admin, "sam@example.com").await?;
+
+    app.get(format!("/join/{first}"))
+        .await
+        .assert_inertia()
+        .equals("email", serde_json::Value::Null);
+    app.assert_database_count("invites", 1).await;
+
+    app.travel(8.days());
+    app.post(format!("/join/{second}"))
+        .form([
+            ("password", "correct-horse-battery"),
+            ("password_confirmation", "correct-horse-battery"),
+        ])
+        .await
+        .assert_invalid(&["password"]);
+    app.assert_database_missing("users", json!({ "email": "sam@example.com" }))
+        .await;
+
+    let third = invite(&app, &admin, "sam@example.com").await?;
+    let pending = Invite::query().first_or_fail().await?;
+    app.delete(format!("/invites/{}", pending.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect_to("/team");
+    app.get(format!("/join/{third}"))
+        .await
+        .assert_inertia()
+        .equals("email", serde_json::Value::Null);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn existing_teammates_are_not_invited_again(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+
+    app.post("/invites")
+        .acting_as(&admin)
+        .form([("email", admin.email.as_str())])
+        .await
+        .assert_invalid(&["email"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn teammates_can_be_removed_but_not_yourself(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let sam = User::factory().create().await?;
+
+    app.delete(format!("/users/{}", admin.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect_to("/team");
+    app.assert_database_has("users", json!({ "id": admin.id })).await;
+
+    app.delete(format!("/users/{}", sam.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect_to("/team");
+    app.assert_database_missing("users", json!({ "id": sam.id })).await;
+
+    app.get("/team").await.assert_redirect_to("/login");
+
+    Ok(())
+}

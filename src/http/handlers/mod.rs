@@ -1,7 +1,11 @@
 pub mod alerts;
 pub mod ingest;
+pub mod invites;
+pub mod joins;
 pub mod sessions;
 pub mod setup;
 pub mod sources;
+pub mod team;
+pub mod users;
 pub mod webhook_resends;
 pub mod webhooks;

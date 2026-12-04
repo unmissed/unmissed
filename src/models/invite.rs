@@ -1,0 +1,37 @@
+use laravel::model::model;
+use laravel::str;
+use laravel::time::Timestamp;
+use sha2::{Digest, Sha256};
+
+/// A link that lets someone create their own account, with the same access as everyone else...
+#[model]
+pub struct Invite {
+    pub id: i64,
+    pub email: String,
+    #[serde(skip)]
+    pub token_hash: String,
+    pub expires_at: Timestamp,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+impl Invite {
+    pub const DAYS: i64 = 7;
+
+    pub fn new_token() -> String {
+        str::random(40)
+    }
+
+    /// Only a hash is stored, so a leaked database can't be used to join...
+    pub fn hash(token: &str) -> String {
+        hex::encode(Sha256::digest(token.as_bytes()))
+    }
+
+    pub async fn find_by_token(token: &str) -> laravel::Result<Option<Invite>> {
+        Invite::query()
+            .filter(Invite::token_hash.eq(Invite::hash(token)))
+            .filter(Invite::expires_at.gt(laravel::now().timestamp()))
+            .first()
+            .await
+    }
+}

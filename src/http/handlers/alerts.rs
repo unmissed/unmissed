@@ -5,6 +5,7 @@ use laravel::validation::invalid;
 
 pub mod pings;
 
+use crate::actions;
 use crate::models::{Alert, AlertKind};
 
 #[laravel::input(fills = Alert)]
@@ -37,7 +38,7 @@ impl AlertForm {
 
 pub async fn index() -> laravel::Result<Page> {
     let alerts = Alert::query().order_by(Alert::id).get().await?;
-    let email_ready = std::env::var("MAIL_MAILER").is_ok_and(|mailer| !mailer.is_empty() && mailer != "log");
+    let email_ready = actions::mailer::delivers();
 
     Ok(inertia::render("Alerts/Index", props! { alerts, email_ready }))
 }
