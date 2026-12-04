@@ -4,7 +4,7 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::validation::invalid;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub mod destinations;
 
@@ -53,8 +53,61 @@ impl SourceForm {
 }
 
 #[laravel::query]
+#[derive(Serialize)]
 pub struct EventFilters {
+    #[serde(skip_serializing)]
     pub before: Option<i64>,
+    pub status: Option<EventStatus>,
+    #[validate(max_length(200))]
+    pub q: Option<String>,
+    pub since: Option<Since>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum EventStatus {
+    Failed,
+    Retrying,
+    Pending,
+    Delivered,
+    Rejected,
+    Duplicate,
+    Skipped,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
+pub enum Since {
+    #[serde(rename = "1h")]
+    Hour,
+    #[serde(rename = "24h")]
+    Day,
+    #[serde(rename = "7d")]
+    Week,
+    #[serde(rename = "30d")]
+    Month,
+}
+
+impl Since {
+    fn timestamp(self) -> Timestamp {
+        let hours = match self {
+            Since::Hour => 1,
+            Since::Day => 24,
+            Since::Week => 24 * 7,
+            Since::Month => 24 * 30,
+        };
+
+        laravel::now().timestamp().minus(hours.hours())
+    }
+}
+
+impl EventFilters {
+    fn any(&self) -> bool {
+        self.status.is_some() || self.search().is_some() || self.since.is_some()
+    }
+
+    fn search(&self) -> Option<&str> {
+        self.q.as_deref().map(str::trim).filter(|q| !q.is_empty())
+    }
 }
 
 #[derive(Serialize)]
@@ -164,28 +217,46 @@ pub async fn store(Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> 
 pub async fn show(source: Source, Query(filters): Query<EventFilters>) -> laravel::Result<Page> {
     let before = filters.before.unwrap_or(i64::MAX);
     let limit = EVENTS_PER_PAGE + 1;
+    let status = filters.status;
+    let search = filters.search();
+    let pattern = search.map(|q| format!("%{}%", q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")));
+    let id = search.and_then(|q| q.trim_start_matches('#').parse::<i64>().ok());
+    let since = filters.since.map(Since::timestamp);
 
     // The worst outcome across destinations leads, so one failing destination is never hidden...
     let mut events = db::query!(
-        "SELECT w.id, w.method, w.size, w.content_type, w.created_at, w.rejection, w.duplicate_of,
-                d.status, d.destinations_count, d.delivered_count, d.attempts_count,
-                d.next_attempt_at, d.last_status_code
-         FROM webhooks w
-         CROSS JOIN LATERAL (
-             SELECT (array_agg(status ORDER BY CASE status WHEN 'failed' THEN 0 WHEN 'retrying' THEN 1 WHEN 'pending' THEN 2 ELSE 3 END))[1] AS status,
-                    COUNT(*) AS destinations_count,
-                    COUNT(*) FILTER (WHERE status = 'delivered') AS delivered_count,
-                    SUM(attempts_count)::bigint AS attempts_count,
-                    MIN(next_attempt_at) FILTER (WHERE status = 'retrying') AS next_attempt_at,
-                    (array_agg(last_status_code ORDER BY CASE status WHEN 'failed' THEN 0 WHEN 'retrying' THEN 1 WHEN 'pending' THEN 2 ELSE 3 END))[1] AS last_status_code
-             FROM (
-                 SELECT DISTINCT ON (destination_id) *
-                 FROM deliveries WHERE webhook_id = w.id
-                 ORDER BY destination_id, id DESC
-             ) latest
-         ) d
-         WHERE w.source_id = {source.id} AND w.id < {before}
-         ORDER BY w.id DESC
+        "SELECT * FROM (
+             SELECT w.id, w.method, w.size, w.content_type, w.created_at, w.rejection, w.duplicate_of,
+                    d.status, d.destinations_count, d.delivered_count, d.attempts_count,
+                    d.next_attempt_at, d.last_status_code,
+                    CASE WHEN d.status IS NOT NULL THEN d.status
+                         WHEN w.rejection IS NOT NULL THEN 'rejected'
+                         WHEN w.duplicate_of IS NOT NULL THEN 'duplicate'
+                         ELSE 'skipped' END AS outcome
+             FROM webhooks w
+             CROSS JOIN LATERAL (
+                 SELECT (array_agg(status ORDER BY CASE status WHEN 'failed' THEN 0 WHEN 'retrying' THEN 1 WHEN 'pending' THEN 2 ELSE 3 END))[1] AS status,
+                        COUNT(*) AS destinations_count,
+                        COUNT(*) FILTER (WHERE status = 'delivered') AS delivered_count,
+                        SUM(attempts_count)::bigint AS attempts_count,
+                        MIN(next_attempt_at) FILTER (WHERE status = 'retrying') AS next_attempt_at,
+                        (array_agg(last_status_code ORDER BY CASE status WHEN 'failed' THEN 0 WHEN 'retrying' THEN 1 WHEN 'pending' THEN 2 ELSE 3 END))[1] AS last_status_code
+                 FROM (
+                     SELECT DISTINCT ON (destination_id) *
+                     FROM deliveries WHERE webhook_id = w.id
+                     ORDER BY destination_id, id DESC
+                 ) latest
+             ) d
+             WHERE w.source_id = {source.id} AND w.id < {before}
+               AND ({since}::timestamp IS NULL OR w.created_at >= {since})
+               AND ({pattern}::text IS NULL
+                    OR w.id = {id}
+                    OR position(convert_to({search}, 'UTF8') in w.body) > 0
+                    OR encode(w.body, 'escape') ILIKE {pattern}
+                    OR w.headers::text ILIKE {pattern})
+         ) events
+         WHERE {status}::text IS NULL OR outcome = {status}
+         ORDER BY id DESC
          LIMIT {limit}"
     )
     .select_as::<EventRow>()
@@ -203,7 +274,7 @@ pub async fn show(source: Source, Query(filters): Query<EventFilters>) -> larave
 
     Ok(inertia::render(
         "Sources/Show",
-        props! { source, receiving_url, destinations, events, older, paged => filters.before.is_some() },
+        props! { source, receiving_url, destinations, events, older, paged => filters.before.is_some(), filtered => filters.any(), filters },
     ))
 }
 

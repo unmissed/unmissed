@@ -1,8 +1,9 @@
-import { Link, usePoll } from '@inertiajs/react';
+import { Link, router, usePoll } from '@inertiajs/react';
+import { useEffect, useRef, useState } from 'react';
 import { buttonClass, Card, CopyField, PageHeader, StatusBadge } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { bytes, dateTime, timeAgo } from '@/lib/format';
-import type { Destination, EventRow, Source } from '@/types';
+import type { Destination, EventFilters, EventRow, Source } from '@/types';
 
 interface Props {
     source: Source;
@@ -11,9 +12,95 @@ interface Props {
     events: EventRow[];
     older: number | null;
     paged: boolean;
+    filtered: boolean;
+    filters: EventFilters;
 }
 
-export default function Show({ source, receiving_url, destinations, events, older, paged }: Props) {
+const selectClass =
+    'rounded-lg border border-ink/20 bg-white px-2.5 py-2 text-sm text-ink shadow-xs outline-none focus:border-kingfisher focus:ring-2 focus:ring-kingfisher/25';
+
+function query(filters: EventFilters, before?: number) {
+    const params = new URLSearchParams();
+
+    if (filters.status) params.set('status', filters.status);
+    if (filters.q) params.set('q', filters.q);
+    if (filters.since) params.set('since', filters.since);
+    if (before) params.set('before', String(before));
+
+    const search = params.toString();
+
+    return search ? `?${search}` : '';
+}
+
+function FilterBar({ source, filters }: { source: Source; filters: EventFilters }) {
+    const [q, setQ] = useState(filters.q ?? '');
+    const first = useRef(true);
+    const pending = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+    const apply = (next: Partial<EventFilters>) => {
+        clearTimeout(pending.current);
+
+        router.get(`/sources/${source.id}${query({ ...filters, q: q.trim() || null, ...next })}`, undefined, {
+            preserveState: true,
+            preserveScroll: true,
+            replace: true,
+        });
+    };
+
+    useEffect(() => {
+        if (first.current) {
+            first.current = false;
+            return;
+        }
+
+        pending.current = setTimeout(() => apply({}), 350);
+
+        return () => clearTimeout(pending.current);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [q]);
+
+    return (
+        <div className="mt-4 flex flex-wrap gap-2">
+            <input
+                type="search"
+                value={q}
+                onChange={(event) => setQ(event.target.value)}
+                placeholder="Search body, headers or #number"
+                aria-label="Search webhooks"
+                className={`${selectClass} min-w-0 flex-1 basis-56 px-3`}
+            />
+            <select
+                value={filters.status ?? ''}
+                onChange={(event) => apply({ status: (event.target.value || null) as EventFilters['status'] })}
+                aria-label="Status"
+                className={selectClass}
+            >
+                <option value="">Any status</option>
+                <option value="failed">Failed</option>
+                <option value="retrying">Retrying</option>
+                <option value="pending">Sending</option>
+                <option value="delivered">Delivered</option>
+                <option value="rejected">Rejected</option>
+                <option value="duplicate">Duplicate</option>
+                <option value="skipped">Filtered out</option>
+            </select>
+            <select
+                value={filters.since ?? ''}
+                onChange={(event) => apply({ since: (event.target.value || null) as EventFilters['since'] })}
+                aria-label="Received"
+                className={selectClass}
+            >
+                <option value="">Any time</option>
+                <option value="1h">Last hour</option>
+                <option value="24h">Last 24 hours</option>
+                <option value="7d">Last 7 days</option>
+                <option value="30d">Last 30 days</option>
+            </select>
+        </div>
+    );
+}
+
+export default function Show({ source, receiving_url, destinations, events, older, paged, filtered, filters }: Props) {
     usePoll(3000, { only: ['events', 'older'] });
 
     return (
@@ -67,7 +154,17 @@ export default function Show({ source, receiving_url, destinations, events, olde
 
             <h2 className="mt-10 text-lg font-bold text-ink">Webhooks</h2>
 
-            {events.length === 0 ? (
+            {(filtered || events.length > 0 || paged) && <FilterBar source={source} filters={filters} />}
+
+            {events.length === 0 && filtered ? (
+                <Card className="mt-4 px-6 py-12 text-center">
+                    <h3 className="font-bold text-ink">No webhooks match</h3>
+                    <p className="mt-2 text-sm text-ink/65">Try different filters.</p>
+                    <Link href={`/sources/${source.id}`} className={`${buttonClass('secondary')} mt-4`}>
+                        Clear filters
+                    </Link>
+                </Card>
+            ) : events.length === 0 ? (
                 <Card className="mt-4 px-6 py-12 text-center">
                     <div className="mx-auto size-3 animate-pulse rounded-full bg-amber" />
                     <h3 className="mt-4 font-bold text-ink">
@@ -161,12 +258,15 @@ export default function Show({ source, receiving_url, destinations, events, olde
             {(older !== null || paged) && (
                 <div className="mt-4 flex gap-2">
                     {paged && (
-                        <Link href={`/sources/${source.id}`} className={buttonClass('secondary')}>
+                        <Link href={`/sources/${source.id}${query(filters)}`} className={buttonClass('secondary')}>
                             Newest
                         </Link>
                     )}
                     {older !== null && (
-                        <Link href={`/sources/${source.id}?before=${older}`} className={buttonClass('secondary')}>
+                        <Link
+                            href={`/sources/${source.id}${query(filters, older)}`}
+                            className={buttonClass('secondary')}
+                        >
                             Older
                         </Link>
                     )}

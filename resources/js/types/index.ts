@@ -49,6 +49,14 @@ export interface EventRow {
     last_status_code: number | null;
 }
 
+export type EventStatus = 'failed' | 'retrying' | 'pending' | 'delivered' | 'rejected' | 'duplicate' | 'skipped';
+
+export interface EventFilters {
+    status: EventStatus | null;
+    q: string | null;
+    since: '1h' | '24h' | '7d' | '30d' | null;
+}
+
 export interface Webhook {
     id: number;
     source_id: number;
