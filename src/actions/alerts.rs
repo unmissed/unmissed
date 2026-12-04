@@ -4,6 +4,7 @@ use laravel::mail::{self, Mailable, Message};
 use laravel::prelude::*;
 use serde_json::json;
 
+use crate::actions::deliveries;
 use crate::http::handlers::sources;
 use crate::models::{Alert, AlertKind, Delivery, Destination, Source};
 
@@ -77,6 +78,9 @@ pub async fn delivered(destination: &Destination) -> laravel::Result<()> {
     if closed.is_empty() {
         return Ok(());
     }
+
+    // Before the alert, so "being delivered now" is already true when it arrives.
+    deliveries::release_held(destination.id).await?;
 
     let source = Source::find_or_fail(destination.source_id).await?;
     let host = host(&destination.url);
