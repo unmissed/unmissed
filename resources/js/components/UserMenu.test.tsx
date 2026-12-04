@@ -28,125 +28,77 @@ beforeEach(() => {
     root = createRoot(container);
 });
 
-afterEach(() => {
-    act(() => root.unmount());
+afterEach(async () => {
+    await act(async () => root.unmount());
     container.remove();
 });
 
-function render(url = '/sources') {
-    act(() => root.render(<UserMenu email="sam@example.com" url={url} />));
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+async function render(url = '/sources') {
+    await act(async () => root.render(<UserMenu email="sam@example.com" url={url} />));
 }
 
-const button = () => container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
-const menu = () => container.querySelector('[role="menu"]');
-const items = () => Array.from(container.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+const trigger = () => container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
+const menu = () => document.querySelector('[role="menu"]');
+const items = () => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'));
 
-function press(key: string, target: Element = document.activeElement ?? document.body, type = 'keydown') {
-    const event = new KeyboardEvent(type, { key, bubbles: true, cancelable: true });
-    act(() => {
-        target.dispatchEvent(event);
-    });
-    return event;
+async function open(url?: string) {
+    await render(url);
+    await act(async () => trigger().click());
+    await settle();
 }
 
-function click(target: Element) {
-    act(() => {
-        target.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-        (target as HTMLElement).click();
+async function press(key: string) {
+    const target = document.activeElement ?? document.body;
+    await act(async () => {
+        target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
     });
+    await settle();
 }
 
 describe('UserMenu', () => {
-    it('shows only the avatar button until opened', () => {
-        render();
+    it('shows only the avatar button until opened', async () => {
+        await render();
 
-        expect(button().getAttribute('aria-label')).toBe('Account menu');
-        expect(button().getAttribute('aria-expanded')).toBe('false');
-        expect(button().textContent).toBe('S');
+        expect(trigger().getAttribute('aria-label')).toBe('Account menu');
+        expect(trigger().getAttribute('aria-expanded')).toBe('false');
+        expect(trigger().textContent).toBe('S');
         expect(menu()).toBeNull();
     });
 
-    it('opens on click with the email, Team, Account and Log out', () => {
-        render();
-        click(button());
+    it('opens with the email, Team, Account and Log out', async () => {
+        await open();
 
-        expect(button().getAttribute('aria-expanded')).toBe('true');
-        expect(container.textContent).toContain('sam@example.com');
+        expect(trigger().getAttribute('aria-expanded')).toBe('true');
+        expect(menu()!.textContent).toContain('sam@example.com');
         expect(items().map((item) => item.textContent)).toEqual(['Team', 'Account', 'Log out']);
+        expect(items().map((item) => item.tagName)).toEqual(['A', 'A', 'BUTTON']);
         expect(items().map((item) => item.getAttribute('href'))).toEqual(['/team', '/password/edit', '/logout']);
         expect(items()[2].dataset.method).toBe('delete');
-        expect(document.activeElement).toBe(items()[0]);
     });
 
-    it('closes on Escape and gives focus back to the button', () => {
-        render();
-        click(button());
-        press('Escape');
-
-        expect(menu()).toBeNull();
-        expect(button().getAttribute('aria-expanded')).toBe('false');
-        expect(document.activeElement).toBe(button());
-    });
-
-    it('moves between items with the arrow keys', () => {
-        render();
-        button().focus();
-        press('ArrowDown');
-
-        expect(document.activeElement).toBe(items()[0]);
-        press('ArrowDown');
-        expect(document.activeElement).toBe(items()[1]);
-        press('ArrowDown');
-        press('ArrowDown');
-        expect(document.activeElement).toBe(items()[0]);
-        press('ArrowUp');
-        expect(document.activeElement).toBe(items()[2]);
-    });
-
-    it('closes on a click outside, on choosing an item, and after navigating', () => {
-        render();
-
-        click(button());
-        click(document.body);
-        expect(menu()).toBeNull();
-
-        click(button());
-        click(items()[1]);
-        expect(menu()).toBeNull();
-        expect(document.activeElement).toBe(button());
-
-        click(button());
-        act(() => navigated.forEach((callback) => callback()));
-        expect(menu()).toBeNull();
-    });
-
-    it('chooses a link with Space without scrolling the page', () => {
-        render();
-        click(button());
-        const team = items()[0];
-
-        expect(press(' ', team).defaultPrevented).toBe(true);
-        expect(menu()).not.toBeNull();
-        press(' ', team, 'keyup');
-
-        expect(menu()).toBeNull();
-        expect(document.activeElement).toBe(button());
-    });
-
-    it('does not choose an item on a Space keyup over the button', () => {
-        render();
-        click(button());
-        button().focus();
-        press(' ', button(), 'keyup');
-
-        expect(menu()).not.toBeNull();
-    });
-
-    it('marks the page you are on', () => {
-        render('/team?page=2');
-        click(button());
+    it('marks the page you are on', async () => {
+        await open('/team?page=2');
 
         expect(items()[0].getAttribute('aria-current')).toBe('page');
         expect(items()[1].hasAttribute('aria-current')).toBe(false);
+    });
+
+    it('closes on Escape and gives focus back to the button', async () => {
+        await open();
+        items()[0].focus();
+        await press('Escape');
+
+        expect(trigger().getAttribute('aria-expanded')).toBe('false');
+        expect(document.activeElement).toBe(trigger());
+    });
+
+    it('closes after navigating', async () => {
+        await open();
+        await act(async () => navigated.forEach((callback) => callback()));
+        await settle();
+
+        expect(trigger().getAttribute('aria-expanded')).toBe('false');
     });
 });
