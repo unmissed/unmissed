@@ -1,4 +1,4 @@
-<!-- Thanks for the pull request. Read CONTRIBUTING.md first: https://github.com/unmissed/unmissed/blob/main/CONTRIBUTING.md. For anything bigger than a small fix, link the issue or Discussion it came from. -->
+<!-- Thanks for the pull request. For anything bigger than a small fix, link the issue or Discussion it came from. Contributing guide: https://github.com/unmissed/unmissed/blob/main/CONTRIBUTING.md -->
 
 ## What changed
 
