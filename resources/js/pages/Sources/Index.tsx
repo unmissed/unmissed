@@ -41,7 +41,10 @@ export default function Index({ sources }: { sources: SourceSummary[] }) {
                                         {source.name}
                                     </Link>
                                     <div className="mt-0.5 truncate text-sm text-ink/60">
-                                        Forwards to <span className="font-mono text-[13px]">{source.forward_url}</span>
+                                        Forwards to{' '}
+                                        <span className="font-mono text-[13px]">{source.destinations[0]}</span>
+                                        {source.destinations.length > 1 &&
+                                            ` and ${source.destinations.length - 1} more`}
                                     </div>
                                 </div>
                                 <div className="text-right text-sm">

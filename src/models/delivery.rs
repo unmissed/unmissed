@@ -16,6 +16,7 @@ pub enum DeliveryStatus {
 pub struct Delivery {
     pub id: i64,
     pub webhook_id: i64,
+    pub destination_id: i64,
     pub status: DeliveryStatus,
     #[default]
     pub attempts_count: i32,

@@ -287,7 +287,10 @@ async fn the_signing_secret_is_required_kept_and_encrypted(app: Application) -> 
 }
 
 async fn signed_source(scheme: SignatureScheme, secret: &str) -> laravel::Result<Source> {
-    let mut source = Source::factory().create().await?;
+    let mut source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
 
     update!(source {
         signature_scheme: Some(scheme),
@@ -319,7 +322,10 @@ fn now() -> i64 {
 
 #[laravel::test]
 async fn a_source_without_a_saved_secret_rejects_everything(app: Application) -> laravel::Result<()> {
-    let mut source = Source::factory().create().await?;
+    let mut source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
     update!(source {
         signature_scheme: Some(SignatureScheme::Github)
     })

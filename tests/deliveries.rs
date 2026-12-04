@@ -31,7 +31,10 @@ async fn delivery_for(webhook: &Webhook) -> laravel::Result<Delivery> {
 #[laravel::test]
 async fn a_webhook_is_forwarded_with_its_body_and_headers(app: Application) -> laravel::Result<()> {
     let http = client::fake().with("app.test/*", 200);
-    let source = create!(Source::factory() { forward_url: "https://app.test/webhooks" }).await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
     let webhook = receive(&source).await?;
 
     deliveries::work(10, 1).await?;
@@ -67,7 +70,10 @@ async fn a_webhook_waits_until_the_app_is_back(app: Application) -> laravel::Res
         "app.test/*",
         client::sequence().push(client::failed_connection()).push(503).push(200),
     );
-    let source = create!(Source::factory() { forward_url: "https://app.test/webhooks" }).await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
     let webhook = receive(&source).await?;
 
     deliveries::work(10, 1).await?;
@@ -98,7 +104,10 @@ async fn a_webhook_waits_until_the_app_is_back(app: Application) -> laravel::Res
 #[laravel::test]
 async fn a_webhook_fails_after_three_days_of_retries(app: Application) -> laravel::Result<()> {
     let _http = client::fake().with("app.test/*", 500);
-    let source = create!(Source::factory() { forward_url: "https://app.test/webhooks" }).await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
     let webhook = receive(&source).await?;
 
     for _ in 0..40 {
@@ -129,7 +138,10 @@ async fn a_webhook_fails_after_three_days_of_retries(app: Application) -> larave
 #[laravel::test]
 async fn a_webhook_held_by_a_killed_worker_is_sent_after_its_lease(app: Application) -> laravel::Result<()> {
     let http = client::fake().with("app.test/*", 200);
-    let source = create!(Source::factory() { forward_url: "https://app.test/webhooks" }).await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
     let webhook = receive(&source).await?;
 
     let claimed = deliveries::claim(10).await?;
@@ -154,11 +166,14 @@ async fn a_webhook_held_by_a_killed_worker_is_sent_after_its_lease(app: Applicat
 #[laravel::test]
 async fn a_delivered_webhook_can_be_sent_again(_app: Application) -> laravel::Result<()> {
     let http = client::fake().with("app.test/*", 200);
-    let source = create!(Source::factory() { forward_url: "https://app.test/webhooks" }).await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
     let webhook = receive(&source).await?;
     deliveries::work(10, 1).await?;
 
-    webhooks::resend(&webhook).await?;
+    webhooks::resend(&webhook, &source.destinations().await?).await?;
     deliveries::work(10, 1).await?;
 
     let count = Delivery::query()
@@ -175,11 +190,14 @@ async fn a_delivered_webhook_can_be_sent_again(_app: Application) -> laravel::Re
 #[laravel::test]
 async fn resending_a_retrying_webhook_sends_it_now(_app: Application) -> laravel::Result<()> {
     let http = client::fake().with("app.test/*", client::sequence().push(500).push(200));
-    let source = create!(Source::factory() { forward_url: "https://app.test/webhooks" }).await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
     let webhook = receive(&source).await?;
     deliveries::work(10, 1).await?;
 
-    webhooks::resend(&webhook).await?;
+    webhooks::resend(&webhook, &source.destinations().await?).await?;
     deliveries::work(10, 1).await?;
 
     let count = Delivery::query()
@@ -194,18 +212,51 @@ async fn resending_a_retrying_webhook_sends_it_now(_app: Application) -> laravel
 }
 
 #[laravel::test]
-async fn the_current_forward_url_is_used(_app: Application) -> laravel::Result<()> {
+async fn the_current_destination_url_is_used(_app: Application) -> laravel::Result<()> {
     let http = client::fake();
-    let mut source = create!(Source::factory() { forward_url: "https://old.test/hook" }).await?;
+    let source = Source::factory()
+        .forwarding_to("https://old.test/hook")
+        .create()
+        .await?;
     receive(&source).await?;
 
-    laravel::model::update!(source {
-        forward_url: "https://new.test/hook"
+    let mut destination = source.destinations().await?.remove(0);
+    laravel::model::update!(destination {
+        url: "https://new.test/hook"
     })
     .await?;
     deliveries::work(10, 1).await?;
 
     http.assert_sent(|request| request.url() == "https://new.test/hook");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn each_destination_gets_its_own_delivery_and_retries(_app: Application) -> laravel::Result<()> {
+    let http = client::fake().with("app.test/*", 200).with("analytics.test/*", 503);
+    let source = Source::factory()
+        .forwarding_to("https://app.test/hook")
+        .create()
+        .await?;
+    create!(app::models::Destination {
+        source_id: source.id,
+        url: "https://analytics.test/hook",
+    })
+    .await?;
+    let webhook = receive(&source).await?;
+
+    deliveries::work(10, 2).await?;
+
+    let deliveries = Delivery::query()
+        .filter(Delivery::webhook_id.eq(webhook.id))
+        .order_by(Delivery::id)
+        .get()
+        .await?;
+    assert_eq!(deliveries.len(), 2);
+    assert_eq!(deliveries[0].status, DeliveryStatus::Delivered);
+    assert_eq!(deliveries[1].status, DeliveryStatus::Retrying);
+    http.assert_sent_count(2);
 
     Ok(())
 }

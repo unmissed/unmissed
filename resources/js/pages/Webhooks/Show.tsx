@@ -2,7 +2,7 @@ import { Form, Link, usePoll } from '@inertiajs/react';
 import { Button, Card, PageHeader, StatusBadge } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { bytes, dateTime, prettyBody, timeAgo } from '@/lib/format';
-import type { Delivery, DeliveryAttempt, Source, Webhook } from '@/types';
+import type { Delivery, DeliveryAttempt, DeliveryStatus, Source, Webhook } from '@/types';
 
 interface Props {
     webhook: Webhook;
@@ -13,9 +13,22 @@ interface Props {
     deliveries: Delivery[];
 }
 
+const statusRank: Record<DeliveryStatus, number> = { failed: 0, retrying: 1, pending: 2, delivered: 3 };
+
 export default function Show({ webhook, source, headers, body, body_truncated, deliveries }: Props) {
-    const latest = deliveries[0];
-    const active = deliveries.some((delivery) => delivery.status === 'pending' || delivery.status === 'retrying');
+    const latestPerDestination = deliveries.filter(
+        (delivery, index) =>
+            deliveries.findIndex((other) => other.destination_id === delivery.destination_id) === index,
+    );
+    const latest = [...latestPerDestination].sort((a, b) => statusRank[a.status] - statusRank[b.status])[0];
+    const active = latestPerDestination.some(
+        (delivery) => delivery.status === 'pending' || delivery.status === 'retrying',
+    );
+    const multiple = latestPerDestination.length > 1;
+
+    function isFirst(delivery: Delivery, index: number) {
+        return !deliveries.slice(index + 1).some((other) => other.destination_id === delivery.destination_id);
+    }
 
     usePoll(3000, { only: ['deliveries'] });
 
@@ -41,7 +54,7 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                 <Form action={`/webhooks/${webhook.id}/resends`} method="post">
                     {({ processing }) => (
                         <Button type="submit" disabled={processing}>
-                            {active ? 'Send now' : latest ? 'Resend' : 'Forward anyway'}
+                            {active ? 'Send now' : latest ? (multiple ? 'Resend to all' : 'Resend') : 'Forward anyway'}
                         </Button>
                     )}
                 </Form>
@@ -107,18 +120,53 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                         {deliveries.map((delivery, index) => (
                             <Card key={delivery.id} className="overflow-hidden">
                                 <div className="flex items-center justify-between gap-3 border-b border-ink/10 px-4 py-3">
-                                    <div className="text-sm font-semibold text-ink">
-                                        {index === deliveries.length - 1 && !webhook.rejection
-                                            ? 'First delivery'
-                                            : 'Resent'}
-                                        <span
-                                            className="ml-2 font-normal text-ink/55"
-                                            title={dateTime(delivery.created_at)}
-                                        >
-                                            {timeAgo(delivery.created_at)}
-                                        </span>
+                                    <div className="min-w-0">
+                                        {delivery.url && (
+                                            <div
+                                                className="truncate font-mono text-xs text-ink/60"
+                                                title={delivery.url}
+                                            >
+                                                {delivery.url}
+                                            </div>
+                                        )}
+                                        <div className="text-sm font-semibold text-ink">
+                                            {isFirst(delivery, index) && !webhook.rejection
+                                                ? 'First delivery'
+                                                : 'Resent'}
+                                            <span
+                                                className="ml-2 font-normal text-ink/55"
+                                                title={dateTime(delivery.created_at)}
+                                            >
+                                                {timeAgo(delivery.created_at)}
+                                            </span>
+                                        </div>
                                     </div>
-                                    <StatusBadge status={delivery.status} />
+                                    <div className="flex shrink-0 items-center gap-2">
+                                        {multiple && latestPerDestination.includes(delivery) && (
+                                            <Form action={`/webhooks/${webhook.id}/resends`} method="post">
+                                                {({ processing }) => (
+                                                    <>
+                                                        <input
+                                                            type="hidden"
+                                                            name="destination_id"
+                                                            value={delivery.destination_id}
+                                                        />
+                                                        <button
+                                                            type="submit"
+                                                            disabled={processing}
+                                                            className="text-xs font-semibold text-kingfisher-deep hover:underline"
+                                                        >
+                                                            {delivery.status === 'pending' ||
+                                                            delivery.status === 'retrying'
+                                                                ? 'Send now'
+                                                                : 'Resend'}
+                                                        </button>
+                                                    </>
+                                                )}
+                                            </Form>
+                                        )}
+                                        <StatusBadge status={delivery.status} />
+                                    </div>
                                 </div>
                                 <DeliverySummary delivery={delivery} />
                                 {delivery.attempts.length > 0 && (
