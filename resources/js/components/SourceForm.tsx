@@ -1,5 +1,6 @@
 import { Form } from '@inertiajs/react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { LocalhostHint } from '@/components/LocalhostHint';
 import { Button, Field } from '@/components/ui';
 import type { FilterOn, SignatureScheme, Source } from '@/types';
 
@@ -88,6 +89,7 @@ export default function SourceForm({
     );
     const idLocation = (scheme && eventIds[scheme]) || { on: 'body', field: '' };
     const keepsSecret = hasSigningSecret && scheme !== '' && scheme === source?.signature_scheme;
+    const forwardUrl = useRef<HTMLInputElement>(null);
 
     return (
         <Form
@@ -108,15 +110,19 @@ export default function SourceForm({
                         error={errors.name}
                     />
                     {!source && (
-                        <Field
-                            label="Forward to"
-                            name="forward_url"
-                            type="url"
-                            placeholder="https://your-app.com/webhooks/stripe"
-                            required
-                            hint="Your app's webhook endpoint. Every webhook is sent here until your app accepts it. You can add more destinations later."
-                            error={errors.forward_url}
-                        />
+                        <div>
+                            <Field
+                                ref={forwardUrl}
+                                label="Forward to"
+                                name="forward_url"
+                                type="url"
+                                placeholder="https://your-app.com/webhooks/stripe"
+                                required
+                                hint="Your app's webhook endpoint. Every webhook is sent here until your app accepts it. You can add more destinations later."
+                                error={errors.forward_url}
+                            />
+                            <LocalhostHint input={forwardUrl} />
+                        </div>
                     )}
 
                     <label className="block">

@@ -1,5 +1,6 @@
 import { Form, Link, router } from '@inertiajs/react';
-import { useState } from 'react';
+import { type Ref, useRef, useState } from 'react';
+import { LocalhostHint } from '@/components/LocalhostHint';
 import SourceForm from '@/components/SourceForm';
 import { Button, Card, CopyField, PageHeader } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
@@ -18,6 +19,8 @@ export default function Edit({
     unreadable_secret: boolean;
     destinations: Destination[];
 }) {
+    const newUrl = useRef<HTMLInputElement>(null);
+
     function destroy() {
         if (confirm(`Delete ${source.name}? Its receiving URL stops working and its webhooks are deleted.`)) {
             router.delete(`/sources/${source.id}`);
@@ -82,6 +85,7 @@ export default function Edit({
                                 </label>
                                 <div className="mt-1.5 flex gap-2">
                                     <UrlInput
+                                        ref={newUrl}
                                         id="new-destination-url"
                                         placeholder="https://analytics.example.com/hooks"
                                     />
@@ -89,6 +93,7 @@ export default function Edit({
                                         Add
                                     </Button>
                                 </div>
+                                <LocalhostHint input={newUrl} />
                                 {errors.url && <FieldError message={errors.url} />}
                                 <FilterFields scheme={source.signature_scheme} errors={errors} />
                                 <RateFields key={destinations.length} errors={errors} />
@@ -123,6 +128,7 @@ function DestinationRow({
     removable: boolean;
 }) {
     const bag = `destination-${destination.id}`;
+    const url = useRef<HTMLInputElement>(null);
 
     function remove() {
         if (confirm(`Stop sending webhooks to ${destination.url}? Its delivery history is deleted too.`)) {
@@ -142,7 +148,11 @@ function DestinationRow({
                 <>
                     <input type="hidden" name="_form" value={bag} />
                     <div className="flex gap-2">
-                        <UrlInput defaultValue={destination.url} aria-label={`Destination ${destination.url}`} />
+                        <UrlInput
+                            ref={url}
+                            defaultValue={destination.url}
+                            aria-label={`Destination ${destination.url}`}
+                        />
                         {isDirty && (
                             <Button type="submit" variant="secondary" disabled={processing}>
                                 Save
@@ -154,6 +164,7 @@ function DestinationRow({
                             </Button>
                         )}
                     </div>
+                    <LocalhostHint input={url} />
                     {errors.url && <FieldError message={errors.url} />}
                     <FilterFields destination={destination} scheme={scheme} errors={errors} />
                     <RateFields destination={destination} errors={errors} />
@@ -306,7 +317,13 @@ function RateFields({
     );
 }
 
-function UrlInput(props: { id?: string; defaultValue?: string; placeholder?: string; 'aria-label'?: string }) {
+function UrlInput(props: {
+    ref?: Ref<HTMLInputElement>;
+    id?: string;
+    defaultValue?: string;
+    placeholder?: string;
+    'aria-label'?: string;
+}) {
     return (
         <input
             name="url"

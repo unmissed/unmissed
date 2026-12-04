@@ -29,6 +29,8 @@ services:
             OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
             OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
             OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-unmissed}
+        extra_hosts: &hosts
+            - 'host.docker.internal:host-gateway'
         ports:
             - '${BIND_ADDRESS:-0.0.0.0}:${PORT:-8080}:8080'
         volumes:
@@ -46,6 +48,7 @@ services:
         image: unmissed
         command: worker
         environment: *env
+        extra_hosts: *hosts
         volumes:
             - data:/data
         depends_on:

@@ -1,4 +1,4 @@
-import { useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react';
+import { useState, type ButtonHTMLAttributes, type ComponentProps, type ReactNode } from 'react';
 import type { DeliveryStatus } from '@/types';
 
 const buttonVariants = {
@@ -28,7 +28,7 @@ export function Field({
     error,
     hint,
     ...props
-}: InputHTMLAttributes<HTMLInputElement> & { label: string; error?: string; hint?: string }) {
+}: ComponentProps<'input'> & { label: string; error?: string; hint?: string }) {
     return (
         <label className="block">
             <span className="text-sm font-semibold text-ink">{label}</span>

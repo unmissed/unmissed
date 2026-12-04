@@ -50,6 +50,8 @@ The first `docker compose up` builds from source and takes a few minutes.
 
 Open port 8080 and create your account, then invite your team from the Team page. Put it behind HTTPS before you give its URLs to anyone.
 
+App on the same machine? Forward to `http://host.docker.internal:3000`, not `localhost`.
+
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `APP_URL` | `http://localhost:8080` | The public address. Receiving URLs start with it. |

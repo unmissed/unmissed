@@ -322,3 +322,35 @@ async fn a_webhook_goes_to_every_destination_and_can_be_resent_to_one(app: Appli
 
     Ok(())
 }
+
+#[laravel::test]
+async fn pages_know_when_unmissed_runs_outside_docker(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    app.get("/sources")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("in_docker", false);
+
+    Ok(())
+}
+
+fn app_in_docker() -> Application {
+    app::testing::configure()
+        .with_env("UNMISSED_IN_DOCKER", "true")
+        .create()
+}
+
+#[laravel::test(app = app_in_docker)]
+async fn pages_know_when_unmissed_runs_in_docker(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    app.get("/sources")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("in_docker", true);
+
+    Ok(())
+}

@@ -2,6 +2,7 @@ use laravel::inertia::{self, Props, props};
 use laravel::prelude::*;
 use serde_json::json;
 
+use crate::config::docker::Docker;
 use crate::models::User;
 
 pub struct HandleInertiaRequests;
@@ -14,6 +15,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             name => laravel::config().app.name.clone(),
             auth => json!({ "user": user.map(|user| json!({ "email": user.email, "role": user.role })) }),
             status => request.session().ok().and_then(|session| session.get::<String>("status")),
+            in_docker => laravel::config().section::<Docker>().is_running(),
         })
     }
 
