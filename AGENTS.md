@@ -26,6 +26,17 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 - Lint/format frontend: `bun run check` / `bun run check:fix`
 - Build frontend assets: `bun run build` (or `bun run build:ssr` for SSR)
 
+## Running the app
+
+- Use the database `.env` already points at. Don't change `DATABASE_URL` or `DB_SCHEMA`, and don't create a database of your own. Each checkout can have its own `DB_SCHEMA`, and `cargo run -- migrate --seed` fills it with an account you can log in as: `dev@unmissed.test` / `password`.
+- With [Porch](https://github.com/akshitkrnagpal/porch) installed, run `bun run dev:porch`. It serves the app at `unmissed.localhost`, or `<branch>.unmissed.localhost` in a git worktree, on your Porch port. Keep the name `unmissed` so every checkout's URL is predictable.
+- To leave it running in the background, start it detached and stop it by the name in the printed URL when you're done:
+  ```sh
+  porch run --detach --name unmissed -- sh -c 'SERVER_PORT=$PORT APP_URL=$PORCH_URL TRUSTED_PROXIES=127.0.0.1 exec bun run dev'
+  porch stop <name>
+  ```
+- Without Porch, `bun run dev` serves it at `APP_URL` from `.env`.
+
 ## Conventions
 
 - Check the installed framework docs first. Never guess Laravel for Rust APIs from Laravel PHP or other Rust frameworks—use the `writing-laravel-rust-apps` skill to locate and read the exact Markdown docs for the installed `laravel-rust` version.
