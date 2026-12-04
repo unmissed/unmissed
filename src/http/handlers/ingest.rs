@@ -2,21 +2,22 @@ use laravel::prelude::*;
 
 use crate::actions;
 use crate::actions::signatures;
+use crate::http::middleware::MultipartContentType;
 use crate::models::Source;
+use laravel::http::header;
 
 pub async fn store(source: Source, request: Request) -> laravel::Result<Response> {
-    let Some(body) = request.content() else {
-        return Ok((
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "Multipart bodies are not supported yet.",
-        )
-            .into_response());
-    };
+    let body = request.content().cloned().unwrap_or_default();
+    let multipart = request.extension::<MultipartContentType>();
 
     let headers = request
         .headers()
         .iter()
         .map(|(name, value)| {
+            let value = match multipart {
+                Some(MultipartContentType(original)) if name == header::CONTENT_TYPE => original,
+                _ => value,
+            };
             (
                 name.as_str().to_owned(),
                 String::from_utf8_lossy(value.as_bytes()).into_owned(),
@@ -24,7 +25,7 @@ pub async fn store(source: Source, request: Request) -> laravel::Result<Response
         })
         .collect::<Vec<_>>();
 
-    if let Some(challenge) = signatures::slack_challenge(&source, &headers, body) {
+    if let Some(challenge) = signatures::slack_challenge(&source, &headers, &body) {
         return Ok(Json(serde_json::json!({ "challenge": challenge })).into_response());
     }
 

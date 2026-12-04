@@ -97,7 +97,7 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                                 {prettyBody(body, webhook.content_type)}
                             </pre>
                         )}
-                        {body_truncated && (
+                        {body !== null && body_truncated && (
                             <p className="border-t border-ink/10 px-5 py-2 text-xs text-ink/60">
                                 Showing the first 1 MB.
                             </p>
