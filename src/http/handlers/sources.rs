@@ -166,7 +166,7 @@ struct SourceSummary {
 #[derive(Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 enum Health {
-    /// The app is down; `count` deliveries are waiting for it.
+    /// The app is down; `count` webhooks are waiting for it.
     Down {
         count: i64,
     },
@@ -179,6 +179,9 @@ enum Health {
     Rejected {
         count: i64,
     },
+    Sending {
+        count: i64,
+    },
     Healthy,
 }
 
@@ -187,8 +190,9 @@ struct SourceStats {
     source_id: i64,
     webhooks_count: i64,
     last_received_at: Option<Timestamp>,
-    waiting_count: i64,
+    down_count: i64,
     retrying_count: i64,
+    sending_count: i64,
     gave_up_count: i64,
     rejected_count: i64,
 }
@@ -196,9 +200,7 @@ struct SourceStats {
 impl SourceStats {
     fn health(&self, down: bool) -> Option<Health> {
         Some(if down {
-            Health::Down {
-                count: self.waiting_count,
-            }
+            Health::Down { count: self.down_count }
         } else if self.gave_up_count > 0 {
             Health::GaveUp {
                 count: self.gave_up_count,
@@ -210,6 +212,10 @@ impl SourceStats {
         } else if self.rejected_count > 0 {
             Health::Rejected {
                 count: self.rejected_count,
+            }
+        } else if self.sending_count > 0 {
+            Health::Sending {
+                count: self.sending_count,
             }
         } else if self.webhooks_count > 0 {
             Health::Healthy
@@ -250,8 +256,9 @@ async fn source_stats() -> laravel::Result<Vec<SourceStats>> {
     // delivery is never due before its webhook arrived, so `next_attempt_at` bounds that scan.
     let stats = db::query!(
         "SELECT s.id AS source_id, received.webhooks_count, received.last_received_at,
-                COALESCE(waiting.waiting_count, 0) AS waiting_count,
+                COALESCE(waiting.down_count, 0) AS down_count,
                 COALESCE(waiting.retrying_count, 0) AS retrying_count,
+                COALESCE(waiting.sending_count, 0) AS sending_count,
                 COALESCE(gave_up.gave_up_count, 0) AS gave_up_count,
                 rejected.rejected_count
          FROM sources s
@@ -263,11 +270,13 @@ async fn source_stats() -> laravel::Result<Vec<SourceStats>> {
              SELECT COUNT(*) AS rejected_count
              FROM webhooks
              WHERE source_id = s.id AND created_at >= {day_ago} AND rejection IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM deliveries WHERE webhook_id = webhooks.id)
          ) rejected
          LEFT JOIN (
              SELECT dst.source_id,
-                    COUNT(*) AS waiting_count,
-                    COUNT(*) FILTER (WHERE d.status = 'retrying') AS retrying_count
+                    COUNT(DISTINCT d.webhook_id) FILTER (WHERE dst.alerted_at IS NOT NULL) AS down_count,
+                    COUNT(DISTINCT d.webhook_id) FILTER (WHERE d.status = 'retrying') AS retrying_count,
+                    COUNT(DISTINCT d.webhook_id) FILTER (WHERE d.status = 'pending') AS sending_count
              FROM deliveries d
              JOIN destinations dst ON dst.id = d.destination_id
              WHERE d.status IN ('pending', 'retrying')

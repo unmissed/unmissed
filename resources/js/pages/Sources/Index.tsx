@@ -9,14 +9,18 @@ const chipClass = 'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 t
 
 const tones = {
     red: { className: 'bg-red-600/10 text-red-700 hover:bg-red-600/15', dot: 'bg-red-600' },
-    amber: { className: 'bg-amber/15 text-amber-deep hover:bg-amber/25', dot: 'bg-amber' },
+    amber: { className: 'bg-amber/15 text-amber-ink hover:bg-amber/25', dot: 'bg-amber' },
     good: { className: 'bg-kingfisher/12 text-kingfisher-deep hover:bg-kingfisher/20', dot: 'bg-kingfisher' },
 };
 
 function describe(health: SourceHealth): { label: string; tone: keyof typeof tones; query: string } {
     switch (health.state) {
         case 'down':
-            return { label: `App down · ${health.count.toLocaleString()} waiting`, tone: 'red', query: '' };
+            return {
+                label: health.count > 0 ? `App down · ${health.count.toLocaleString()} waiting` : 'App down',
+                tone: 'red',
+                query: '',
+            };
         case 'gave_up':
             return { label: `${health.count.toLocaleString()} gave up`, tone: 'red', query: '?status=failed&since=7d' };
         case 'retrying':
@@ -27,6 +31,8 @@ function describe(health: SourceHealth): { label: string; tone: keyof typeof ton
                 tone: 'amber',
                 query: '?status=rejected&since=24h',
             };
+        case 'sending':
+            return { label: `${health.count.toLocaleString()} sending`, tone: 'good', query: '?status=pending' };
         case 'healthy':
             return { label: 'All delivered', tone: 'good', query: '' };
     }
@@ -98,7 +104,7 @@ export default function Index({ sources }: { sources: SourceSummary[] }) {
                                         <div className="mt-2 flex flex-wrap gap-2">
                                             {source.health && <HealthBadge source={source} health={source.health} />}
                                             {source.signatures_unchecked && (
-                                                <span className={`${chipClass} bg-amber/15 text-amber-deep`}>
+                                                <span className={`${chipClass} bg-amber/15 text-amber-ink`}>
                                                     Signatures not checked
                                                 </span>
                                             )}

@@ -82,7 +82,7 @@ async fn webhooks_given_up_on_this_week_are_counted(app: Application) -> laravel
 }
 
 #[laravel::test]
-async fn a_down_app_shows_how_many_deliveries_are_waiting(app: Application) -> laravel::Result<()> {
+async fn a_down_app_shows_how_many_webhooks_are_waiting(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let source = forwarding_source().await?;
     let retrying = receive(&source).await?;
@@ -105,6 +105,7 @@ async fn the_worst_state_wins(app: Application) -> laravel::Result<()> {
     set_status(&retrying, DeliveryStatus::Retrying).await?;
     let failed = receive(&source).await?;
     set_status(&failed, DeliveryStatus::Failed).await?;
+    let sending = receive(&source).await?;
     update!(source {
         signature_scheme: Some(SignatureScheme::Github),
         signing_secret: Some(Source::seal("secret")?),
@@ -113,7 +114,7 @@ async fn the_worst_state_wins(app: Application) -> laravel::Result<()> {
     receive(&source).await?;
     mark_down(&source).await?;
 
-    assert_health(&app, &user, json!({ "state": "down", "count": 1 })).await;
+    assert_health(&app, &user, json!({ "state": "down", "count": 2 })).await;
 
     clear_down(&source).await?;
     assert_health(&app, &user, json!({ "state": "gave_up", "count": 1 })).await;
@@ -122,6 +123,98 @@ async fn the_worst_state_wins(app: Application) -> laravel::Result<()> {
     assert_health(&app, &user, json!({ "state": "retrying", "count": 1 })).await;
 
     set_status(&retrying, DeliveryStatus::Delivered).await?;
+    assert_health(&app, &user, json!({ "state": "rejected", "count": 1 })).await;
+
+    app.travel(25.hours());
+    assert_health(&app, &user, json!({ "state": "sending", "count": 1 })).await;
+
+    set_status(&sending, DeliveryStatus::Delivered).await?;
+    assert_health(&app, &user, json!({ "state": "healthy" })).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn webhooks_still_on_their_way_show_as_sending(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let source = forwarding_source().await?;
+    receive(&source).await?;
+    receive(&source).await?;
+    let delivered = receive(&source).await?;
+    set_status(&delivered, DeliveryStatus::Delivered).await?;
+
+    assert_health(&app, &user, json!({ "state": "sending", "count": 2 })).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_the_down_destinations_waiting_webhooks_are_counted(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let source = forwarding_source().await?;
+    let down = destination(&source, "https://app.test/webhooks").await?;
+    let up = create!(Destination {
+        source_id: source.id,
+        url: "https://other.test/webhooks",
+    })
+    .await?;
+    let caught_up = receive(&source).await?;
+    set_status_at(&caught_up, &down, DeliveryStatus::Delivered).await?;
+    set_status_at(&caught_up, &up, DeliveryStatus::Retrying).await?;
+    mark_destination_down(&down).await?;
+
+    assert_health(&app, &user, json!({ "state": "down", "count": 0 })).await;
+
+    let waiting = receive(&source).await?;
+    set_status_at(&waiting, &down, DeliveryStatus::Retrying).await?;
+
+    assert_health(&app, &user, json!({ "state": "down", "count": 1 })).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_webhook_retrying_at_two_destinations_counts_once(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let source = forwarding_source().await?;
+    let first = destination(&source, "https://app.test/webhooks").await?;
+    let second = create!(Destination {
+        source_id: source.id,
+        url: "https://other.test/webhooks",
+    })
+    .await?;
+    let webhook = receive(&source).await?;
+    set_status_at(&webhook, &first, DeliveryStatus::Retrying).await?;
+    set_status_at(&webhook, &second, DeliveryStatus::Retrying).await?;
+
+    assert_health(&app, &user, json!({ "state": "retrying", "count": 1 })).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_rejected_webhook_sent_on_anyway_is_not_counted(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut source = forwarding_source().await?;
+    update!(source {
+        signature_scheme: Some(SignatureScheme::Github),
+        signing_secret: Some(Source::seal("secret")?),
+    })
+    .await?;
+    let sent_anyway = receive(&source).await?;
+    let destination = destination(&source, "https://app.test/webhooks").await?;
+    create!(Delivery {
+        webhook_id: sent_anyway.id,
+        destination_id: destination.id,
+        status: DeliveryStatus::Delivered,
+        next_attempt_at: laravel::now(),
+    })
+    .await?;
+
+    assert_health(&app, &user, json!({ "state": "healthy" })).await;
+
+    receive(&source).await?;
+
     assert_health(&app, &user, json!({ "state": "rejected", "count": 1 })).await;
 
     Ok(())
@@ -241,6 +334,32 @@ async fn resend(webhook: &Webhook, status: DeliveryStatus) -> laravel::Result<()
         next_attempt_at: laravel::now(),
     })
     .await?;
+
+    Ok(())
+}
+
+async fn destination(source: &Source, url: &str) -> laravel::Result<Destination> {
+    Destination::query()
+        .filter(Destination::source_id.eq(source.id) & Destination::url.eq(url))
+        .first_or_fail()
+        .await
+}
+
+async fn set_status_at(webhook: &Webhook, destination: &Destination, status: DeliveryStatus) -> laravel::Result<()> {
+    let mut delivery = Delivery::query()
+        .filter(Delivery::webhook_id.eq(webhook.id) & Delivery::destination_id.eq(destination.id))
+        .first_or_fail()
+        .await?;
+    update!(delivery { status: status }).await?;
+
+    Ok(())
+}
+
+async fn mark_destination_down(destination: &Destination) -> laravel::Result<()> {
+    let now = laravel::now().timestamp();
+    laravel::db::query!("UPDATE destinations SET alerted_at = {now} WHERE id = {destination.id}")
+        .statement()
+        .await?;
 
     Ok(())
 }

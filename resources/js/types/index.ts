@@ -34,7 +34,7 @@ export interface Destination {
 export type RatePer = 'second' | 'minute';
 
 export type SourceHealth =
-    | { state: 'down' | 'gave_up' | 'retrying' | 'rejected'; count: number }
+    | { state: 'down' | 'gave_up' | 'retrying' | 'rejected' | 'sending'; count: number }
     | { state: 'healthy' };
 
 export interface SourceSummary extends Source {
