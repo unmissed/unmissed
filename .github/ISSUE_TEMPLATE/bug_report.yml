@@ -1,0 +1,52 @@
+name: Bug report
+description: Something in Unmissed doesn't work the way it should.
+labels: [bug]
+body:
+    - type: markdown
+      attributes:
+          value: Found a security problem? Don't post it here. Follow [SECURITY.md](https://github.com/unmissed/unmissed/blob/main/SECURITY.md) instead.
+    - type: input
+      id: version
+      attributes:
+          label: Unmissed version or commit
+          description: The release you run, or the commit from `git rev-parse --short HEAD` in your copy.
+          placeholder: b91e050
+      validations:
+          required: true
+    - type: dropdown
+      id: install
+      attributes:
+          label: How do you run it?
+          options:
+              - Docker Compose
+              - From source
+      validations:
+          required: true
+    - type: textarea
+      id: what-happened
+      attributes:
+          label: What happened?
+      validations:
+          required: true
+    - type: textarea
+      id: expected
+      attributes:
+          label: What did you expect to happen?
+      validations:
+          required: true
+    - type: textarea
+      id: steps
+      attributes:
+          label: Steps to reproduce
+          placeholder: |
+              1. Add a Stripe source
+              2. Send a test webhook from Stripe
+              3. ...
+      validations:
+          required: true
+    - type: textarea
+      id: logs
+      attributes:
+          label: Logs
+          description: With Docker Compose, run `docker compose logs app`. Remove secrets, tokens and anything else you don't want public first.
+          render: text
