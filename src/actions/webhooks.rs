@@ -1,6 +1,7 @@
 use laravel::db;
 use laravel::model::{create, update};
 
+use crate::actions::signatures;
 use crate::models::{Delivery, DeliveryStatus, Source, Webhook};
 
 pub async fn receive(
@@ -9,6 +10,8 @@ pub async fn receive(
     headers: Vec<(String, String)>,
     body: Vec<u8>,
 ) -> laravel::Result<Webhook> {
+    let rejection = signatures::verify(source, &headers, &body).err();
+
     let content_type = headers
         .iter()
         .find(|(name, _)| name == "content-type")
@@ -24,15 +27,18 @@ pub async fn receive(
             body: body.clone(),
             content_type: content_type.clone(),
             size: size,
+            rejection: rejection,
         })
         .await?;
 
-        create!(Delivery {
-            webhook_id: webhook.id,
-            status: DeliveryStatus::Pending,
-            next_attempt_at: laravel::now(),
-        })
-        .await?;
+        if webhook.rejection.is_none() {
+            create!(Delivery {
+                webhook_id: webhook.id,
+                status: DeliveryStatus::Pending,
+                next_attempt_at: laravel::now(),
+            })
+            .await?;
+        }
 
         Ok(webhook)
     })

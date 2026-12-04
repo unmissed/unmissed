@@ -4437,10 +4437,14 @@ dependencies = [
 name = "unmissed"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "hex",
+ "hmac",
  "laravel-rust",
  "mimalloc",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
  "tokio",
  "tracing",

@@ -1,10 +1,14 @@
 export type DeliveryStatus = 'pending' | 'retrying' | 'delivered' | 'failed';
 
+export type SignatureScheme = 'stripe' | 'github' | 'shopify' | 'slack' | 'standard_webhooks' | 'hmac';
+
 export interface Source {
     id: number;
     name: string;
     token: string;
     forward_url: string;
+    signature_scheme: SignatureScheme | null;
+    signature_header: string | null;
     created_at: string;
     updated_at: string;
 }
@@ -21,9 +25,10 @@ export interface EventRow {
     size: number;
     content_type: string | null;
     created_at: string;
-    status: DeliveryStatus;
-    attempts_count: number;
-    next_attempt_at: string;
+    rejection: string | null;
+    status: DeliveryStatus | null;
+    attempts_count: number | null;
+    next_attempt_at: string | null;
     last_status_code: number | null;
 }
 
@@ -33,6 +38,7 @@ export interface Webhook {
     method: string;
     content_type: string | null;
     size: number;
+    rejection: string | null;
     created_at: string;
 }
 

@@ -3,10 +3,11 @@ use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
+use laravel::validation::invalid;
 use serde::Serialize;
 
 use crate::http::handlers::ingest;
-use crate::models::{DeliveryStatus, Source};
+use crate::models::{DeliveryStatus, SignatureScheme, Source};
 
 #[laravel::input(fills = Source)]
 #[validate(authenticated)]
@@ -15,6 +16,26 @@ pub struct SourceForm {
     pub name: String,
     #[validate(required, url, max_length(2048))]
     pub forward_url: String,
+    pub signature_scheme: Option<SignatureScheme>,
+    #[fill(skip)]
+    #[validate(max_length(1000))]
+    pub signing_secret: Option<String>,
+    #[validate(required_if(signature_scheme, "hmac"), max_length(100), regex("^[A-Za-z0-9-]+$"))]
+    pub signature_header: Option<String>,
+}
+
+impl SourceForm {
+    fn signing_secret(&self, current: Option<&str>) -> laravel::Result<Option<String>> {
+        if self.signature_scheme.is_none() {
+            return Ok(None);
+        }
+
+        match (&self.signing_secret, current) {
+            (Some(secret), _) => Ok(Some(secret.clone())),
+            (None, Some(current)) => Ok(Some(current.to_owned())),
+            (None, None) => invalid!(signing_secret => "Enter the signing secret from the sender."),
+        }
+    }
 }
 
 #[laravel::query]
@@ -45,9 +66,10 @@ struct EventRow {
     size: i64,
     content_type: Option<String>,
     created_at: Timestamp,
-    status: DeliveryStatus,
-    attempts_count: i32,
-    next_attempt_at: Timestamp,
+    rejection: Option<String>,
+    status: Option<DeliveryStatus>,
+    attempts_count: Option<i32>,
+    next_attempt_at: Option<Timestamp>,
     last_status_code: Option<i32>,
 }
 
@@ -85,8 +107,11 @@ pub async fn create() -> Page {
 }
 
 pub async fn store(Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> {
+    let signing_secret = form.signing_secret(None)?;
+
     let source = create!(Source {
         token: Source::new_token(),
+        signing_secret: signing_secret,
         ..form
     })
     .await?;
@@ -101,10 +126,10 @@ pub async fn show(source: Source, Query(filters): Query<EventFilters>) -> larave
     let limit = EVENTS_PER_PAGE + 1;
 
     let mut events = db::query!(
-        "SELECT w.id, w.method, w.size, w.content_type, w.created_at,
+        "SELECT w.id, w.method, w.size, w.content_type, w.created_at, w.rejection,
                 d.status, d.attempts_count, d.next_attempt_at, d.last_status_code
          FROM webhooks w
-         JOIN LATERAL (
+         LEFT JOIN LATERAL (
              SELECT status, attempts_count, next_attempt_at, last_status_code
              FROM deliveries WHERE webhook_id = w.id ORDER BY id DESC LIMIT 1
          ) d ON true
@@ -133,11 +158,22 @@ pub async fn show(source: Source, Query(filters): Query<EventFilters>) -> larave
 pub async fn edit(source: Source) -> laravel::Result<Page> {
     let receiving_url = route!(ingest::store, &source)?;
 
-    Ok(inertia::render("Sources/Edit", props! { source, receiving_url }))
+    let has_signing_secret = source.signing_secret.is_some();
+
+    Ok(inertia::render(
+        "Sources/Edit",
+        props! { source, receiving_url, has_signing_secret },
+    ))
 }
 
 pub async fn update(mut source: Source, Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> {
-    update!(source { ..form }).await?;
+    let signing_secret = form.signing_secret(source.signing_secret.as_deref().map(String::as_str))?;
+
+    update!(source {
+        signing_secret: signing_secret,
+        ..form
+    })
+    .await?;
 
     inertia::flash("toast", "Source saved.")?;
 

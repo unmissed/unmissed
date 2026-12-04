@@ -88,15 +88,19 @@ export default function Show({ source, receiving_url, events, older, paged }: Pr
                                             className="absolute inset-0"
                                             aria-label={`Webhook ${event.id}`}
                                         />
-                                        <StatusBadge status={event.status} />
+                                        <StatusBadge status={event.status ?? 'rejected'} />
                                     </td>
                                     <td className="px-5 py-3 text-ink" title={dateTime(event.created_at)}>
                                         {timeAgo(event.created_at)}
                                     </td>
                                     <td className="hidden px-5 py-3 text-ink/70 sm:table-cell">{bytes(event.size)}</td>
                                     <td className="hidden px-5 py-3 text-ink/70 md:table-cell">
-                                        {event.attempts_count}
-                                        {event.status === 'retrying' && (
+                                        {event.status === null ? (
+                                            <span className="text-ink/50">Not forwarded</span>
+                                        ) : (
+                                            event.attempts_count
+                                        )}
+                                        {event.status === 'retrying' && event.next_attempt_at && (
                                             <span className="text-ink/50">
                                                 {' '}
                                                 · next {timeAgo(event.next_attempt_at)}

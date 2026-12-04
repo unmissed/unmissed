@@ -44,14 +44,15 @@ export function Field({
     );
 }
 
-const statusStyles: Record<DeliveryStatus, { label: string; className: string; dot: string }> = {
+const statusStyles: Record<DeliveryStatus | 'rejected', { label: string; className: string; dot: string }> = {
     pending: { label: 'Sending', className: 'bg-ink/5 text-ink/70', dot: 'bg-ink/40 animate-pulse' },
     retrying: { label: 'Retrying', className: 'bg-amber/15 text-amber-deep', dot: 'bg-amber animate-pulse' },
     delivered: { label: 'Delivered', className: 'bg-kingfisher/12 text-kingfisher-deep', dot: 'bg-kingfisher' },
     failed: { label: 'Failed', className: 'bg-red-600/10 text-red-700', dot: 'bg-red-600' },
+    rejected: { label: 'Rejected', className: 'bg-red-600/10 text-red-700', dot: 'bg-red-600' },
 };
 
-export function StatusBadge({ status }: { status: DeliveryStatus }) {
+export function StatusBadge({ status }: { status: DeliveryStatus | 'rejected' }) {
     const style = statusStyles[status];
 
     return (
