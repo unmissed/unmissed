@@ -12,10 +12,15 @@ export interface Source {
     updated_at: string;
 }
 
+export type FilterOn = 'body' | 'header';
+
 export interface Destination {
     id: number;
     source_id: number;
     url: string;
+    filter_on: FilterOn | null;
+    filter_field: string | null;
+    filter_values: string | null;
 }
 
 export interface SourceSummary extends Source {

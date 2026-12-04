@@ -14,6 +14,7 @@
 - **Your app goes down, your webhooks wait.** Every payment and order is still there when it's back.
 - **Shipped a bug? Replay.** Send any webhook again once the fix is live.
 - **One webhook, every app that needs it.** Send each webhook to several places, each retried on its own.
+- **Each app gets only what it needs.** Send just `invoice.*` to billing and everything else to your main app.
 - **Fake webhooks get blocked.** Signatures from Stripe, GitHub, Shopify, Slack, Clerk and more are checked before anything reaches your app.
 - **Your data stays yours.** Runs on your server, not someone else's.
 - **No per-event bill.** Free to self-host.

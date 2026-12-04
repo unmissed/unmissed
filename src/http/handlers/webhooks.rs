@@ -2,9 +2,17 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde::Serialize;
 
-use crate::models::{Delivery, DeliveryAttempt, Source, Webhook};
+use crate::actions::filters;
+use crate::models::{Delivery, DeliveryAttempt, Destination, Source, Webhook};
 
 const MAX_SHOWN_BODY: usize = 1024 * 1024;
+
+#[derive(Serialize)]
+struct DestinationForWebhook {
+    #[serde(flatten)]
+    destination: Destination,
+    matches: bool,
+}
 
 #[derive(Serialize)]
 struct DeliveryWithAttempts {
@@ -51,6 +59,14 @@ pub async fn show(webhook: Webhook) -> laravel::Result<Page> {
         .collect();
 
     let headers = webhook.header_pairs();
+    let event = filters::Event::new(&headers, &webhook.body);
+    let destinations: Vec<_> = destinations
+        .into_iter()
+        .map(|destination| DestinationForWebhook {
+            matches: filters::matches(&destination, &event),
+            destination,
+        })
+        .collect();
     let body = std::str::from_utf8(&webhook.body)
         .ok()
         .map(|text| text[..text.floor_char_boundary(MAX_SHOWN_BODY)].to_owned());

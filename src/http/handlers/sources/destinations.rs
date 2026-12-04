@@ -1,18 +1,50 @@
 use laravel::inertia;
 use laravel::model::{create, update};
 use laravel::prelude::*;
+use laravel::validation::invalid;
 
+use crate::actions::filters;
 use crate::http::handlers::sources;
-use crate::models::{Destination, Source};
+use crate::models::{Destination, FilterOn, Source};
 
 #[laravel::input(fills = Destination)]
 #[validate(authenticated)]
 pub struct DestinationForm {
     #[validate(required, url, max_length(2048))]
     pub url: String,
+    pub filter_on: Option<FilterOn>,
+    #[validate(
+        required_with(filter_values).message("Enter the field to match on, like type."),
+        max_length(200)
+    )]
+    pub filter_field: Option<String>,
+    #[validate(max_length(2000))]
+    pub filter_values: Option<String>,
+}
+
+impl DestinationForm {
+    /// Blank values mean the destination gets every webhook, whatever the field says...
+    fn normalized(mut self) -> laravel::Result<Self> {
+        let Some(values) = self.filter_values.as_deref() else {
+            self.filter_on = None;
+            self.filter_field = None;
+            return Ok(self);
+        };
+
+        let patterns = filters::patterns(values);
+        if patterns.is_empty() || patterns.contains(&"!") {
+            invalid!(filter_values => "Enter values to match, like invoice.*, or clear them to send everything.");
+        }
+
+        self.filter_on = Some(self.filter_on.unwrap_or(FilterOn::Body));
+
+        Ok(self)
+    }
 }
 
 pub async fn store(source: Source, Valid(form): Valid<DestinationForm>) -> laravel::Result<Redirect> {
+    let form = form.normalized()?;
+
     create!(Destination {
         source_id: source.id,
         ..form
@@ -25,6 +57,8 @@ pub async fn store(source: Source, Valid(form): Valid<DestinationForm>) -> larav
 }
 
 pub async fn update(mut destination: Destination, Valid(form): Valid<DestinationForm>) -> laravel::Result<Redirect> {
+    let form = form.normalized()?;
+
     update!(destination { ..form }).await?;
 
     inertia::flash("toast", "Destination saved.")?;

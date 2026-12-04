@@ -42,8 +42,23 @@ export default function Show({ source, receiving_url, destinations, events, olde
                     <div className="text-xs font-semibold tracking-wide text-ink/55 uppercase">Forwards to</div>
                     <ul className="mt-1.5 space-y-1 px-1 py-2">
                         {destinations.map((destination) => (
-                            <li key={destination.id} className="truncate font-mono text-[13px]" title={destination.url}>
-                                {destination.url}
+                            <li key={destination.id} className="min-w-0">
+                                <div className="truncate font-mono text-[13px]" title={destination.url}>
+                                    {destination.url}
+                                </div>
+                                {destination.filter_field && (
+                                    <div className="truncate text-xs text-ink/55">
+                                        Only when {destination.filter_on === 'header' ? 'header ' : ''}
+                                        <span className="font-mono">{destination.filter_field}</span> is{' '}
+                                        <span className="font-mono">
+                                            {destination.filter_values
+                                                ?.split(/[\n,]/)
+                                                .map((value) => value.trim())
+                                                .filter(Boolean)
+                                                .join(', ')}
+                                        </span>
+                                    </div>
+                                )}
                             </li>
                         ))}
                     </ul>
@@ -95,7 +110,7 @@ export default function Show({ source, receiving_url, destinations, events, olde
                                         ) : event.rejection ? (
                                             <StatusBadge status="rejected" />
                                         ) : (
-                                            <span className="text-xs text-ink/55">Not sent</span>
+                                            <span className="text-xs text-ink/55">Filtered out</span>
                                         )}
                                     </td>
                                     <td className="px-5 py-3 text-ink" title={dateTime(event.created_at)}>
