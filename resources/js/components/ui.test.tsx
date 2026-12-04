@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vite-plus/test';
-import { Button, Card } from './ui';
+import { Button, Card, Field } from './ui';
 
 function classesOf(markup: string) {
     return markup.match(/class="([^"]*)"/)![1].split(' ');
@@ -24,5 +24,13 @@ describe('className overrides', () => {
         expect(classes).not.toContain('bg-amber');
         expect(classes).not.toContain('text-ink');
         expect(classes).not.toContain('px-4');
+    });
+
+    it('lets a field set its width and keep its error border and focus ring', () => {
+        const markup = renderToStaticMarkup(<Field label="URL" error="Required" className="w-28" />);
+        const classes = markup.match(/<input[^>]*class="([^"]*)"/)![1].split(' ');
+
+        expect(classes).toEqual(expect.arrayContaining(['w-28', 'border-red-600', 'focus:ring-2', 'px-3']));
+        expect(classes).not.toContain('w-full');
     });
 });

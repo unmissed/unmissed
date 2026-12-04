@@ -31,6 +31,7 @@ export function Field({
     label,
     error,
     hint,
+    className,
     ...props
 }: ComponentProps<'input'> & { label: string; error?: string; hint?: string }) {
     return (
@@ -40,6 +41,7 @@ export function Field({
                 className={cn(
                     'mt-1.5 block w-full rounded-lg border bg-white px-3 py-2 text-sm text-ink shadow-xs outline-none placeholder:text-ink/35 focus:border-kingfisher focus:ring-2 focus:ring-kingfisher/25',
                     error ? 'border-red-600' : 'border-ink/20',
+                    className,
                 )}
                 {...props}
             />
