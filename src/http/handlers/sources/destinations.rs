@@ -5,10 +5,10 @@ use laravel::validation::invalid;
 
 use crate::actions::filters;
 use crate::http::handlers::sources;
-use crate::models::{Destination, FilterOn, RatePer, Source};
+use crate::models::{Destination, FilterOn, RatePer, Source, TeamPolicy, User};
 
 #[laravel::input(fills = Destination)]
-#[validate(authenticated)]
+#[validate(authorize(TeamPolicy::manage))]
 pub struct DestinationForm {
     #[validate(required, url, max_length(2048))]
     pub url: String,
@@ -71,7 +71,9 @@ pub async fn update(mut destination: Destination, Valid(form): Valid<Destination
     Ok(redirect!(sources::edit, destination.source_id))
 }
 
-pub async fn destroy(destination: Destination) -> laravel::Result<Redirect> {
+pub async fn destroy(Authenticated(me): Authenticated<User>, destination: Destination) -> laravel::Result<Redirect> {
+    me.authorize(TeamPolicy::manage, ()).await?;
+
     let source_id = destination.source_id;
     let remaining = Destination::query()
         .filter(Destination::source_id.eq(source_id))

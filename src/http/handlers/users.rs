@@ -1,33 +1,103 @@
 use laravel::auth::Authenticated;
 use laravel::db;
 use laravel::inertia;
+use laravel::model::update;
 use laravel::prelude::*;
 
 use crate::http::handlers::team;
-use crate::models::User;
+use crate::models::{Role, TeamPolicy, User};
 
-pub async fn destroy(Authenticated(me): Authenticated<User>, user: User) -> laravel::Result<Redirect> {
+#[laravel::input]
+#[validate(authorize(TeamPolicy::manage))]
+pub struct RoleForm {
+    pub role: Role,
+}
+
+enum Refusal {
+    NotAdmin,
+    LastAdmin,
+}
+
+/// Call under `User::lock_team`, before demoting or removing `user`.
+async fn refusal(me: &User, user: &User) -> laravel::Result<Option<Refusal>> {
+    // A teammate may have removed or demoted you while this was on its way.
+    if !User::still_admin(me.id).await? {
+        return Ok(Some(Refusal::NotAdmin));
+    }
+
+    if !User::other_admins(user.id).await? {
+        return Ok(Some(Refusal::LastAdmin));
+    }
+
+    Ok(None)
+}
+
+fn refused(refusal: Refusal) -> laravel::Result<Redirect> {
+    match refusal {
+        Refusal::NotAdmin => laravel::abort!(403),
+        Refusal::LastAdmin => inertia::flash("toast", "The team needs at least one admin.")?,
+    }
+
+    Ok(redirect!(team::index))
+}
+
+pub async fn update(
+    Authenticated(me): Authenticated<User>,
+    mut user: User,
+    Valid(form): Valid<RoleForm>,
+) -> laravel::Result<Redirect> {
     if user.id == me.id {
-        inertia::flash("toast", "You can't remove yourself. Ask a teammate to do it.")?;
+        inertia::flash("toast", "You can't change your own role. Ask another admin to do it.")?;
         return Ok(redirect!(team::index));
     }
 
-    let removed = db::transaction(async |_| {
+    let refusal = db::transaction(async |_| {
         User::lock_team().await?;
 
-        // A teammate may have removed you while this was on its way.
-        if !User::query().filter(User::id.eq(me.id)).exists().await? {
-            return Ok(false);
+        let refusal = refusal(&me, &user).await?;
+        if refusal.is_none() {
+            update!(user { role: form.role }).await?;
         }
 
-        User::query().filter(User::id.eq(user.id)).delete().await?;
-
-        Ok(true)
+        Ok(refusal)
     })
     .await?;
 
-    if !removed {
-        laravel::abort!(403);
+    if let Some(refusal) = refusal {
+        return refused(refusal);
+    }
+
+    let role = match form.role {
+        Role::Admin => "an admin",
+        Role::Member => "a member",
+    };
+    inertia::flash("toast", format!("{} is now {role}.", user.email))?;
+
+    Ok(redirect!(team::index))
+}
+
+pub async fn destroy(Authenticated(me): Authenticated<User>, user: User) -> laravel::Result<Redirect> {
+    me.authorize(TeamPolicy::manage, ()).await?;
+
+    if user.id == me.id {
+        inertia::flash("toast", "You can't remove yourself. Ask another admin to do it.")?;
+        return Ok(redirect!(team::index));
+    }
+
+    let refusal = db::transaction(async |_| {
+        User::lock_team().await?;
+
+        let refusal = refusal(&me, &user).await?;
+        if refusal.is_none() {
+            User::query().filter(User::id.eq(user.id)).delete().await?;
+        }
+
+        Ok(refusal)
+    })
+    .await?;
+
+    if let Some(refusal) = refusal {
+        return refused(refusal);
     }
 
     inertia::flash("toast", "Removed. They can no longer sign in.")?;

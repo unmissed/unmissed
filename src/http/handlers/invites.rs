@@ -6,14 +6,15 @@ use laravel::validation::invalid;
 
 use crate::actions;
 use crate::http::handlers::{joins, team};
-use crate::models::{Invite, User};
+use crate::models::{Invite, Role, TeamPolicy, User};
 
 #[laravel::input]
-#[validate(authenticated)]
+#[validate(authorize(TeamPolicy::manage))]
 pub struct InviteForm {
     #[transform(lowercase)]
     #[validate(required, email, max_length(255))]
     pub email: String,
+    pub role: Option<Role>,
 }
 
 pub async fn store(Valid(form): Valid<InviteForm>) -> laravel::Result<Redirect> {
@@ -26,6 +27,7 @@ pub async fn store(Valid(form): Valid<InviteForm>) -> laravel::Result<Redirect> 
     let token = Invite::new_token();
     create!(Invite {
         email: &form.email,
+        role: form.role.unwrap_or(Role::Member),
         token_hash: Invite::hash(&token),
         expires_at: laravel::now().timestamp().plus((Invite::DAYS * 24).hours()),
     })
@@ -58,7 +60,9 @@ pub async fn store(Valid(form): Valid<InviteForm>) -> laravel::Result<Redirect> 
     Ok(redirect!(team::index))
 }
 
-pub async fn destroy(invite: Invite) -> laravel::Result<Redirect> {
+pub async fn destroy(Authenticated(me): Authenticated<User>, invite: Invite) -> laravel::Result<Redirect> {
+    me.authorize(TeamPolicy::manage, ()).await?;
+
     invite.delete().await?;
 
     inertia::flash("toast", "Invite cancelled. The link no longer works.")?;

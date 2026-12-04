@@ -2,10 +2,12 @@ import { Form, router, usePage } from '@inertiajs/react';
 import { Button, Card, CopyField, PageHeader } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { timeAgo } from '@/lib/format';
+import type { Role } from '@/types';
 
 interface Member {
     id: number;
     email: string;
+    role: Role;
     created_at: string;
     you: boolean;
 }
@@ -13,11 +15,32 @@ interface Member {
 interface Invite {
     id: number;
     email: string;
+    role: Role;
     expires_at: string;
+}
+
+const selectClass =
+    'rounded-lg border border-ink/20 bg-white px-2.5 py-2 text-sm text-ink shadow-xs outline-none focus:border-kingfisher focus:ring-2 focus:ring-kingfisher/25';
+
+function RoleBadge({ role }: { role: Role }) {
+    return (
+        <span
+            className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                role === 'admin' ? 'bg-amber/15 text-amber-deep' : 'bg-ink/5 text-ink/60'
+            }`}
+        >
+            {role === 'admin' ? 'Admin' : 'Member'}
+        </span>
+    );
 }
 
 export default function Index({ users, invites }: { users: Member[]; invites: Invite[] }) {
     const { invite_link } = usePage().flash;
+    const admin = usePage().props.auth.user?.role === 'admin';
+
+    function changeRole(member: Member, role: Role) {
+        router.patch(`/users/${member.id}`, { role }, { preserveScroll: true });
+    }
 
     function remove(member: Member) {
         if (confirm(`Remove ${member.email}? They won't be able to sign in.`)) {
@@ -32,9 +55,10 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
     return (
         <AppLayout title="Team">
             <PageHeader title="Team" />
-            <p className="mt-2 max-w-2xl text-sm text-ink/65">
-                Invite as many people as you like. Everyone can see every webhook, replay them and change settings.
-            </p>
+            <ul className="mt-2 max-w-2xl space-y-0.5 text-sm text-ink/65">
+                <li>Admins manage sources, alerts and the team.</li>
+                <li>Members see every webhook and can send them again.</li>
+            </ul>
 
             <Card className="mt-6 max-w-2xl p-6">
                 <ul className="divide-y divide-ink/8">
@@ -44,10 +68,23 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                                 {member.email}
                                 {member.you && <span className="text-ink/50"> (you)</span>}
                             </span>
-                            {!member.you && (
-                                <Button variant="danger" onClick={() => remove(member)}>
-                                    Remove
-                                </Button>
+                            {admin && !member.you ? (
+                                <>
+                                    <select
+                                        value={member.role}
+                                        onChange={(event) => changeRole(member, event.target.value as Role)}
+                                        aria-label={`Role for ${member.email}`}
+                                        className={selectClass}
+                                    >
+                                        <option value="member">Member</option>
+                                        <option value="admin">Admin</option>
+                                    </select>
+                                    <Button variant="danger" onClick={() => remove(member)}>
+                                        Remove
+                                    </Button>
+                                </>
+                            ) : (
+                                <RoleBadge role={member.role} />
                             )}
                         </li>
                     ))}
@@ -59,9 +96,12 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                                     invited, link expires {timeAgo(invite.expires_at)}
                                 </span>
                             </span>
-                            <Button variant="secondary" onClick={() => cancel(invite)}>
-                                Cancel invite
-                            </Button>
+                            <RoleBadge role={invite.role} />
+                            {admin && (
+                                <Button variant="secondary" onClick={() => cancel(invite)}>
+                                    Cancel invite
+                                </Button>
+                            )}
                         </li>
                     ))}
                 </ul>
@@ -78,37 +118,45 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                     </div>
                 )}
 
-                <Form
-                    action="/invites"
-                    method="post"
-                    resetOnSuccess
-                    options={{ preserveScroll: true }}
-                    className="mt-5 border-t border-ink/10 pt-5"
-                >
-                    {({ errors, processing }) => (
-                        <>
-                            <label className="text-sm font-semibold text-ink" htmlFor="invite-email">
-                                Invite a teammate
-                            </label>
-                            <div className="mt-1.5 flex gap-2">
-                                <input
-                                    id="invite-email"
-                                    name="email"
-                                    type="email"
-                                    required
-                                    placeholder="teammate@example.com"
-                                    className="block min-w-0 flex-1 rounded-lg border border-ink/20 bg-white px-3 py-2 text-sm text-ink shadow-xs outline-none placeholder:text-ink/35 focus:border-kingfisher focus:ring-2 focus:ring-kingfisher/25"
-                                />
-                                <Button type="submit" disabled={processing}>
-                                    Invite
-                                </Button>
-                            </div>
-                            {errors.email && (
-                                <span className="mt-1.5 block text-xs font-medium text-red-700">{errors.email}</span>
-                            )}
-                        </>
-                    )}
-                </Form>
+                {admin && (
+                    <Form
+                        action="/invites"
+                        method="post"
+                        resetOnSuccess
+                        options={{ preserveScroll: true }}
+                        className="mt-5 border-t border-ink/10 pt-5"
+                    >
+                        {({ errors, processing }) => (
+                            <>
+                                <label className="text-sm font-semibold text-ink" htmlFor="invite-email">
+                                    Invite a teammate
+                                </label>
+                                <div className="mt-1.5 flex gap-2">
+                                    <input
+                                        id="invite-email"
+                                        name="email"
+                                        type="email"
+                                        required
+                                        placeholder="teammate@example.com"
+                                        className="block min-w-0 flex-1 rounded-lg border border-ink/20 bg-white px-3 py-2 text-sm text-ink shadow-xs outline-none placeholder:text-ink/35 focus:border-kingfisher focus:ring-2 focus:ring-kingfisher/25"
+                                    />
+                                    <select name="role" defaultValue="member" aria-label="Role" className={selectClass}>
+                                        <option value="member">Member</option>
+                                        <option value="admin">Admin</option>
+                                    </select>
+                                    <Button type="submit" disabled={processing}>
+                                        Invite
+                                    </Button>
+                                </div>
+                                {errors.email && (
+                                    <span className="mt-1.5 block text-xs font-medium text-red-700">
+                                        {errors.email}
+                                    </span>
+                                )}
+                            </>
+                        )}
+                    </Form>
+                )}
             </Card>
         </AppLayout>
     );

@@ -1,4 +1,4 @@
-import { Link } from '@inertiajs/react';
+import { Link, usePage } from '@inertiajs/react';
 import { buttonClass, Card, CopyField, PageHeader } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { timeAgo } from '@/lib/format';
@@ -6,10 +6,12 @@ import type { SourceSummary } from '@/types';
 import mark from '../../../images/unmissed-mark-on-light.svg';
 
 export default function Index({ sources }: { sources: SourceSummary[] }) {
+    const admin = usePage().props.auth.user?.role === 'admin';
+
     return (
         <AppLayout title="Sources">
             <PageHeader title="Sources">
-                {sources.length > 0 && (
+                {admin && sources.length > 0 && (
                     <Link href="/sources/create" className={buttonClass()}>
                         New source
                     </Link>
@@ -20,13 +22,21 @@ export default function Index({ sources }: { sources: SourceSummary[] }) {
                 <Card className="mt-6 flex flex-col items-center px-6 py-16 text-center">
                     <img src={mark} alt="" className="h-20 w-auto" />
                     <h2 className="mt-6 text-lg font-bold text-ink">Catch your first webhook</h2>
-                    <p className="mt-2 max-w-md text-sm text-ink/65">
-                        Add a source for each service that sends you webhooks. You get a URL to give that service, and
-                        Unmissed passes every webhook on to your app.
-                    </p>
-                    <Link href="/sources/create" className={`${buttonClass()} mt-6`}>
-                        New source
-                    </Link>
+                    {admin ? (
+                        <>
+                            <p className="mt-2 max-w-md text-sm text-ink/65">
+                                Add a source for each service that sends you webhooks. You get a URL to give that
+                                service, and Unmissed passes every webhook on to your app.
+                            </p>
+                            <Link href="/sources/create" className={`${buttonClass()} mt-6`}>
+                                New source
+                            </Link>
+                        </>
+                    ) : (
+                        <p className="mt-2 max-w-md text-sm text-ink/65">
+                            No sources yet. An admin can add one for each service that sends you webhooks.
+                        </p>
+                    )}
                 </Card>
             ) : (
                 <div className="mt-6 grid gap-4">

@@ -32,12 +32,14 @@ export default function AppLayout({ title, children }: { title: string; children
                         >
                             Sources
                         </Link>
-                        <Link
-                            href="/alerts"
-                            className="rounded-md px-3 py-1.5 font-medium text-paper/80 hover:bg-white/10 hover:text-paper"
-                        >
-                            Alerts
-                        </Link>
+                        {auth.user?.role === 'admin' && (
+                            <Link
+                                href="/alerts"
+                                className="rounded-md px-3 py-1.5 font-medium text-paper/80 hover:bg-white/10 hover:text-paper"
+                            >
+                                Alerts
+                            </Link>
+                        )}
                         <Link
                             href="/team"
                             className="rounded-md px-3 py-1.5 font-medium text-paper/80 hover:bg-white/10 hover:text-paper"

@@ -1,4 +1,4 @@
-import { Deferred, Link, router, usePoll } from '@inertiajs/react';
+import { Deferred, Link, router, usePage, usePoll } from '@inertiajs/react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { retentionLabel } from '@/components/SourceForm';
 import { Button, buttonClass, Card, CopyField, PageHeader, StatusBadge } from '@/components/ui';
@@ -144,6 +144,7 @@ export default function Show({
     matching,
 }: Props) {
     usePoll(3000, { only: ['events', 'older'] });
+    const admin = usePage().props.auth.user?.role === 'admin';
 
     return (
         <AppLayout title={source.name}>
@@ -155,9 +156,11 @@ export default function Show({
                 }
                 title={source.name}
             >
-                <Link href={`/sources/${source.id}/edit`} className={buttonClass('secondary')}>
-                    Edit
-                </Link>
+                {admin && (
+                    <Link href={`/sources/${source.id}/edit`} className={buttonClass('secondary')}>
+                        Edit
+                    </Link>
+                )}
             </PageHeader>
 
             <Card className="mt-6 grid gap-5 p-5 md:grid-cols-2">
@@ -331,10 +334,15 @@ export default function Show({
 
             {older === null && source.retention_days !== null && (
                 <p className="mt-4 text-xs text-ink/55">
-                    Webhooks older than {retentionLabel(source.retention_days)} are deleted.{' '}
-                    <Link href={`/sources/${source.id}/edit`} className="underline">
-                        Change
-                    </Link>
+                    Webhooks older than {retentionLabel(source.retention_days)} are deleted.
+                    {admin && (
+                        <>
+                            {' '}
+                            <Link href={`/sources/${source.id}/edit`} className="underline">
+                                Change
+                            </Link>
+                        </>
+                    )}
                 </p>
             )}
         </AppLayout>

@@ -6,10 +6,10 @@ use laravel::validation::invalid;
 pub mod pings;
 
 use crate::actions;
-use crate::models::{Alert, AlertKind};
+use crate::models::{Alert, AlertKind, TeamPolicy, User};
 
 #[laravel::input(fills = Alert)]
-#[validate(authenticated)]
+#[validate(authorize(TeamPolicy::manage))]
 pub struct AlertForm {
     pub kind: AlertKind,
     #[validate(required, max_length(2048))]
@@ -36,7 +36,10 @@ impl AlertForm {
     }
 }
 
-pub async fn index() -> laravel::Result<Page> {
+/// Admins only, since a webhook alert's URL can be a secret.
+pub async fn index(Authenticated(me): Authenticated<User>) -> laravel::Result<Page> {
+    me.authorize(TeamPolicy::manage, ()).await?;
+
     let alerts = Alert::query().order_by(Alert::id).get().await?;
     let email_ready = actions::mailer::delivers();
 
@@ -53,7 +56,9 @@ pub async fn store(Valid(form): Valid<AlertForm>) -> laravel::Result<Redirect> {
     Ok(redirect!(index))
 }
 
-pub async fn destroy(alert: Alert) -> laravel::Result<Redirect> {
+pub async fn destroy(Authenticated(me): Authenticated<User>, alert: Alert) -> laravel::Result<Redirect> {
+    me.authorize(TeamPolicy::manage, ()).await?;
+
     alert.delete().await?;
 
     inertia::flash("toast", "Alert removed.")?;

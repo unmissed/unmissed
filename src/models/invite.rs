@@ -3,13 +3,17 @@ use laravel::str;
 use laravel::time::Timestamp;
 use sha2::{Digest, Sha256};
 
-/// A link that lets someone create their own account, with the same access as everyone else...
+use crate::models::Role;
+
+/// A link that lets someone create their own account, with the role they were invited as...
 #[model]
 pub struct Invite {
     pub id: i64,
     pub email: String,
     #[serde(skip)]
     pub token_hash: String,
+    #[default]
+    pub role: Role,
     pub expires_at: Timestamp,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

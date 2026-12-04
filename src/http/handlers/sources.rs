@@ -10,10 +10,10 @@ pub mod destinations;
 pub mod replays;
 
 use crate::http::handlers::ingest;
-use crate::models::{DedupeBy, DeliveryStatus, Destination, FilterOn, SignatureScheme, Source};
+use crate::models::{DedupeBy, DeliveryStatus, Destination, FilterOn, SignatureScheme, Source, TeamPolicy, User};
 
 #[laravel::input(fills = Source)]
-#[validate(authenticated)]
+#[validate(authorize(TeamPolicy::manage))]
 pub struct SourceForm {
     #[validate(required, max_length(255))]
     pub name: String,
@@ -191,8 +191,10 @@ pub async fn index() -> laravel::Result<Page> {
     Ok(inertia::render("Sources/Index", props! { sources }))
 }
 
-pub async fn create() -> Page {
-    inertia::render("Sources/Create", props! {})
+pub async fn create(Authenticated(me): Authenticated<User>) -> laravel::Result<Page> {
+    me.authorize(TeamPolicy::manage, ()).await?;
+
+    Ok(inertia::render("Sources/Create", props! {}))
 }
 
 pub async fn store(Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> {
@@ -311,7 +313,9 @@ pub async fn show(source: Source, Query(filters): Query<EventFilters>) -> larave
     ))
 }
 
-pub async fn edit(source: Source) -> laravel::Result<Page> {
+pub async fn edit(Authenticated(me): Authenticated<User>, source: Source) -> laravel::Result<Page> {
+    me.authorize(TeamPolicy::manage, ()).await?;
+
     let receiving_url = route!(ingest::store, &source)?;
 
     let has_signing_secret = source.signing_secret.is_some();
@@ -340,7 +344,9 @@ pub async fn update(mut source: Source, Valid(form): Valid<SourceForm>) -> larav
     Ok(redirect!(show, &source))
 }
 
-pub async fn destroy(source: Source) -> laravel::Result<Redirect> {
+pub async fn destroy(Authenticated(me): Authenticated<User>, source: Source) -> laravel::Result<Redirect> {
+    me.authorize(TeamPolicy::manage, ()).await?;
+
     source.delete().await?;
 
     inertia::flash("toast", "Source deleted.")?;
