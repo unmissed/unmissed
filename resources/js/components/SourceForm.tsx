@@ -29,12 +29,14 @@ const schemes: { value: SignatureScheme; label: string; secretHint: string }[] =
 ];
 
 const STRIPE_LATER_HINT =
-    'Stripe shows this after you add the receiving URL: Developers → Webhooks → your endpoint → Signing secret. Leave it blank for now and paste it in later.';
+    "Stripe shows this after you add the receiving URL: Developers → Webhooks → your endpoint → Signing secret. Leave it blank for now. Webhooks aren't checked until you paste it in.";
 
 function secretHint(scheme: SignatureScheme, hint: string, saved: boolean): string {
     if (saved) return hint;
 
-    return scheme === 'stripe' ? STRIPE_LATER_HINT : `${hint} Don't have it yet? Leave it blank and add it later.`;
+    return scheme === 'stripe'
+        ? STRIPE_LATER_HINT
+        : `${hint} Don't have it yet? Leave it blank for now. Webhooks aren't checked until you paste it in.`;
 }
 
 const senders: Partial<Record<SignatureScheme, string>> = {

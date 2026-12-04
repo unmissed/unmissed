@@ -53,16 +53,36 @@ impl SourceForm {
         self.dedupe_by == Some(DedupeBy::Id)
     }
 
-    /// The sealed secret to store. Left blank, the saved one stays, even one this server can't
-    /// read, so it keeps rejecting webhooks until the secret is entered again.
-    fn sealed_secret(&self, saved: Option<String>) -> laravel::Result<Option<String>> {
-        if self.signature_scheme.is_none() {
-            return Ok(None);
+    /// Senders' secrets often start with `whsec_`, so pasting just that is an easy slip.
+    fn check_secret(&self) -> laravel::Result<()> {
+        let Some(secret) = self
+            .signing_secret
+            .as_deref()
+            .filter(|_| self.signature_scheme.is_some())
+        else {
+            return Ok(());
+        };
+        let secret = secret.trim();
+
+        if secret.strip_prefix("whsec_").unwrap_or(secret).is_empty() {
+            invalid!(signing_secret => "That's only the start of the secret. Paste the whole thing.");
         }
+
+        Ok(())
+    }
+
+    /// The sealed secret to store. Left blank, the saved one stays for the same sender, even one
+    /// this server can't read, so it keeps rejecting webhooks until the secret is entered again.
+    fn sealed_secret(&self, saved: Option<&Source>) -> laravel::Result<Option<String>> {
+        let Some(scheme) = self.signature_scheme else {
+            return Ok(None);
+        };
 
         match &self.signing_secret {
             Some(secret) => Source::seal(secret).map(Some),
-            None => Ok(saved),
+            None => Ok(saved
+                .filter(|source| source.signature_scheme == Some(scheme))
+                .and_then(|source| source.signing_secret.clone())),
         }
     }
 
@@ -207,6 +227,7 @@ pub async fn create(Authenticated(me): Authenticated<User>) -> laravel::Result<P
 
 pub async fn store(Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> {
     form.check_name(None).await?;
+    form.check_secret()?;
     let signing_secret = form.sealed_secret(None)?;
     let Some(url) = form.forward_url.clone() else {
         invalid!(forward_url => "Enter where to forward webhooks.");
@@ -351,9 +372,18 @@ pub async fn edit(Authenticated(me): Authenticated<User>, source: Source) -> lar
 
 pub async fn update(mut source: Source, Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> {
     form.check_name(Some(source.id)).await?;
-    let signing_secret = form.sealed_secret(source.signing_secret.clone())?;
-    let secret_added =
-        form.signature_scheme.is_some() && form.signing_secret.is_some() && matches!(source.secret(), Secret::None);
+    form.check_secret()?;
+    let signing_secret = form.sealed_secret(Some(&source))?;
+    let toast = match form.awaits_secret() {
+        Some(scheme) if source.signature_scheme != Some(scheme) => format!(
+            "Source saved. Paste {}'s signing secret to block fake webhooks.",
+            scheme.sender()
+        ),
+        None if form.signature_scheme.is_some() && matches!(source.secret(), Secret::None) => {
+            "Signing secret saved. Fake webhooks are now blocked.".to_owned()
+        }
+        _ => "Source saved.".to_owned(),
+    };
 
     update!(source {
         signing_secret,
@@ -363,11 +393,7 @@ pub async fn update(mut source: Source, Valid(form): Valid<SourceForm>) -> larav
     })
     .await?;
 
-    if secret_added {
-        inertia::flash("toast", "Signing secret saved. Fake webhooks are now blocked.")?;
-    } else {
-        inertia::flash("toast", "Source saved.")?;
-    }
+    inertia::flash("toast", toast)?;
 
     Ok(redirect!(show, &source))
 }

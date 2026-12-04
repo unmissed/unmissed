@@ -354,6 +354,92 @@ async fn the_signing_secret_is_kept_and_encrypted(app: Application) -> laravel::
     Ok(())
 }
 
+#[laravel::test]
+async fn switching_senders_drops_the_old_secret(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let github = signed_source(SignatureScheme::Github, "gh-secret").await?;
+
+    app.put(format!("/sources/{}", github.id))
+        .acting_as(&user)
+        .form([
+            ("name", github.name.as_str()),
+            ("signature_scheme", "stripe"),
+            ("signing_secret", ""),
+        ])
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .equals("signatures_unchecked", true)
+        .flash(
+            "toast",
+            "Source saved. Paste Stripe's signing secret to block fake webhooks.",
+        );
+
+    assert!(Source::find_or_fail(github.id).await?.signing_secret.is_none());
+    app.post(format!("/in/{}", github.token))
+        .header("stripe-signature", "t=1,v1=00")
+        .body(BODY)
+        .await
+        .assert_ok();
+    assert_eq!(latest_webhook(&github).await?.rejection, None);
+
+    let mut unreadable = signed_source(SignatureScheme::Github, "gh-secret").await?;
+    update!(unreadable {
+        signing_secret: Some(FOREIGN_SECRET.to_owned()),
+    })
+    .await?;
+
+    app.put(format!("/sources/{}", unreadable.id))
+        .acting_as(&user)
+        .form([("name", unreadable.name.as_str()), ("signature_scheme", "stripe")])
+        .await
+        .assert_redirect();
+
+    assert!(Source::find_or_fail(unreadable.id).await?.signatures_unchecked());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_the_start_of_a_secret_is_turned_away(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let message = "That's only the start of the secret. Paste the whole thing.";
+
+    app.post("/sources")
+        .acting_as(&user)
+        .form([
+            ("name", "Stripe"),
+            ("forward_url", "https://app.test/stripe"),
+            ("signature_scheme", "stripe"),
+            ("signing_secret", "whsec_"),
+        ])
+        .await
+        .assert_invalid_messages(&[("signing_secret", message)]);
+    app.assert_database_empty("sources").await;
+
+    let mut source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    update!(source {
+        signature_scheme: Some(SignatureScheme::StandardWebhooks)
+    })
+    .await?;
+
+    app.put(format!("/sources/{}", source.id))
+        .acting_as(&user)
+        .form([
+            ("name", source.name.as_str()),
+            ("signature_scheme", "standard_webhooks"),
+            ("signing_secret", " whsec_ "),
+        ])
+        .await
+        .assert_invalid_messages(&[("signing_secret", message)]);
+    assert!(Source::find_or_fail(source.id).await?.signatures_unchecked());
+
+    Ok(())
+}
+
 /// A secret this server can't decrypt, as after a restore without the app key.
 const FOREIGN_SECRET: &str = "eyJpdiI6IkFBQUFBQUFBQUFBQUFBQUEiLCJ2YWx1ZSI6IkFBQUEiLCJtYWMiOiIwMCJ9";
 
