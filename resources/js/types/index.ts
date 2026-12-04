@@ -110,6 +110,7 @@ declare module '@inertiajs/core' {
         flashDataType: {
             toast?: string;
             invite_link?: string;
+            invite_email?: string;
             token?: string;
         };
     }

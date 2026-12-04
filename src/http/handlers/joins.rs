@@ -68,6 +68,7 @@ pub async fn store(
             email: &invite.email,
             password: &form.password,
             role: invite.role,
+            email_verified_at: invite.emailed_at.map(|_| laravel::now().timestamp()),
         })
         .await?;
 

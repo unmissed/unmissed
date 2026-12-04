@@ -15,6 +15,9 @@ pub struct Invite {
     #[default]
     pub role: Role,
     pub expires_at: Timestamp,
+    /// Set once the link reached their inbox, and only there, so joining through it confirms the
+    /// address.
+    pub emailed_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

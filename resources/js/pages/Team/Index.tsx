@@ -8,6 +8,7 @@ interface Member {
     id: number;
     email: string;
     role: Role;
+    verified: boolean;
     created_at: string;
     you: boolean;
 }
@@ -17,6 +18,7 @@ interface Invite {
     email: string;
     role: Role;
     expires_at: string;
+    emailed: boolean;
 }
 
 const selectClass =
@@ -35,7 +37,7 @@ function RoleBadge({ role }: { role: Role }) {
 }
 
 export default function Index({ users, invites }: { users: Member[]; invites: Invite[] }) {
-    const { invite_link } = usePage().flash;
+    const { invite_link, invite_email } = usePage().flash;
     const admin = usePage().props.auth.user?.role === 'admin';
 
     function changeRole(member: Member, role: Role) {
@@ -68,6 +70,11 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                                 {member.email}
                                 {member.you && <span className="text-ink/50"> (you)</span>}
                             </span>
+                            {!member.verified && (
+                                <span className="rounded-full bg-ink/5 px-2.5 py-0.5 text-xs font-medium text-ink/60">
+                                    Email not confirmed
+                                </span>
+                            )}
                             {admin && !member.you ? (
                                 <>
                                     <select
@@ -93,7 +100,8 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                             <span className="min-w-0 flex-1 truncate text-sm text-ink/70">
                                 {invite.email}{' '}
                                 <span className="text-xs text-ink/50">
-                                    invited, link expires {timeAgo(invite.expires_at)}
+                                    invited by {invite.emailed ? 'email' : 'link'}, link expires{' '}
+                                    {timeAgo(invite.expires_at)}
                                 </span>
                             </span>
                             <RoleBadge role={invite.role} />
@@ -112,6 +120,11 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                         <p className="mt-1 text-xs text-ink/60">
                             It works once, for 7 days. It's only shown now, so copy it before you leave.
                         </p>
+                        {typeof invite_email === 'string' && (
+                            <p className="mt-1 text-xs text-ink/60">
+                                Anyone with this link can join as {invite_email}, so send it privately.
+                            </p>
+                        )}
                         <div className="mt-2">
                             <CopyField value={invite_link} label="Copy invite link" />
                         </div>
