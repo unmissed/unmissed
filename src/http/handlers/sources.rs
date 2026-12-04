@@ -10,7 +10,9 @@ pub mod destinations;
 pub mod replays;
 
 use crate::http::handlers::ingest;
-use crate::models::{DedupeBy, DeliveryStatus, Destination, FilterOn, SignatureScheme, Source, TeamPolicy, User};
+use crate::models::{
+    DedupeBy, DeliveryStatus, Destination, FilterOn, Secret, SignatureScheme, Source, TeamPolicy, User,
+};
 
 #[laravel::input(fills = Source)]
 #[validate(authorize(TeamPolicy::manage))]
@@ -207,7 +209,7 @@ pub async fn store(Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> 
     let source = db::transaction(async |_| {
         let source = create!(Source {
             token: Source::new_token(),
-            signing_secret: signing_secret.clone(),
+            signing_secret: signing_secret.as_deref().map(Source::seal).transpose()?,
             dedupe_on: form.dedupe_on.filter(|_| form.dedupes_by_id()),
             dedupe_field: form.dedupe_field.clone().filter(|_| form.dedupes_by_id()),
             ..&form
@@ -318,21 +320,26 @@ pub async fn edit(Authenticated(me): Authenticated<User>, source: Source) -> lar
 
     let receiving_url = route!(ingest::store, &source)?;
 
-    let has_signing_secret = source.signing_secret.is_some();
+    let (has_signing_secret, unreadable_secret) = match source.secret() {
+        Secret::None => (false, false),
+        Secret::Readable(_) => (true, false),
+        Secret::Unreadable => (false, true),
+    };
     let destinations = source.destinations().await?;
 
     Ok(inertia::render(
         "Sources/Edit",
-        props! { source, receiving_url, has_signing_secret, destinations },
+        props! { source, receiving_url, has_signing_secret, unreadable_secret, destinations },
     ))
 }
 
 pub async fn update(mut source: Source, Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> {
     form.check_name(Some(source.id)).await?;
-    let signing_secret = form.signing_secret(source.signing_secret.as_deref().map(String::as_str))?;
+    let current = source.secret().readable();
+    let signing_secret = form.signing_secret(current.as_deref())?;
 
     update!(source {
-        signing_secret: signing_secret,
+        signing_secret: signing_secret.as_deref().map(Source::seal).transpose()?,
         dedupe_on: form.dedupe_on.filter(|_| form.dedupes_by_id()),
         dedupe_field: form.dedupe_field.clone().filter(|_| form.dedupes_by_id()),
         ..&form

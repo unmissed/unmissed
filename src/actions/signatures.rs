@@ -3,11 +3,13 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 
-use crate::models::{SignatureScheme, Source};
+use crate::models::{Secret, SignatureScheme, Source};
 
 pub const MISSING: &str = "The signature header is missing.";
 pub const MISMATCH: &str = "The signature doesn't match. Check the signing secret.";
 pub const STALE: &str = "The signature's timestamp is more than 5 minutes off.";
+pub const UNREADABLE: &str =
+    "The signing secret can't be read with this server's key. Enter it again on the source's page.";
 
 const TOLERANCE_SECONDS: i64 = 5 * 60;
 
@@ -18,9 +20,12 @@ pub fn verify(source: &Source, headers: Headers, body: &[u8]) -> Result<(), &'st
     let Some(scheme) = source.signature_scheme else {
         return Ok(());
     };
-    let Some(secret) = source.signing_secret.as_deref().filter(|secret| !secret.is_empty()) else {
-        return Err(MISMATCH);
+    let secret = match source.secret() {
+        Secret::Readable(secret) if !secret.is_empty() => secret,
+        Secret::Unreadable => return Err(UNREADABLE),
+        _ => return Err(MISMATCH),
     };
+    let secret = secret.as_str();
     let now = laravel::now().timestamp().as_second();
 
     match scheme {

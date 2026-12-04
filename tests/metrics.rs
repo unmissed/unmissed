@@ -27,7 +27,7 @@ async fn webhooks_received_and_attempts_are_counted(app: Application) -> laravel
     update!(signed {
         name: "GitHub".to_owned(),
         signature_scheme: Some(SignatureScheme::Github),
-        signing_secret: Some("secret".to_owned()),
+        signing_secret: Some(Source::seal("secret")?),
     })
     .await?;
 

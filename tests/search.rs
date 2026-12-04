@@ -181,7 +181,7 @@ async fn a_resent_rejected_webhook_is_filed_under_its_delivery(app: Application)
         .await?;
     update!(source {
         signature_scheme: Some(SignatureScheme::Github),
-        signing_secret: Some("secret".to_owned()),
+        signing_secret: Some(Source::seal("secret")?),
     })
     .await?;
     let forged = receive(&source, vec![], "{}").await?;

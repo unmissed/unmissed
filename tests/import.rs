@@ -159,7 +159,7 @@ async fn the_import_command_creates_sources_once(app: Application) -> laravel::R
         .await?
         .unwrap();
     assert_eq!(stripe.signature_scheme, Some(SignatureScheme::Stripe));
-    assert_eq!(stripe.signing_secret.as_deref().map(String::as_str), Some("whsec_test"));
+    assert_eq!(stripe.secret().readable().as_deref(), Some("whsec_test"));
     let destinations: Vec<Destination> = stripe.destinations().await?;
     assert_eq!(destinations[0].url, "https://billing.test/hooks");
     assert_eq!(destinations[0].filter_values.as_deref(), Some("invoice.*"));
