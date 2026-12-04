@@ -41,12 +41,12 @@ export default function Index({ sources }: { sources: SourceSummary[] }) {
             ) : (
                 <div className="mt-6 grid gap-4">
                     {sources.map((source) => (
-                        <Card key={source.id} className="p-5 transition hover:ring-ink/25">
+                        <Card key={source.id} className="min-w-0 p-5 transition hover:ring-ink/25">
                             <div className="flex flex-wrap items-start justify-between gap-3">
                                 <div className="min-w-0">
                                     <Link
                                         href={`/sources/${source.id}`}
-                                        className="text-lg font-bold text-ink hover:text-kingfisher-deep"
+                                        className="text-lg font-bold break-words text-ink hover:text-kingfisher-deep"
                                     >
                                         {source.name}
                                     </Link>
@@ -57,7 +57,7 @@ export default function Index({ sources }: { sources: SourceSummary[] }) {
                                             ` and ${source.destinations.length - 1} more`}
                                     </div>
                                 </div>
-                                <div className="text-right text-sm">
+                                <div className="text-sm sm:text-right">
                                     <div className="font-semibold text-ink">
                                         {source.webhooks_count.toLocaleString()} webhook
                                         {source.webhooks_count === 1 ? '' : 's'}
@@ -70,10 +70,13 @@ export default function Index({ sources }: { sources: SourceSummary[] }) {
                                 </div>
                             </div>
                             <div className="mt-4 flex flex-wrap items-center gap-3">
-                                <div className="min-w-0 flex-1">
+                                <div className="min-w-0 flex-1 basis-64">
                                     <CopyField value={source.receiving_url} label="Copy receiving URL" />
                                 </div>
-                                <Link href={`/sources/${source.id}`} className={buttonClass('secondary')}>
+                                <Link
+                                    href={`/sources/${source.id}`}
+                                    className={`${buttonClass('secondary')} w-full sm:w-auto`}
+                                >
                                     View webhooks
                                 </Link>
                             </div>

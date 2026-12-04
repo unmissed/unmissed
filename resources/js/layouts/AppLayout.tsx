@@ -21,11 +21,11 @@ export default function AppLayout({ title, children }: { title: string; children
             <Head title={`${title} · Unmissed`} />
 
             <header className="bg-ink">
-                <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
-                    <Link href="/sources" className="flex items-center" aria-label="Unmissed home">
-                        <img src={logo} alt="Unmissed" className="h-7 w-auto" />
+                <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-1 gap-y-1 px-4 py-2 sm:h-16 sm:flex-nowrap sm:px-6 sm:py-0">
+                    <Link href="/sources" className="mr-auto flex shrink-0 items-center" aria-label="Unmissed home">
+                        <img src={logo} alt="Unmissed" className="h-6 w-auto sm:h-7" />
                     </Link>
-                    <nav className="flex items-center gap-1 text-sm">
+                    <nav className="order-last -mx-3 flex w-[calc(100%+1.5rem)] items-center gap-1 overflow-x-auto text-sm sm:order-none sm:mx-0 sm:w-auto sm:shrink-0 sm:overflow-visible">
                         <Link
                             href="/sources"
                             className="rounded-md px-3 py-1.5 font-medium text-paper/80 hover:bg-white/10 hover:text-paper"
@@ -52,27 +52,27 @@ export default function AppLayout({ title, children }: { title: string; children
                         >
                             CLI
                         </Link>
-                        {auth.user && (
-                            <>
-                                <Link
-                                    href="/password/edit"
-                                    title="Change your password"
-                                    className="rounded-md px-3 py-1.5 text-paper/50 hover:bg-white/10 hover:text-paper"
-                                >
-                                    <span className="hidden sm:inline">{auth.user.email}</span>
-                                    <span className="sm:hidden">Password</span>
-                                </Link>
-                                <Link
-                                    href="/logout"
-                                    method="delete"
-                                    as="button"
-                                    className="rounded-md px-3 py-1.5 font-medium text-paper/80 hover:bg-white/10 hover:text-paper"
-                                >
-                                    Log out
-                                </Link>
-                            </>
-                        )}
                     </nav>
+                    {auth.user && (
+                        <div className="flex min-w-0 items-center gap-1 text-sm">
+                            <Link
+                                href="/password/edit"
+                                title="Change your password"
+                                className="min-w-0 truncate rounded-md px-3 py-1.5 text-paper/50 hover:bg-white/10 hover:text-paper"
+                            >
+                                <span className="hidden sm:inline">{auth.user.email}</span>
+                                <span className="sm:hidden">Password</span>
+                            </Link>
+                            <Link
+                                href="/logout"
+                                method="delete"
+                                as="button"
+                                className="shrink-0 rounded-md px-3 py-1.5 font-medium text-paper/80 hover:bg-white/10 hover:text-paper"
+                            >
+                                Log out
+                            </Link>
+                        </div>
+                    )}
                 </div>
             </header>
 

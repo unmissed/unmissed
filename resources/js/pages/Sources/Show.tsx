@@ -282,7 +282,7 @@ export default function Show({
                     )}
                 </Card>
             ) : (
-                <Card className="mt-4 overflow-hidden">
+                <Card className="mt-4 overflow-x-auto">
                     <table className="w-full text-sm">
                         <thead className="border-b border-ink/10 bg-paper/50 text-left text-xs font-semibold tracking-wide text-ink/55 uppercase">
                             <tr>
