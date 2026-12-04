@@ -29,7 +29,7 @@ pub async fn store(
     let Some(token) = made else {
         inertia::flash(
             "toast",
-            "They got a reset link less than a minute ago. Try again in a minute.",
+            "A reset link was made for them less than a minute ago. Try again in a minute.",
         )?;
         return Ok(redirect!(team::index));
     };

@@ -54,16 +54,13 @@ pub async fn store(passwords: Passwords<User>, Valid(form): Valid<ForgotPassword
         return Ok(redirect!(create));
     }
 
-    let sent = passwords
+    // Sent in the background: waiting for the provider only when the address has an account would
+    // say who has one.
+    passwords
         .send_reset_link_with(&form.email, async |user, token| {
-            let message = email(&link(&token, &form.email)?);
-            mail::to(user.email.as_str()).send(message).await.map(|_| ())
+            mail::to(user.email.as_str()).send_background(email(&link(&token, &form.email)?))
         })
-        .await;
-    // Failing only for addresses with an account would say who has one.
-    if let Err(error) = sent {
-        tracing::warn!(%error, "Password reset email couldn't be sent");
-    }
+        .await?;
 
     Ok(redirect!(create).with("status", "If that email is on the team, a reset link is on its way."))
 }

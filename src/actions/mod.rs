@@ -6,6 +6,7 @@ pub mod hookdeck;
 pub mod links;
 pub mod mailer;
 pub mod metrics;
+pub mod reset_links;
 pub mod retention;
 pub mod signatures;
 pub mod webhooks;

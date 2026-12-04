@@ -194,7 +194,7 @@ async fn an_admin_makes_a_reset_link_for_a_teammate(app: Application) -> laravel
         .missing_flash("reset_link")
         .flash(
             "toast",
-            "They got a reset link less than a minute ago. Try again in a minute.",
+            "A reset link was made for them less than a minute ago. Try again in a minute.",
         );
 
     reset(&app, &path, "new-password-1")
@@ -273,6 +273,46 @@ async fn the_server_command_sets_a_password(app: Application) -> laravel::Result
         .await
         .assert_exit_code(1)
         .assert_error_output_contains("No one on the team signs in as nobody@example.com.");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn changing_a_password_cancels_any_reset_link(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let member = create!(User::factory() { role: Role::Member, password: "old-password" }).await?;
+
+    let path = link_from_team_page(&app, &admin, &member).await?;
+    app.put("/password")
+        .acting_as(&member)
+        .form([
+            ("current_password", "old-password"),
+            ("password", "new-password-1"),
+            ("password_confirmation", "new-password-1"),
+        ])
+        .await
+        .assert_redirect_contains("/password/edit");
+
+    app.get(&path).await.assert_inertia().equals("email", Value::Null);
+    reset(&app, &path, "attacker-password").await.assert_invalid(&["email"]);
+    assert_logs_in(&app, &member, "new-password-1").await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_server_command_cancels_any_reset_link(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let member = create!(User::factory() { email: "kim@example.com", role: Role::Member }).await?;
+
+    let path = link_from_team_page(&app, &admin, &member).await?;
+    app.command("users:password kim@example.com")
+        .expects_password("New password for kim@example.com", "new-password-1")
+        .expects_password("Type it again", "new-password-1")
+        .await
+        .assert_successful();
+
+    app.get(&path).await.assert_inertia().equals("email", Value::Null);
 
     Ok(())
 }

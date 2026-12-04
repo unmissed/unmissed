@@ -57,9 +57,10 @@ export default function AppLayout({ title, children }: { title: string; children
                                 <Link
                                     href="/password/edit"
                                     title="Change your password"
-                                    className="hidden rounded-md px-3 py-1.5 text-paper/50 hover:bg-white/10 hover:text-paper sm:inline"
+                                    className="rounded-md px-3 py-1.5 text-paper/50 hover:bg-white/10 hover:text-paper"
                                 >
-                                    {auth.user.email}
+                                    <span className="hidden sm:inline">{auth.user.email}</span>
+                                    <span className="sm:hidden">Password</span>
                                 </Link>
                                 <Link
                                     href="/logout"
