@@ -95,7 +95,7 @@ async fn a_rejected_webhook_is_not_treated_as_the_original(_app: Application) ->
     let mut source = source_deduping(DedupeBy::Content, None, None).await?;
     update!(source {
         signature_scheme: Some(SignatureScheme::Github),
-        signing_secret: Some("secret".to_owned()),
+        signing_secret: Some(Source::seal("secret")?),
     })
     .await?;
 

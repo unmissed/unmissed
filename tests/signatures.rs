@@ -1,9 +1,9 @@
-use app::actions::signatures::{MISMATCH, MISSING, STALE};
-use app::models::{Delivery, SignatureScheme, Source, User, Webhook};
+use app::actions::signatures::{MISMATCH, MISSING, STALE, UNREADABLE};
+use app::models::{Delivery, Role, SignatureScheme, Source, User, Webhook};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use hmac::{Hmac, KeyInit, Mac};
-use laravel::model::update;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use sha2::Sha256;
 
@@ -249,10 +249,7 @@ async fn the_signing_secret_is_required_kept_and_encrypted(app: Application) -> 
         .assert_redirect();
 
     let source = Source::first_where(Source::name.eq("Stripe")).await?.unwrap();
-    assert_eq!(
-        source.signing_secret.as_deref().map(String::as_str),
-        Some("whsec_first")
-    );
+    assert_eq!(source.secret().readable().as_deref(), Some("whsec_first"));
     app.assert_database_missing("sources", serde_json::json!({ "signing_secret": "whsec_first" }))
         .await;
 
@@ -263,10 +260,7 @@ async fn the_signing_secret_is_required_kept_and_encrypted(app: Application) -> 
         .assert_redirect();
 
     let source = Source::find_or_fail(source.id).await?;
-    assert_eq!(
-        source.signing_secret.as_deref().map(String::as_str),
-        Some("whsec_first")
-    );
+    assert_eq!(source.secret().readable().as_deref(), Some("whsec_first"));
 
     app.put(format!("/sources/{}", source.id))
         .acting_as(&user)
@@ -286,6 +280,67 @@ async fn the_signing_secret_is_required_kept_and_encrypted(app: Application) -> 
     Ok(())
 }
 
+/// A secret this server can't decrypt, as after a restore without the app key.
+const FOREIGN_SECRET: &str = "eyJpdiI6IkFBQUFBQUFBQUFBQUFBQUEiLCJ2YWx1ZSI6IkFBQUEiLCJtYWMiOiIwMCJ9";
+
+#[laravel::test]
+async fn a_secret_this_server_cant_read_rejects_webhooks_and_can_be_entered_again(
+    app: Application,
+) -> laravel::Result<()> {
+    let admin = create!(User::factory() { role: Role::Admin }).await?;
+    let mut source = signed_source(SignatureScheme::Github, "whsec_test").await?;
+    update!(source {
+        signing_secret: Some(FOREIGN_SECRET.to_owned()),
+    })
+    .await?;
+
+    app.post(format!("/in/{}", source.token))
+        .header("x-hub-signature-256", github_signature("whsec_test", BODY))
+        .body(BODY)
+        .await
+        .assert_status(401);
+    assert_eq!(latest_webhook(&source).await?.rejection.as_deref(), Some(UNREADABLE));
+
+    for path in ["/sources".to_owned(), format!("/sources/{}", source.id)] {
+        app.get(path).acting_as(&admin).await.assert_ok();
+    }
+    app.get(format!("/sources/{}/edit", source.id))
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("unreadable_secret", true)
+        .equals("has_signing_secret", false);
+
+    let form = [("name", source.name.as_str()), ("signature_scheme", "github")];
+    app.put(format!("/sources/{}", source.id))
+        .acting_as(&admin)
+        .form(form)
+        .await
+        .assert_invalid(&["signing_secret"]);
+    app.put(format!("/sources/{}", source.id))
+        .acting_as(&admin)
+        .form(
+            form.iter()
+                .copied()
+                .chain([("signing_secret", "whsec_new")])
+                .collect::<Vec<_>>(),
+        )
+        .await
+        .assert_redirect();
+
+    app.post(format!("/in/{}", source.token))
+        .header("x-hub-signature-256", github_signature("whsec_new", BODY))
+        .body(BODY)
+        .await
+        .assert_ok();
+
+    Ok(())
+}
+
+fn github_signature(secret: &str, body: &str) -> String {
+    format!("sha256={}", hex::encode(sign(secret.as_bytes(), body)))
+}
+
 async fn signed_source(scheme: SignatureScheme, secret: &str) -> laravel::Result<Source> {
     let mut source = Source::factory()
         .forwarding_to("https://app.test/webhooks")
@@ -294,7 +349,7 @@ async fn signed_source(scheme: SignatureScheme, secret: &str) -> laravel::Result
 
     update!(source {
         signature_scheme: Some(scheme),
-        signing_secret: Some(secret.to_owned()),
+        signing_secret: Some(Source::seal(secret)?),
     })
     .await?;
 

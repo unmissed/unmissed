@@ -1,4 +1,4 @@
-use laravel::crypt::Encrypted;
+use laravel::crypt;
 use laravel::db;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::prelude::*;
@@ -32,8 +32,11 @@ pub struct Source {
     pub name: String,
     pub token: String,
     pub signature_scheme: Option<SignatureScheme>,
+    /// Encrypted with the app key: write it with [`Source::seal`], read it with
+    /// [`Source::secret`]. Kept as text rather than `Encrypted`, so a source whose secret can't be
+    /// decrypted, such as after a restore without the key, still loads and can be fixed.
     #[serde(skip)]
-    pub signing_secret: Option<Encrypted<String>>,
+    pub signing_secret: Option<String>,
     pub signature_header: Option<String>,
     pub dedupe_by: Option<DedupeBy>,
     pub dedupe_on: Option<FilterOn>,
@@ -43,7 +46,37 @@ pub struct Source {
     pub updated_at: Timestamp,
 }
 
+/// A source's signing secret, as far as this server can read it.
+pub enum Secret {
+    None,
+    Readable(String),
+    /// Encrypted with a key this server doesn't have.
+    Unreadable,
+}
+
+impl Secret {
+    pub fn readable(self) -> Option<String> {
+        match self {
+            Self::Readable(secret) => Some(secret),
+            Self::None | Self::Unreadable => None,
+        }
+    }
+}
+
 impl Source {
+    /// Encrypts a signing secret for the `signing_secret` column.
+    pub fn seal(secret: &str) -> laravel::Result<String> {
+        crypt::encrypt_string(secret)
+    }
+
+    pub fn secret(&self) -> Secret {
+        match self.signing_secret.as_deref().map(crypt::decrypt_string) {
+            None => Secret::None,
+            Some(Ok(secret)) => Secret::Readable(secret),
+            Some(Err(_)) => Secret::Unreadable,
+        }
+    }
+
     pub fn new_token() -> String {
         str::random(32)
     }

@@ -243,7 +243,7 @@ async fn only_admins_forward_webhooks_that_failed_their_signature_check(app: App
     let (mut source, _) = source().await?;
     update!(source {
         signature_scheme: Some(SignatureScheme::Github),
-        signing_secret: Some("inbound-secret".to_owned()),
+        signing_secret: Some(Source::seal("inbound-secret")?),
     })
     .await?;
     let forged = webhooks::receive(&source, "POST", vec![], br#"{"type":"refund"}"#.to_vec()).await?;

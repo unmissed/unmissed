@@ -101,7 +101,7 @@ async fn rejected_webhooks_are_resent_only_where_their_filter_matches(app: Appli
         .await?;
     update!(source {
         signature_scheme: Some(SignatureScheme::Github),
-        signing_secret: Some("secret".to_owned()),
+        signing_secret: Some(Source::seal("secret")?),
     })
     .await?;
     let mut destination = source.destinations().await?.remove(0);
@@ -143,7 +143,7 @@ async fn a_broad_resend_leaves_out_rejected_and_duplicate_webhooks(app: Applicat
 
     update!(source {
         signature_scheme: Some(SignatureScheme::Github),
-        signing_secret: Some("secret".to_owned()),
+        signing_secret: Some(Source::seal("secret")?),
     })
     .await?;
     receive(&source, "forged").await?;

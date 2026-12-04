@@ -100,7 +100,7 @@ async fn a_multipart_webhook_is_checked_and_forwarded_byte_for_byte(app: Applica
         .await?;
     update!(source {
         signature_scheme: Some(SignatureScheme::Github),
-        signing_secret: Some("inbound-secret".to_owned()),
+        signing_secret: Some(Source::seal("inbound-secret")?),
     })
     .await?;
     // A `_method` field must not change the method the sender used...

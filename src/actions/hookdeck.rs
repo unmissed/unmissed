@@ -442,7 +442,7 @@ pub async fn apply(plans: Vec<SourcePlan>) -> laravel::Result<Vec<(Source, Vec<S
                 name: &plan.name,
                 token: Source::new_token(),
                 signature_scheme: plan.signature_scheme,
-                signing_secret: plan.signing_secret.clone(),
+                signing_secret: plan.signing_secret.as_deref().map(Source::seal).transpose()?,
                 signature_header: plan.signature_header.clone(),
             })
             .await?;

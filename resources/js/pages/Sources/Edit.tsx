@@ -9,11 +9,13 @@ export default function Edit({
     source,
     receiving_url,
     has_signing_secret,
+    unreadable_secret,
     destinations,
 }: {
     source: Source;
     receiving_url: string;
     has_signing_secret: boolean;
+    unreadable_secret: boolean;
     destinations: Destination[];
 }) {
     function destroy() {
@@ -41,6 +43,12 @@ export default function Edit({
                             <CopyField value={receiving_url} label="Copy receiving URL" />
                         </div>
                     </div>
+                    {unreadable_secret && (
+                        <p role="alert" className="mb-5 rounded-lg bg-amber/15 px-3 py-2 text-sm text-amber-deep">
+                            This server's key can't read the signing secret, so webhooks to this source are being
+                            rejected. Enter the secret from the sender again and save.
+                        </p>
+                    )}
                     <SourceForm source={source} hasSigningSecret={has_signing_secret} submitLabel="Save" />
                 </Card>
 
