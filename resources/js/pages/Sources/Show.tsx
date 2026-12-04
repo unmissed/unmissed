@@ -329,7 +329,7 @@ export default function Show({
                 </div>
             )}
 
-            {older === null && source.retention_days !== null && events.length > 0 && (
+            {older === null && source.retention_days !== null && (
                 <p className="mt-4 text-xs text-ink/55">
                     Webhooks older than {retentionLabel(source.retention_days)} are deleted.{' '}
                     <Link href={`/sources/${source.id}/edit`} className="underline">

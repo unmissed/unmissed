@@ -28,7 +28,10 @@ pub async fn store(source: Source, Query(filters): Query<EventFilters>) -> larav
 
     // Rejected and duplicate webhooks only go out in bulk when that status is picked on purpose...
     for event in events(source.id, &filters, i64::MAX, MAX_REPLAY, true).await? {
-        let webhook = Webhook::find_or_fail(event.id).await?;
+        // Cleanup may have deleted it since the list was read...
+        let Some(webhook) = Webhook::find(event.id).await? else {
+            continue;
+        };
         let targets = actions::webhooks::resend_targets(&webhook, destinations.clone()).await?;
 
         if !targets.is_empty() {

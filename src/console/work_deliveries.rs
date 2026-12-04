@@ -7,6 +7,9 @@ use laravel::task;
 use crate::actions::{deliveries, retention};
 
 const PRUNE_EVERY: Duration = Duration::from_secs(3600);
+// A long backlog is worked through between rounds of sending, never in one go...
+const PRUNE_BATCHES: usize = 10;
+const PRUNE_BACKLOG_EVERY: Duration = Duration::from_secs(60);
 
 /// Forward received webhooks to their destinations until stopped.
 #[command("deliveries:work", long_running)]
@@ -29,8 +32,7 @@ pub async fn work_deliveries(
 
     loop {
         if Instant::now() >= next_prune {
-            next_prune = Instant::now() + PRUNE_EVERY;
-            prune(console).await;
+            next_prune = Instant::now() + prune(console).await;
         }
 
         let sent = deliveries::work(batch, concurrency).await?;
@@ -53,12 +55,22 @@ pub async fn work_deliveries(
     }
 }
 
-/// A failed cleanup shouldn't stop webhooks being sent, so it's logged and tried again next hour...
-async fn prune(console: &mut Console) {
-    match retention::prune().await {
-        Ok(0) => {}
-        Ok(1) => console.info("Deleted 1 webhook past its source's retention."),
-        Ok(count) => console.info(format!("Deleted {count} webhooks past their source's retention.")),
-        Err(error) => tracing::warn!(%error, "Couldn't delete old webhooks"),
+/// Returns when to prune next. A failed cleanup shouldn't stop webhooks being sent, so it's
+/// logged and tried again later...
+async fn prune(console: &mut Console) -> Duration {
+    match retention::prune(PRUNE_BATCHES).await {
+        Ok(pruned) => {
+            match pruned.deleted {
+                0 => {}
+                1 => console.info("Deleted 1 webhook past its source's retention."),
+                count => console.info(format!("Deleted {count} webhooks past their source's retention.")),
+            }
+
+            if pruned.more { PRUNE_BACKLOG_EVERY } else { PRUNE_EVERY }
+        }
+        Err(error) => {
+            tracing::warn!(%error, "Couldn't delete old webhooks");
+            PRUNE_EVERY
+        }
     }
 }

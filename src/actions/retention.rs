@@ -2,15 +2,22 @@ use laravel::db;
 
 const BATCH: i64 = 1000;
 
-/// Deletes webhooks older than their source keeps them. Webhooks still waiting to be sent stay,
-/// whatever their age...
-pub async fn prune() -> laravel::Result<u64> {
-    let now = laravel::now().timestamp();
-    let mut pruned = 0;
+pub struct Pruned {
+    pub deleted: u64,
+    /// Whether old webhooks are left over because the pass hit its batch limit.
+    pub more: bool,
+}
 
-    // Small batches keep each delete short, so incoming webhooks never wait on a long lock...
-    loop {
-        let deleted = db::query!(
+/// Deletes webhooks older than their source keeps them, at most `batches` batches at a time.
+/// Webhooks still waiting to be sent stay, whatever their age...
+pub async fn prune(batches: usize) -> laravel::Result<Pruned> {
+    let now = laravel::now().timestamp();
+    let mut deleted = 0;
+
+    // Small batches keep each delete short, so incoming webhooks never wait on a long lock.
+    // SKIP LOCKED passes over a webhook that's being resent right now...
+    for _ in 0..batches {
+        let batch = db::query!(
             "DELETE FROM webhooks WHERE id IN (
                  SELECT w.id FROM webhooks w
                  JOIN sources s ON s.id = w.source_id
@@ -21,15 +28,18 @@ pub async fn prune() -> laravel::Result<u64> {
                        WHERE d.webhook_id = w.id AND d.status IN ('pending', 'retrying')
                    )
                  LIMIT {BATCH}
+                 FOR UPDATE OF w SKIP LOCKED
              )"
         )
         .delete()
         .await?;
 
-        pruned += deleted;
+        deleted += batch;
 
-        if deleted < BATCH as u64 {
-            return Ok(pruned);
+        if batch < BATCH as u64 {
+            return Ok(Pruned { deleted, more: false });
         }
     }
+
+    Ok(Pruned { deleted, more: true })
 }

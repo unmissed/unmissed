@@ -1,5 +1,6 @@
 use app::actions::{deliveries, retention, webhooks};
 use app::models::{DeliveryAttempt, Source, User, Webhook};
+use laravel::db;
 use laravel::http::client;
 use laravel::model::update;
 use laravel::testing::prelude::*;
@@ -29,7 +30,7 @@ async fn webhooks_are_kept_forever_by_default(app: Application) -> laravel::Resu
 
     app.travel(3650.days());
 
-    assert_eq!(retention::prune().await?, 0);
+    assert_eq!(retention::prune(10).await?.deleted, 0);
     assert!(still_there(&webhook).await?);
 
     Ok(())
@@ -56,7 +57,7 @@ async fn webhooks_older_than_the_source_keeps_them_are_deleted(app: Application)
     deliveries::work(10, 1).await?;
     app.travel(15.days());
 
-    assert_eq!(retention::prune().await?, 1);
+    assert_eq!(retention::prune(10).await?.deleted, 1);
     assert!(!still_there(&old).await?);
     assert!(still_there(&recent).await?);
     assert!(still_there(&other).await?);
@@ -80,11 +81,11 @@ async fn webhooks_still_waiting_to_be_sent_are_kept(app: Application) -> laravel
     let waiting = webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
 
     app.travel(8.days());
-    assert_eq!(retention::prune().await?, 0);
+    assert_eq!(retention::prune(10).await?.deleted, 0);
     assert!(still_there(&waiting).await?);
 
     deliveries::work(10, 1).await?;
-    assert_eq!(retention::prune().await?, 1);
+    assert_eq!(retention::prune(10).await?.deleted, 1);
 
     Ok(())
 }
@@ -114,6 +115,54 @@ async fn retention_is_set_on_the_source_form(app: Application) -> laravel::Resul
         .await
         .assert_redirect();
     assert_eq!(Source::find_or_fail(source.id).await?.retention_days, None);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn webhooks_still_being_retried_are_kept(app: Application) -> laravel::Result<()> {
+    let _http = client::fake().with("down.test/*", 503).with("app.test/*", 200);
+    let mut failing = Source::factory()
+        .forwarding_to("https://down.test/webhooks")
+        .create()
+        .await?;
+    let mut working = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    keep_for(&mut failing, 7).await?;
+    keep_for(&mut working, 7).await?;
+    let retrying = webhooks::receive(&failing, "POST", vec![], b"{}".to_vec()).await?;
+    let delivered = webhooks::receive(&working, "POST", vec![], b"{}".to_vec()).await?;
+    deliveries::work(10, 1).await?;
+
+    app.travel(8.days());
+
+    assert_eq!(retention::prune(10).await?.deleted, 1);
+    assert!(still_there(&retrying).await?);
+    assert!(!still_there(&delivered).await?);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_long_backlog_is_deleted_a_few_batches_at_a_time(app: Application) -> laravel::Result<()> {
+    let mut source = Source::factory().create().await?;
+    keep_for(&mut source, 7).await?;
+    let source_id = source.id;
+    db::query!(
+        "INSERT INTO webhooks (source_id, method, headers, body, size, created_at, updated_at)
+         SELECT {source_id}, 'POST', '[]'::jsonb, ''::bytea, 0, now(), now() FROM generate_series(1, 1001)"
+    )
+    .insert()
+    .await?;
+
+    app.travel(8.days());
+
+    let first = retention::prune(1).await?;
+    assert_eq!((first.deleted, first.more), (1000, true));
+    let rest = retention::prune(1).await?;
+    assert_eq!((rest.deleted, rest.more), (1, false));
 
     Ok(())
 }
