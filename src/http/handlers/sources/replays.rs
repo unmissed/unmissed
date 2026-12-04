@@ -13,7 +13,9 @@ pub async fn matching(source_id: i64, filters: &EventFilters) -> laravel::Result
         return Ok(None);
     }
 
-    Ok(Some(events(source_id, filters, i64::MAX, MAX_REPLAY + 1).await?.len()))
+    Ok(Some(
+        events(source_id, filters, i64::MAX, MAX_REPLAY + 1, true).await?.len(),
+    ))
 }
 
 pub async fn store(source: Source, Query(filters): Query<EventFilters>) -> laravel::Result<Redirect> {
@@ -24,7 +26,8 @@ pub async fn store(source: Source, Query(filters): Query<EventFilters>) -> larav
     let destinations = source.destinations().await?;
     let mut resent = 0;
 
-    for event in events(source.id, &filters, i64::MAX, MAX_REPLAY).await? {
+    // Rejected and duplicate webhooks only go out in bulk when that status is picked on purpose...
+    for event in events(source.id, &filters, i64::MAX, MAX_REPLAY, true).await? {
         let webhook = Webhook::find_or_fail(event.id).await?;
         let targets = actions::webhooks::resend_targets(&webhook, destinations.clone()).await?;
 

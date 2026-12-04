@@ -216,7 +216,13 @@ pub async fn store(Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> 
 }
 
 /// The source's webhooks that match the filters, newest first...
-async fn events(source_id: i64, filters: &EventFilters, before: i64, limit: i64) -> laravel::Result<Vec<EventRow>> {
+async fn events(
+    source_id: i64,
+    filters: &EventFilters,
+    before: i64,
+    limit: i64,
+    replaying: bool,
+) -> laravel::Result<Vec<EventRow>> {
     let status = filters.status;
     let search = filters.search();
     let pattern = search.map(|q| format!("%{}%", q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")));
@@ -255,7 +261,8 @@ async fn events(source_id: i64, filters: &EventFilters, before: i64, limit: i64)
                     OR encode(w.body, 'escape') ILIKE {pattern}
                     OR w.headers::text ILIKE {pattern})
          ) events
-         WHERE {status}::text IS NULL OR outcome = {status}
+         WHERE ({status}::text IS NULL OR outcome = {status})
+           AND (NOT {replaying} OR {status}::text IS NOT NULL OR outcome NOT IN ('rejected', 'duplicate'))
          ORDER BY id DESC
          LIMIT {limit}"
     )
@@ -267,7 +274,7 @@ async fn events(source_id: i64, filters: &EventFilters, before: i64, limit: i64)
 
 pub async fn show(source: Source, Query(filters): Query<EventFilters>) -> laravel::Result<Page> {
     let before = filters.before.unwrap_or(i64::MAX);
-    let mut events = events(source.id, &filters, before, EVENTS_PER_PAGE + 1).await?;
+    let mut events = events(source.id, &filters, before, EVENTS_PER_PAGE + 1, false).await?;
 
     let older = if events.len() as i64 > EVENTS_PER_PAGE {
         events.truncate(EVENTS_PER_PAGE as usize);

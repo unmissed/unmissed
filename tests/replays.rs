@@ -124,3 +124,52 @@ async fn rejected_webhooks_are_resent_only_where_their_filter_matches(app: Appli
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_broad_resend_leaves_out_rejected_and_duplicate_webhooks(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    update!(source {
+        dedupe_by: Some(app::models::DedupeBy::Content)
+    })
+    .await?;
+    let original = receive(&source, "same").await?;
+    let copy = receive(&source, "same").await?;
+    assert!(copy.duplicate_of.is_some());
+    fail(&original).await?;
+
+    update!(source {
+        signature_scheme: Some(SignatureScheme::Github),
+        signing_secret: Some("secret".to_owned()),
+    })
+    .await?;
+    receive(&source, "forged").await?;
+
+    app.get(format!("/sources/{}?since=24h", source.id))
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("events", 3)
+        .load_deferred_props()
+        .await
+        .equals("matching", 1);
+
+    app.post(format!("/sources/{}/replays?since=24h", source.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+
+    app.assert_database_count("deliveries", 2).await;
+    assert_eq!(
+        Delivery::query()
+            .filter(Delivery::webhook_id.eq(copy.id))
+            .count()
+            .await?,
+        0
+    );
+
+    Ok(())
+}
