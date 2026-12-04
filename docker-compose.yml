@@ -15,7 +15,7 @@ services:
 
     app:
         build: .
-        image: unmissed
+        image: ghcr.io/unmissed/unmissed:edge
         command: web
         environment: &env
             APP_URL: ${APP_URL:-http://localhost:8080}
@@ -45,7 +45,7 @@ services:
         restart: unless-stopped
 
     worker:
-        image: unmissed
+        image: ghcr.io/unmissed/unmissed:edge
         command: worker
         environment: *env
         extra_hosts: *hosts

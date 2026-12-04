@@ -31,7 +31,7 @@ pub struct Guard {
 
 /// Redacts stderr when it isn't a terminal, as under Docker Compose or a process manager. A
 /// terminal keeps its colors and prompts. A container started with a TTY still has its output
-/// stored, unredacted, so the README only promises stderr without one.
+/// stored, unredacted, so the docs only promise stderr without one.
 ///
 /// This starts a thread before Laravel exports `.env` with `set_var`. That's sound because the
 /// thread only reads, redacts and writes, and never touches the environment.
