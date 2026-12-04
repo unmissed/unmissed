@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use clap::{Parser, Subcommand};
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use serde::Deserialize;
 use ureq::Agent;
 use ureq::http::{Request, StatusCode};
@@ -331,13 +333,22 @@ fn skipped(headers: &[(String, String)]) -> Vec<String> {
         .collect()
 }
 
+/// The time of day a webhook arrived, in `zone`. The server sends UTC, which rarely matches the
+/// clock of whoever is watching; an unreadable time is shown as it came.
+fn arrived_at(created_at: &str, zone: TimeZone) -> String {
+    match created_at.parse::<Timestamp>() {
+        Ok(at) => at.to_zoned_datetime(zone).strftime("%H:%M:%S").to_string(),
+        Err(_) => created_at.to_owned(),
+    }
+}
+
 /// Sends one webhook to the local app, and describes how it went in one line.
 ///
 /// When the app refuses the connection the webhook never arrived, so it's tried again after each
 /// of `waits`. Any answer, even a 500, is the app's and is shown once: sending it again would only
 /// repeat the bug being debugged. A timeout isn't retried either, since the app may have it.
 fn deliver(agent: &Agent, forward: &str, webhook: &Webhook, waits: &[Duration]) -> String {
-    let time = webhook.created_at.get(11..19).unwrap_or_default();
+    let time = arrived_at(&webhook.created_at, TimeZone::system());
     let label = format!("{time}  {} #{}", webhook.method, webhook.id);
 
     if let Some(rejection) = &webhook.rejection {
@@ -460,6 +471,18 @@ mod tests {
     }
 
     const NO_WAIT: [Duration; 2] = [Duration::ZERO, Duration::ZERO];
+
+    #[test]
+    fn shows_when_a_webhook_arrived_in_the_local_time_zone() {
+        use jiff::tz::Offset;
+
+        let india = TimeZone::fixed(Offset::from_seconds(5 * 3600 + 30 * 60).unwrap());
+        let new_york = TimeZone::fixed(Offset::constant(-5));
+
+        assert_eq!(arrived_at("2026-12-04T12:03:11Z", india), "17:33:11");
+        assert_eq!(arrived_at("2026-12-04T02:03:11.482913Z", new_york), "21:03:11");
+        assert_eq!(arrived_at("yesterday", TimeZone::UTC), "yesterday");
+    }
 
     #[test]
     fn leaves_out_headers_the_connection_header_names() {
