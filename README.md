@@ -34,6 +34,8 @@
 2. Give that URL to Stripe instead of your app's.
 3. Unmissed keeps every webhook and passes it on to your app, or to several. If your app is down or returns an error, it keeps trying for up to 3 days.
 
+Stripe and Svix show the signing secret only after you add the URL. Create the source, give them the URL, then paste the secret in.
+
 ## Run it
 
 You need Docker.

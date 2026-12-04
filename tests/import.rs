@@ -281,6 +281,36 @@ async fn anything_that_would_change_behaviour_is_left_out_and_explained(_app: Ap
 }
 
 #[laravel::test]
+async fn a_signature_check_without_its_secret_lands_unchecked(_app: Application) -> laravel::Result<()> {
+    let url = json!({ "url": "https://shop.test/hooks" });
+
+    let stripe = &hookdeck::plan(&[connection(
+        json!([]),
+        url.clone(),
+        json!({ "auth_type": "STRIPE", "auth": {} }),
+    )])[0];
+    assert_eq!(stripe.signature_scheme, Some(SignatureScheme::Stripe));
+    assert_eq!(stripe.signing_secret, None);
+    assert!(
+        stripe
+            .notes
+            .iter()
+            .any(|note| note.contains("didn't share the signing secret"))
+    );
+
+    let hmac = &hookdeck::plan(&[connection(
+        json!([]),
+        url,
+        json!({ "auth_type": "HMAC", "auth": { "algorithm": "sha256", "header_key": "x-signature" } }),
+    )])[0];
+    assert_eq!(hmac.signature_scheme, Some(SignatureScheme::Hmac));
+    assert_eq!(hmac.signature_header.as_deref(), Some("x-signature"));
+    assert_eq!(hmac.signing_secret, None);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn typed_filters_and_retries_are_imported_with_a_note(_app: Application) -> laravel::Result<()> {
     let rules = json!([
         { "type": "filter", "body": { "amount": { "$eq": 100 } } },

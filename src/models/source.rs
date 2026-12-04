@@ -19,6 +19,19 @@ pub enum SignatureScheme {
     Hmac,
 }
 
+impl SignatureScheme {
+    /// Who hands out the signing secret, as it reads mid-sentence.
+    pub fn sender(self) -> &'static str {
+        match self {
+            Self::Stripe => "Stripe",
+            Self::Github => "GitHub",
+            Self::Shopify => "Shopify",
+            Self::Slack => "Slack",
+            Self::StandardWebhooks | Self::Hmac => "the sender",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum DedupeBy {
@@ -75,6 +88,16 @@ impl Source {
             Some(Ok(secret)) => Secret::Readable(secret),
             Some(Err(_)) => Secret::Unreadable,
         }
+    }
+
+    /// A signature check is picked but no secret is saved yet, so every webhook gets through.
+    pub fn signatures_unchecked(&self) -> bool {
+        self.signature_scheme.is_some()
+            && match self.secret() {
+                Secret::None => true,
+                Secret::Readable(secret) => secret.is_empty(),
+                Secret::Unreadable => false,
+            }
     }
 
     pub fn new_token() -> String {

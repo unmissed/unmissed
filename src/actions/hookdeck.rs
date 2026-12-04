@@ -260,24 +260,27 @@ fn source_plan(source: &HookdeckSource) -> SourcePlan {
         }
     };
 
-    match (scheme, secret) {
-        (Some(scheme), Some(secret)) => {
+    match scheme {
+        Some(scheme) => {
             plan.signature_scheme = Some(scheme);
-            plan.signing_secret = Some(secret.to_owned());
+            plan.signing_secret = secret.map(str::to_owned);
             plan.signature_header = auth["header_key"]
                 .as_str()
                 .map(str::to_owned)
                 .filter(|_| scheme == SignatureScheme::Hmac);
+
+            if secret.is_none() {
+                plan.notes.push(
+                    "Hookdeck didn't share the signing secret, so signatures aren't checked yet. Add the secret on the source."
+                        .to_owned(),
+                );
+            }
         }
-        (Some(_), None) => plan.notes.push(
-            "Hookdeck didn't share the signing secret, so signatures aren't checked yet. Add the secret on the source."
-                .to_owned(),
-        ),
-        (None, _) if source.authenticated && plan.notes.is_empty() => plan.notes.push(
+        None if source.authenticated && plan.notes.is_empty() => plan.notes.push(
             "Hookdeck checked this source's signatures in a way that can't be imported. Pick a signature check on the source by hand."
                 .to_owned(),
         ),
-        (None, _) => {}
+        None => {}
     }
 
     plan

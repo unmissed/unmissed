@@ -225,7 +225,87 @@ async fn a_rejected_webhook_can_be_forwarded_anyway(app: Application) -> laravel
 }
 
 #[laravel::test]
-async fn the_signing_secret_is_required_kept_and_encrypted(app: Application) -> laravel::Result<()> {
+async fn a_stripe_source_can_be_created_before_stripe_shows_its_secret(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    app.post("/sources")
+        .acting_as(&user)
+        .form([
+            ("name", "Stripe"),
+            ("forward_url", "https://app.test/stripe"),
+            ("signature_scheme", "stripe"),
+            ("signing_secret", ""),
+        ])
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .component("Sources/Show")
+        .equals("signatures_unchecked", true)
+        .flash(
+            "toast",
+            "Source created. Give Stripe the receiving URL, then paste its signing secret here.",
+        );
+
+    let source = Source::first_where(Source::name.eq("Stripe")).await?.unwrap();
+    assert_eq!(source.signature_scheme, Some(SignatureScheme::Stripe));
+    assert!(source.signing_secret.is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn webhooks_get_through_until_the_secret_is_added(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    update!(source {
+        signature_scheme: Some(SignatureScheme::Stripe)
+    })
+    .await?;
+
+    app.post(format!("/in/{}", source.token)).body(BODY).await.assert_ok();
+    assert_eq!(latest_webhook(&source).await?.rejection, None);
+    app.assert_database_count("deliveries", 1).await;
+
+    app.put(format!("/sources/{}", source.id))
+        .acting_as(&user)
+        .form([
+            ("name", source.name.as_str()),
+            ("signature_scheme", "stripe"),
+            ("signing_secret", "whsec_test"),
+        ])
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .equals("signatures_unchecked", false)
+        .flash("toast", "Signing secret saved. Fake webhooks are now blocked.");
+
+    app.post(format!("/in/{}", source.token))
+        .body(BODY)
+        .await
+        .assert_unauthorized();
+    assert_eq!(latest_webhook(&source).await?.rejection.as_deref(), Some(MISSING));
+
+    let t = now();
+    app.post(format!("/in/{}", source.token))
+        .header(
+            "stripe-signature",
+            format!("t={t},v1={}", hex::encode(sign(b"whsec_wrong", format!("{t}.{BODY}")))),
+        )
+        .body(BODY)
+        .await
+        .assert_unauthorized();
+    assert_eq!(latest_webhook(&source).await?.rejection.as_deref(), Some(MISMATCH));
+
+    app.assert_database_count("deliveries", 1).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_signing_secret_is_kept_and_encrypted(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let fields = |secret: &'static str| {
         [
@@ -235,12 +315,6 @@ async fn the_signing_secret_is_required_kept_and_encrypted(app: Application) -> 
             ("signing_secret", secret),
         ]
     };
-
-    app.post("/sources")
-        .acting_as(&user)
-        .form(fields(""))
-        .await
-        .assert_invalid(&["signing_secret"]);
 
     app.post("/sources")
         .acting_as(&user)
@@ -280,13 +354,97 @@ async fn the_signing_secret_is_required_kept_and_encrypted(app: Application) -> 
     Ok(())
 }
 
+#[laravel::test]
+async fn switching_senders_drops_the_old_secret(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let github = signed_source(SignatureScheme::Github, "gh-secret").await?;
+
+    app.put(format!("/sources/{}", github.id))
+        .acting_as(&user)
+        .form([
+            ("name", github.name.as_str()),
+            ("signature_scheme", "stripe"),
+            ("signing_secret", ""),
+        ])
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .equals("signatures_unchecked", true)
+        .flash(
+            "toast",
+            "Source saved. Paste Stripe's signing secret to block fake webhooks.",
+        );
+
+    assert!(Source::find_or_fail(github.id).await?.signing_secret.is_none());
+    app.post(format!("/in/{}", github.token))
+        .header("stripe-signature", "t=1,v1=00")
+        .body(BODY)
+        .await
+        .assert_ok();
+    assert_eq!(latest_webhook(&github).await?.rejection, None);
+
+    let mut unreadable = signed_source(SignatureScheme::Github, "gh-secret").await?;
+    update!(unreadable {
+        signing_secret: Some(FOREIGN_SECRET.to_owned()),
+    })
+    .await?;
+
+    app.put(format!("/sources/{}", unreadable.id))
+        .acting_as(&user)
+        .form([("name", unreadable.name.as_str()), ("signature_scheme", "stripe")])
+        .await
+        .assert_redirect();
+
+    assert!(Source::find_or_fail(unreadable.id).await?.signatures_unchecked());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_the_start_of_a_secret_is_turned_away(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let message = "That's only the start of the secret. Paste the whole thing.";
+
+    app.post("/sources")
+        .acting_as(&user)
+        .form([
+            ("name", "Stripe"),
+            ("forward_url", "https://app.test/stripe"),
+            ("signature_scheme", "stripe"),
+            ("signing_secret", "whsec_"),
+        ])
+        .await
+        .assert_invalid_messages(&[("signing_secret", message)]);
+    app.assert_database_empty("sources").await;
+
+    let mut source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    update!(source {
+        signature_scheme: Some(SignatureScheme::StandardWebhooks)
+    })
+    .await?;
+
+    app.put(format!("/sources/{}", source.id))
+        .acting_as(&user)
+        .form([
+            ("name", source.name.as_str()),
+            ("signature_scheme", "standard_webhooks"),
+            ("signing_secret", " whsec_ "),
+        ])
+        .await
+        .assert_invalid_messages(&[("signing_secret", message)]);
+    assert!(Source::find_or_fail(source.id).await?.signatures_unchecked());
+
+    Ok(())
+}
+
 /// A secret this server can't decrypt, as after a restore without the app key.
 const FOREIGN_SECRET: &str = "eyJpdiI6IkFBQUFBQUFBQUFBQUFBQUEiLCJ2YWx1ZSI6IkFBQUEiLCJtYWMiOiIwMCJ9";
 
 #[laravel::test]
-async fn a_secret_this_server_cant_read_rejects_webhooks_and_can_be_entered_again(
-    app: Application,
-) -> laravel::Result<()> {
+async fn a_secret_this_server_cant_read_keeps_rejecting_until_entered_again(app: Application) -> laravel::Result<()> {
     let admin = create!(User::factory() { role: Role::Admin }).await?;
     let mut source = signed_source(SignatureScheme::Github, "whsec_test").await?;
     update!(source {
@@ -316,7 +474,19 @@ async fn a_secret_this_server_cant_read_rejects_webhooks_and_can_be_entered_agai
         .acting_as(&admin)
         .form(form)
         .await
-        .assert_invalid(&["signing_secret"]);
+        .assert_redirect();
+    app.get(format!("/sources/{}", source.id))
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("signatures_unchecked", false);
+    app.post(format!("/in/{}", source.token))
+        .header("x-hub-signature-256", github_signature("whsec_test", BODY))
+        .body(BODY)
+        .await
+        .assert_status(401);
+    assert_eq!(latest_webhook(&source).await?.rejection.as_deref(), Some(UNREADABLE));
+
     app.put(format!("/sources/{}", source.id))
         .acting_as(&admin)
         .form(
@@ -376,25 +546,7 @@ fn now() -> i64 {
 }
 
 #[laravel::test]
-async fn a_source_without_a_saved_secret_rejects_everything(app: Application) -> laravel::Result<()> {
-    let mut source = Source::factory()
-        .forwarding_to("https://app.test/webhooks")
-        .create()
-        .await?;
-    update!(source {
-        signature_scheme: Some(SignatureScheme::Github)
-    })
-    .await?;
-
-    app.post(format!("/in/{}", source.token))
-        .header(
-            "x-hub-signature-256",
-            format!("sha256={}", hex::encode(sign(b"", BODY))),
-        )
-        .body(BODY)
-        .await
-        .assert_unauthorized();
-
+async fn a_standard_webhooks_secret_without_a_key_rejects_everything(app: Application) -> laravel::Result<()> {
     let empty = signed_source(SignatureScheme::StandardWebhooks, "whsec_").await?;
     let t = now();
     app.post(format!("/in/{}", empty.token))

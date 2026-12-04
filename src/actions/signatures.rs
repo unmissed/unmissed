@@ -20,10 +20,11 @@ pub fn verify(source: &Source, headers: Headers, body: &[u8]) -> Result<(), &'st
     let Some(scheme) = source.signature_scheme else {
         return Ok(());
     };
+    // Stripe shows its secret only after it has the URL, so until one is saved nothing is checked...
     let secret = match source.secret() {
         Secret::Readable(secret) if !secret.is_empty() => secret,
         Secret::Unreadable => return Err(UNREADABLE),
-        _ => return Err(MISMATCH),
+        Secret::None | Secret::Readable(_) => return Ok(()),
     };
     let secret = secret.as_str();
     let now = laravel::now().timestamp().as_second();
