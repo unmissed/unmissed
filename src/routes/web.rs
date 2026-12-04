@@ -13,8 +13,9 @@ pub fn routes(route: &mut Router) {
         route.post("/setup", setup::store);
         route.get("/login", sessions::create);
         route.post("/login", sessions::store);
-        route.get("/join/{token}", joins::create);
-        route.post("/join/{token}", joins::store);
+        route.get("/join", joins::create);
+        route.post("/join", joins::store);
+        route.get("/join/{token}", joins::legacy);
     });
 
     route.middleware(Authenticate).group(|route| {

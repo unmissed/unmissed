@@ -1,4 +1,5 @@
 use laravel::auth::Auth;
+use laravel::db;
 use laravel::hash::Password;
 use laravel::inertia::{self, props};
 use laravel::model::create;
@@ -26,16 +27,26 @@ pub async fn create() -> laravel::Result<Response> {
 }
 
 pub async fn store(auth: Auth<User>, Valid(form): Valid<NewAdmin>) -> laravel::Result<Redirect> {
-    if User::query().exists().await? {
-        return Ok(redirect!(sessions::create));
-    }
+    // Two people opening a fresh install at once must not both become its admin.
+    let user = db::transaction(async |_| {
+        User::lock_team().await?;
+        if User::query().exists().await? {
+            return Ok(None);
+        }
 
-    let user = create!(User {
-        name: "Admin",
-        email: &form.email,
-        password: &form.password,
+        let user = create!(User {
+            name: "Admin",
+            email: &form.email,
+            password: &form.password,
+        })
+        .await?;
+
+        Ok(Some(user))
     })
     .await?;
+    let Some(user) = user else {
+        return Ok(redirect!(sessions::create));
+    };
 
     auth.login(&user).remember(true).await?;
 
