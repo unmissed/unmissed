@@ -28,27 +28,27 @@ export default function AppLayout({ title, children }: { title: string; children
                     <nav className="order-last -mx-3 flex w-[calc(100%+1.5rem)] items-center gap-1 overflow-x-auto text-sm sm:order-none sm:mx-0 sm:w-auto sm:shrink-0 sm:overflow-visible">
                         <Link
                             href="/sources"
-                            className="rounded-md px-3 py-1.5 font-medium text-paper/80 hover:bg-white/10 hover:text-paper"
+                            className="rounded-md px-3 py-1.5 font-medium text-paper/80 hover:bg-white/10 hover:text-paper focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-paper"
                         >
                             Sources
                         </Link>
                         {auth.user?.role === 'admin' && (
                             <Link
                                 href="/alerts"
-                                className="rounded-md px-3 py-1.5 font-medium text-paper/80 hover:bg-white/10 hover:text-paper"
+                                className="rounded-md px-3 py-1.5 font-medium text-paper/80 hover:bg-white/10 hover:text-paper focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-paper"
                             >
                                 Alerts
                             </Link>
                         )}
                         <Link
                             href="/team"
-                            className="rounded-md px-3 py-1.5 font-medium text-paper/80 hover:bg-white/10 hover:text-paper"
+                            className="rounded-md px-3 py-1.5 font-medium text-paper/80 hover:bg-white/10 hover:text-paper focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-paper"
                         >
                             Team
                         </Link>
                         <Link
                             href="/tokens"
-                            className="rounded-md px-3 py-1.5 font-medium text-paper/80 hover:bg-white/10 hover:text-paper"
+                            className="rounded-md px-3 py-1.5 font-medium text-paper/80 hover:bg-white/10 hover:text-paper focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-paper"
                         >
                             CLI
                         </Link>
@@ -84,7 +84,7 @@ export default function AppLayout({ title, children }: { title: string; children
                     className="fixed right-4 bottom-4 left-4 z-50 flex items-center gap-3 rounded-xl bg-ink px-4 py-3 text-sm font-medium text-paper shadow-xl sm:left-auto sm:max-w-sm"
                 >
                     <span className="size-2 shrink-0 rounded-full bg-amber" />
-                    {visibleToast}
+                    <span className="min-w-0 wrap-anywhere">{visibleToast}</span>
                 </div>
             )}
         </div>
