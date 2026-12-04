@@ -44,7 +44,10 @@ pub async fn database() -> laravel::Result<()> {
 
     let shop = source(
         "Shopify",
-        &["https://example.com/webhooks/orders", "https://example.com/webhooks/analytics"],
+        &[
+            "https://example.com/webhooks/orders",
+            "https://example.com/webhooks/analytics",
+        ],
     )
     .await?;
     let webhook = receive(&shop, "orders/create").await?;
