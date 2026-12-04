@@ -2,7 +2,8 @@ use std::time::Duration;
 
 use app::actions::webhooks;
 use app::models::{
-    Alert, AlertKind, ApiToken, Delivery, DeliveryStatus, Destination, Invite, Role, Source, User, Webhook,
+    Alert, AlertKind, ApiToken, Delivery, DeliveryStatus, Destination, Invite, Role, SignatureScheme, Source, User,
+    Webhook,
 };
 use laravel::model::{create, update};
 use laravel::testing::TestResponse;
@@ -231,6 +232,46 @@ async fn members_see_replay_and_resend_webhooks(app: Application) -> laravel::Re
         .await
         .assert_redirect();
     app.assert_database_count("deliveries", 4).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_admins_forward_webhooks_that_failed_their_signature_check(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let member = User::factory().member().create().await?;
+    let (mut source, _) = source().await?;
+    update!(source {
+        signature_scheme: Some(SignatureScheme::Github),
+        signing_secret: Some("inbound-secret".to_owned()),
+    })
+    .await?;
+    let forged = webhooks::receive(&source, "POST", vec![], br#"{"type":"refund"}"#.to_vec()).await?;
+    assert!(forged.rejection.is_some());
+
+    app.post(format!("/webhooks/{}/resends", forged.id))
+        .acting_as(&member)
+        .await
+        .assert_forbidden();
+    app.post(format!("/sources/{}/replays?status=rejected", source.id))
+        .acting_as(&member)
+        .await
+        .assert_forbidden();
+    app.assert_database_count("deliveries", 0).await;
+
+    app.post(format!("/webhooks/{}/resends", forged.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
+    app.assert_database_count("deliveries", 1).await;
+
+    // Once forwarded and failed, it still isn't a member's to send again.
+    fail(&forged).await?;
+    app.post(format!("/sources/{}/replays?status=failed", source.id))
+        .acting_as(&member)
+        .await
+        .assert_redirect();
+    app.assert_database_count("deliveries", 1).await;
 
     Ok(())
 }

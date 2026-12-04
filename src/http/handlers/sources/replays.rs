@@ -1,9 +1,10 @@
+use laravel::auth::Authenticated;
 use laravel::inertia;
 use laravel::prelude::*;
 
-use super::{EventFilters, events, show};
+use super::{EventFilters, EventStatus, events, show};
 use crate::actions;
-use crate::models::{Source, Webhook};
+use crate::models::{Role, Source, TeamPolicy, User, Webhook};
 
 /// The most webhooks one bulk resend sends, so a broad filter can't flood a destination by accident...
 pub const MAX_REPLAY: i64 = 1000;
@@ -18,10 +19,19 @@ pub async fn matching(source_id: i64, filters: &EventFilters) -> laravel::Result
     ))
 }
 
-pub async fn store(source: Source, Query(filters): Query<EventFilters>) -> laravel::Result<Redirect> {
+pub async fn store(
+    Authenticated(me): Authenticated<User>,
+    source: Source,
+    Query(filters): Query<EventFilters>,
+) -> laravel::Result<Redirect> {
     if !filters.any() {
         laravel::abort!(422);
     }
+    // Only admins forward webhooks that failed their signature check, as with a single resend.
+    if filters.status == Some(EventStatus::Rejected) {
+        me.authorize(TeamPolicy::manage, ()).await?;
+    }
+    let admin = me.role == Role::Admin;
 
     let destinations = source.destinations().await?;
     let mut resent = 0;
@@ -32,6 +42,10 @@ pub async fn store(source: Source, Query(filters): Query<EventFilters>) -> larav
         let Some(webhook) = Webhook::find(event.id).await? else {
             continue;
         };
+        // An admin may have forwarded a rejected one already, so it can show up as failed too.
+        if webhook.rejection.is_some() && !admin {
+            continue;
+        }
         let targets = actions::webhooks::resend_targets(&webhook, destinations.clone()).await?;
 
         if !targets.is_empty() && actions::webhooks::resend(&webhook, &targets).await? {

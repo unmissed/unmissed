@@ -47,6 +47,8 @@ async fn an_invited_teammate_sets_a_password_and_joins_as_a_member(app: Applicat
         .form([
             ("password", "correct-horse-battery"),
             ("password_confirmation", "correct-horse-battery"),
+            // The invite decides the role, not the form.
+            ("role", "admin"),
         ])
         .await
         .assert_redirect_to("/sources")

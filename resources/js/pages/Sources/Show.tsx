@@ -209,7 +209,9 @@ export default function Show({
                 <FilterBar source={source} filters={filters}>
                     {filtered && (
                         <Deferred data="matching" fallback={<span aria-hidden className="w-0" />}>
-                            {matching ? <ResendMatching source={source} filters={filters} matching={matching} /> : null}
+                            {matching && (admin || filters.status !== 'rejected') ? (
+                                <ResendMatching source={source} filters={filters} matching={matching} />
+                            ) : null}
                         </Deferred>
                     )}
                 </FilterBar>

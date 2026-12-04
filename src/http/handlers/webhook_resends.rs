@@ -1,9 +1,10 @@
+use laravel::auth::Authenticated;
 use laravel::inertia;
 use laravel::prelude::*;
 
 use crate::actions;
 use crate::http::handlers::webhooks;
-use crate::models::{Source, Webhook};
+use crate::models::{Source, TeamPolicy, User, Webhook};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -11,7 +12,17 @@ pub struct ResendForm {
     pub destination_id: Option<i64>,
 }
 
-pub async fn store(webhook: Webhook, Valid(form): Valid<ResendForm>) -> laravel::Result<Redirect> {
+pub async fn store(
+    Authenticated(me): Authenticated<User>,
+    webhook: Webhook,
+    Valid(form): Valid<ResendForm>,
+) -> laravel::Result<Redirect> {
+    // Forwarding a webhook that failed its signature check overrides the source's settings, and
+    // anyone who can see the receiving URL could have sent it.
+    if webhook.rejection.is_some() {
+        me.authorize(TeamPolicy::manage, ()).await?;
+    }
+
     let source = Source::find_or_fail(webhook.source_id).await?;
     let all = source.destinations().await?;
 

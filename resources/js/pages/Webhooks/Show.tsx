@@ -1,4 +1,4 @@
-import { Form, Link, usePoll } from '@inertiajs/react';
+import { Form, Link, usePage, usePoll } from '@inertiajs/react';
 import { Button, Card, PageHeader, StatusBadge } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { bytes, dateTime, prettyBody, timeAgo } from '@/lib/format';
@@ -37,6 +37,8 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
         return !deliveries.slice(index + 1).some((other) => other.destination_id === delivery.destination_id);
     }
 
+    const admin = usePage().props.auth.user?.role === 'admin';
+
     usePoll(3000, { only: ['deliveries'] });
 
     return (
@@ -58,21 +60,25 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                     </span>
                 }
             >
-                <Form action={`/webhooks/${webhook.id}/resends`} method="post">
-                    {({ processing }) => (
-                        <Button type="submit" disabled={processing}>
-                            {active
-                                ? 'Send now'
-                                : latest
-                                  ? latestPerDestination.length > 1
-                                      ? 'Resend to all'
-                                      : 'Resend'
-                                  : webhook.rejection
-                                    ? 'Forward anyway'
-                                    : 'Send anyway'}
-                        </Button>
-                    )}
-                </Form>
+                {webhook.rejection && !admin ? (
+                    <p className="text-sm text-ink/65">Ask an admin to forward it.</p>
+                ) : (
+                    <Form action={`/webhooks/${webhook.id}/resends`} method="post">
+                        {({ processing }) => (
+                            <Button type="submit" disabled={processing}>
+                                {active
+                                    ? 'Send now'
+                                    : latest
+                                      ? latestPerDestination.length > 1
+                                          ? 'Resend to all'
+                                          : 'Resend'
+                                      : webhook.rejection
+                                        ? 'Forward anyway'
+                                        : 'Send anyway'}
+                            </Button>
+                        )}
+                    </Form>
+                )}
             </PageHeader>
 
             <dl className="mt-6 grid grid-cols-2 gap-px overflow-hidden rounded-xl bg-ink/10 ring-1 ring-ink/10 md:grid-cols-4">
