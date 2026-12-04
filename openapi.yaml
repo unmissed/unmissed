@@ -14,8 +14,8 @@ info:
         the request's `Accept` header asks for JSON, and with a plain HTML page otherwise. The CLI API's
         errors are always JSON.
     license:
-        name: AGPL-3.0
-        url: https://github.com/unmissed/unmissed/blob/main/LICENSE
+        name: AGPL-3.0-only
+        identifier: AGPL-3.0-only
 servers:
     - url: '{app_url}'
       description: Your Unmissed server.

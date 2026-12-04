@@ -56,7 +56,7 @@ Stripe and Svix show the signing secret only after you add the URL. Create the s
 | | Unmissed | [Hookdeck Event Gateway](https://hookdeck.com) | [Svix](https://www.svix.com) | [Convoy](https://getconvoy.io) | [Hook0](https://www.hook0.com) |
 | --- | --- | --- | --- | --- | --- |
 | Self-hosted | Yes | – | Yes | Yes | Yes |
-| Licence | AGPL-3.0, CLI MIT | – | MIT | Elastic License 2.0 | SSPL-1.0 |
+| Licence | AGPL-3.0-only, CLI MIT | – | MIT | Elastic License 2.0 | SSPL-1.0 |
 | Per-event pricing | No | Yes | Hosted only | No | Hosted only |
 | Resend past webhooks | Yes | Yes | Yes | Yes | Yes |
 | One webhook to several destinations | Yes | Yes | Yes | Yes | Yes |
@@ -95,4 +95,4 @@ The public API is described in [`openapi.yaml`](openapi.yaml).
 
 ## Licence
 
-The server is [AGPL-3.0](LICENSE). You can run it and change it freely. If you offer a modified version to others over a network, you must also offer them its source code.
+The server is [AGPL-3.0-only](LICENSE). You can run it and change it freely. If you offer a modified version to others over a network, you must also offer them its source code.
