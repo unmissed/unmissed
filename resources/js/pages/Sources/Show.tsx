@@ -181,6 +181,18 @@ export default function Show({
     matching,
 }: Props) {
     usePoll(3000, { only: ['events', 'older'] });
+    const shownEvents = useRef(events);
+
+    // Inertia keeps the same events array when a poll finds nothing new, so this runs only on real changes.
+    // After a filter change or a resend the count is already undefined and reloading as a deferred prop.
+    useEffect(() => {
+        if (shownEvents.current === events) return;
+        shownEvents.current = events;
+
+        if (filtered && matching !== undefined) router.reload({ only: ['matching'] });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [events]);
+
     const admin = usePage().props.auth.user?.role === 'admin';
 
     return (
