@@ -1,4 +1,6 @@
-use app::actions::signatures::{MISMATCH, MISSING, STALE, UNREADABLE};
+use app::actions::signatures::{
+    CAL_COM_NO_SECRET, MISMATCH, MISSING, SECRET_HEADER_MISMATCH, SECRET_HEADER_MISSING, STALE, UNREADABLE,
+};
 use app::models::{Delivery, Role, SignatureScheme, Source, User, Webhook};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -607,6 +609,221 @@ async fn a_failed_form_does_not_keep_the_secret_in_the_session(app: Application)
         .assert_invalid(&["forward_url"])
         .assert_session_has_input("name", "Stripe")
         .assert_session_missing_input("signing_secret");
+
+    Ok(())
+}
+
+/// Posts a webhook and returns the rejection it was saved with, if any.
+async fn rejection(app: &Application, source: &Source, headers: &[(&str, String)]) -> laravel::Result<Option<String>> {
+    let mut request = app.post(format!("/in/{}", source.token)).body(BODY);
+    for (name, value) in headers {
+        request = request.header(name, value.clone());
+    }
+    request.await;
+
+    Ok(latest_webhook(source).await?.rejection)
+}
+
+fn standard_webhooks_headers(prefix: &str, key: &[u8], id: &str) -> Vec<(String, String)> {
+    let t = now();
+    let signature = BASE64.encode(sign(key, format!("{id}.{t}.{BODY}")));
+
+    vec![
+        (format!("{prefix}-id"), id.to_owned()),
+        (format!("{prefix}-timestamp"), t.to_string()),
+        (format!("{prefix}-signature"), format!("v1,{signature}")),
+    ]
+}
+
+fn borrowed(headers: &[(String, String)]) -> Vec<(&str, String)> {
+    headers
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.clone()))
+        .collect()
+}
+
+#[laravel::test]
+async fn clerk_resend_and_dodo_payments_signatures_are_checked(app: Application) -> laravel::Result<()> {
+    let key = b"a-32-byte-standard-webhooks-key!";
+    let secret = format!("whsec_{}", BASE64.encode(key));
+
+    for (scheme, prefix) in [
+        (SignatureScheme::Clerk, "svix"),
+        (SignatureScheme::Resend, "svix"),
+        (SignatureScheme::DodoPayments, "webhook"),
+    ] {
+        let source = signed_source(scheme, &secret).await?;
+
+        let good = standard_webhooks_headers(prefix, key, "msg_1");
+        assert_eq!(rejection(&app, &source, &borrowed(&good)).await?, None, "{scheme:?}");
+
+        let wrong = standard_webhooks_headers(prefix, b"another-32-byte-key-for-signing!", "msg_2");
+        assert_eq!(
+            rejection(&app, &source, &borrowed(&wrong)).await?.as_deref(),
+            Some(MISMATCH),
+            "{scheme:?}"
+        );
+
+        assert_eq!(
+            rejection(&app, &source, &[]).await?.as_deref(),
+            Some(MISSING),
+            "{scheme:?}"
+        );
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn polar_signs_with_its_secret_as_text_or_as_standard_webhooks(app: Application) -> laravel::Result<()> {
+    let key = b"a-32-byte-standard-webhooks-key!";
+
+    // Older Polar secrets sign with the whole text, whsec_ and all.
+    let older = "whsec_polar-text-secret";
+    let source = signed_source(SignatureScheme::Polar, older).await?;
+    let good = standard_webhooks_headers("webhook", older.as_bytes(), "msg_1");
+    assert_eq!(rejection(&app, &source, &borrowed(&good)).await?, None);
+
+    // Newer ones are plain Standard Webhooks.
+    let newer = format!("whsec_{}", BASE64.encode(key));
+    let source = signed_source(SignatureScheme::Polar, &newer).await?;
+    let good = standard_webhooks_headers("webhook", key, "msg_2");
+    assert_eq!(rejection(&app, &source, &borrowed(&good)).await?, None);
+
+    let wrong = standard_webhooks_headers("webhook", b"whsec_another-secret", "msg_3");
+    assert_eq!(
+        rejection(&app, &source, &borrowed(&wrong)).await?.as_deref(),
+        Some(MISMATCH)
+    );
+    assert_eq!(rejection(&app, &source, &[]).await?.as_deref(), Some(MISSING));
+
+    let t = now() - 600;
+    let stale = [
+        ("webhook-id", "msg_4".to_owned()),
+        ("webhook-timestamp", t.to_string()),
+        (
+            "webhook-signature",
+            format!("v1,{}", BASE64.encode(sign(key, format!("msg_4.{t}.{BODY}")))),
+        ),
+    ];
+    assert_eq!(rejection(&app, &source, &stale).await?.as_deref(), Some(STALE));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn lemon_squeezy_signatures_are_checked(app: Application) -> laravel::Result<()> {
+    let source = signed_source(SignatureScheme::LemonSqueezy, "lemon-secret").await?;
+    let signature = |secret: &[u8]| hex::encode(sign(secret, BODY));
+
+    assert_eq!(
+        rejection(&app, &source, &[("x-signature", signature(b"lemon-secret"))]).await?,
+        None
+    );
+    assert_eq!(
+        rejection(&app, &source, &[("x-signature", signature(b"wrong"))])
+            .await?
+            .as_deref(),
+        Some(MISMATCH)
+    );
+    assert_eq!(rejection(&app, &source, &[]).await?.as_deref(), Some(MISSING));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn cal_com_signatures_are_checked(app: Application) -> laravel::Result<()> {
+    let source = signed_source(SignatureScheme::CalCom, "cal-secret").await?;
+    let signature = |secret: &[u8]| hex::encode(sign(secret, BODY));
+
+    assert_eq!(
+        rejection(&app, &source, &[("x-cal-signature-256", signature(b"cal-secret"))]).await?,
+        None
+    );
+    assert_eq!(
+        rejection(&app, &source, &[("x-cal-signature-256", signature(b"wrong"))])
+            .await?
+            .as_deref(),
+        Some(MISMATCH)
+    );
+    assert_eq!(rejection(&app, &source, &[]).await?.as_deref(), Some(MISSING));
+    assert_eq!(
+        rejection(
+            &app,
+            &source,
+            &[("x-cal-signature-256", "no-secret-provided".to_owned())]
+        )
+        .await?
+        .as_deref(),
+        Some(CAL_COM_NO_SECRET)
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn supabase_checks_the_secret_header(app: Application) -> laravel::Result<()> {
+    let mut source = signed_source(SignatureScheme::Supabase, "a-long-random-value").await?;
+    update!(source {
+        signature_header: Some("x-webhook-secret".to_owned())
+    })
+    .await?;
+
+    assert_eq!(
+        rejection(&app, &source, &[("X-Webhook-Secret", "a-long-random-value".to_owned())]).await?,
+        None
+    );
+    for wrong in ["a-long-random-valu", "a-long-random-value2", ""] {
+        assert_eq!(
+            rejection(&app, &source, &[("x-webhook-secret", wrong.to_owned())])
+                .await?
+                .as_deref(),
+            Some(SECRET_HEADER_MISMATCH),
+            "{wrong:?}"
+        );
+    }
+    assert_eq!(
+        rejection(&app, &source, &[("authorization", "a-long-random-value".to_owned())])
+            .await?
+            .as_deref(),
+        Some(SECRET_HEADER_MISSING)
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_supabase_source_needs_a_header_name(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let fields = |header: &'static str| {
+        [
+            ("name", "Supabase"),
+            ("forward_url", "https://app.test/supabase"),
+            ("signature_scheme", "supabase"),
+            ("signing_secret", "a-long-random-value"),
+            ("signature_header", header),
+        ]
+    };
+
+    app.post("/sources")
+        .acting_as(&user)
+        .form(fields(""))
+        .await
+        .assert_invalid_messages(&[("signature_header", "Enter a header name, like x-webhook-secret.")]);
+
+    app.post("/sources")
+        .acting_as(&user)
+        .form(fields("x-webhook-secret"))
+        .await
+        .assert_redirect();
+
+    let source = Source::first_where(Source::name.eq("Supabase")).await?.unwrap();
+    assert_eq!(source.signature_scheme, Some(SignatureScheme::Supabase));
+    assert_eq!(source.signature_header.as_deref(), Some("x-webhook-secret"));
+    assert_eq!(
+        rejection(&app, &source, &[("x-webhook-secret", "a-long-random-value".to_owned())]).await?,
+        None
+    );
 
     Ok(())
 }

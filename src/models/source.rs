@@ -15,6 +15,13 @@ pub enum SignatureScheme {
     Github,
     Shopify,
     Slack,
+    Polar,
+    Supabase,
+    Clerk,
+    Resend,
+    DodoPayments,
+    LemonSqueezy,
+    CalCom,
     StandardWebhooks,
     Hmac,
 }
@@ -27,6 +34,13 @@ impl SignatureScheme {
             Self::Github => "GitHub",
             Self::Shopify => "Shopify",
             Self::Slack => "Slack",
+            Self::Polar => "Polar",
+            Self::Supabase => "Supabase",
+            Self::Clerk => "Clerk",
+            Self::Resend => "Resend",
+            Self::DodoPayments => "Dodo Payments",
+            Self::LemonSqueezy => "Lemon Squeezy",
+            Self::CalCom => "Cal.com",
             Self::StandardWebhooks | Self::Hmac => "the sender",
         }
     }

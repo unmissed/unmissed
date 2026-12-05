@@ -32,6 +32,7 @@ pub struct SourceForm {
     pub signing_secret: Option<String>,
     #[validate(
         required_if(signature_scheme, "hmac").message("Enter a signature header, like X-Signature."),
+        required_if(signature_scheme, "supabase").message("Enter a header name, like x-webhook-secret."),
         max_length(100).message("Keep this under :max characters."),
         regex("^[A-Za-z0-9-]+$").message("Use letters, numbers and dashes, like X-Signature.")
     )]

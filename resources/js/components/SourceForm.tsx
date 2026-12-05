@@ -5,13 +5,41 @@ import { LocalhostHint } from '@/components/LocalhostHint';
 import { Button, Field, FieldError } from '@/components/ui';
 import type { FilterOn, SignatureScheme, Source } from '@/types';
 
-const schemes: { value: SignatureScheme; label: string; secretHint: string }[] = [
+const schemes: { value: SignatureScheme; label: string; secretHint: string; secretLabel?: string }[] = [
     {
-        value: 'stripe',
-        label: 'Stripe',
-        secretHint: 'In Stripe, open Developers → Webhooks → your endpoint → Signing secret. It starts with whsec_.',
+        value: 'cal_com',
+        label: 'Cal.com',
+        secretHint: 'The secret you set on the webhook in Cal.com, under Settings → Developer → Webhooks.',
+    },
+    {
+        value: 'clerk',
+        label: 'Clerk',
+        secretHint: 'In the Clerk Dashboard, open Webhooks → your endpoint → Signing Secret. It starts with whsec_.',
+    },
+    {
+        value: 'dodo_payments',
+        label: 'Dodo Payments',
+        secretHint:
+            'In Dodo Payments, open Developer → Webhooks → your endpoint. The signing secret is on its Overview tab and starts with whsec_.',
     },
     { value: 'github', label: 'GitHub', secretHint: 'The secret you entered when you added the webhook on GitHub.' },
+    {
+        value: 'lemon_squeezy',
+        label: 'Lemon Squeezy',
+        secretHint:
+            'The signing secret you chose when you added the webhook in Lemon Squeezy, under Settings → Webhooks.',
+    },
+    {
+        value: 'polar',
+        label: 'Polar',
+        secretHint: 'In Polar, open Settings → Webhooks → your endpoint → Copy Secret. It starts with whsec_.',
+    },
+    {
+        value: 'resend',
+        label: 'Resend',
+        secretHint:
+            'In Resend, open Webhooks → your webhook. The signing secret is on its page and starts with whsec_.',
+    },
     {
         value: 'shopify',
         label: 'Shopify',
@@ -19,8 +47,19 @@ const schemes: { value: SignatureScheme; label: string; secretHint: string }[] =
     },
     { value: 'slack', label: 'Slack', secretHint: 'In your Slack app, open Basic Information → Signing Secret.' },
     {
+        value: 'stripe',
+        label: 'Stripe',
+        secretHint: 'In Stripe, open Developers → Webhooks → your endpoint → Signing secret. It starts with whsec_.',
+    },
+    {
+        value: 'supabase',
+        label: 'Supabase',
+        secretLabel: 'Secret',
+        secretHint: 'A long random value you make up. Supabase sends it in the header below.',
+    },
+    {
         value: 'standard_webhooks',
-        label: 'Clerk, Resend, Svix and other Standard Webhooks senders',
+        label: 'Any other Standard Webhooks sender',
         secretHint: "The endpoint's signing secret. It usually starts with whsec_.",
     },
     {
@@ -33,8 +72,10 @@ const schemes: { value: SignatureScheme; label: string; secretHint: string }[] =
 const STRIPE_LATER_HINT =
     "Stripe shows this after you add the receiving URL: Developers → Webhooks → your endpoint → Signing secret. Leave it blank for now. Webhooks aren't checked until you paste it in.";
 
+const SUPABASE_HEADER = 'x-webhook-secret';
+
 function secretHint(scheme: SignatureScheme, hint: string, saved: boolean): string {
-    if (saved) return hint;
+    if (saved || scheme === 'supabase') return hint;
 
     return scheme === 'stripe'
         ? STRIPE_LATER_HINT
@@ -46,6 +87,13 @@ const senders: Partial<Record<SignatureScheme, string>> = {
     github: 'GitHub',
     shopify: 'Shopify',
     slack: 'Slack',
+    polar: 'Polar',
+    supabase: 'Supabase',
+    clerk: 'Clerk',
+    resend: 'Resend',
+    dodo_payments: 'Dodo Payments',
+    lemon_squeezy: 'Lemon Squeezy',
+    cal_com: 'Cal.com',
 };
 
 /** Who hands out the signing secret, as it reads mid-sentence. */
@@ -60,6 +108,10 @@ const eventIds: Partial<Record<SignatureScheme, { on: FilterOn; field: string }>
     github: { on: 'header', field: 'x-github-delivery' },
     shopify: { on: 'header', field: 'x-shopify-webhook-id' },
     slack: { on: 'body', field: 'event_id' },
+    polar: { on: 'header', field: 'webhook-id' },
+    clerk: { on: 'header', field: 'svix-id' },
+    resend: { on: 'header', field: 'svix-id' },
+    dodo_payments: { on: 'header', field: 'webhook-id' },
     standard_webhooks: { on: 'header', field: 'webhook-id' },
 };
 
@@ -153,7 +205,7 @@ export default function SourceForm({
 
                     {selected && (
                         <Field
-                            label="Signing secret"
+                            label={selected.secretLabel ?? 'Signing secret'}
                             name="signing_secret"
                             type="password"
                             autoComplete="off"
@@ -163,11 +215,28 @@ export default function SourceForm({
                         />
                     )}
 
+                    {scheme === 'supabase' && (
+                        <Field
+                            key={scheme}
+                            label="Header name"
+                            name="signature_header"
+                            defaultValue={
+                                source?.signature_scheme === 'supabase'
+                                    ? (source.signature_header ?? SUPABASE_HEADER)
+                                    : SUPABASE_HEADER
+                            }
+                            required
+                            hint="In Supabase, open Integrations → Database Webhooks and edit the webhook. Under HTTP Headers, add a header with this name and the secret as its value."
+                            error={errors.signature_header}
+                        />
+                    )}
+
                     {scheme === 'hmac' && (
                         <Field
+                            key={scheme}
                             label="Signature header"
                             name="signature_header"
-                            defaultValue={source?.signature_header ?? ''}
+                            defaultValue={source?.signature_scheme === 'hmac' ? (source.signature_header ?? '') : ''}
                             placeholder="X-Signature"
                             required
                             hint="The header the sender puts the signature in."

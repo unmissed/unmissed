@@ -5,7 +5,7 @@ labels: [source]
 body:
     - type: markdown
       attributes:
-          value: Unmissed already checks signatures from Stripe, GitHub, Shopify, Slack, senders that follow [Standard Webhooks](https://www.standardwebhooks.com) with HMAC signatures (such as Clerk), and senders that put a plain HMAC-SHA256 of the body in a header. Ask here for a source that signs its webhooks another way.
+          value: Unmissed already checks webhooks from Cal.com, Clerk, Dodo Payments, GitHub, Lemon Squeezy, Polar, Resend, Shopify, Slack, Stripe and Supabase, from any sender that follows [Standard Webhooks](https://www.standardwebhooks.com) with HMAC signatures, and from senders that put a plain HMAC-SHA256 of the body in a header. Ask here for a source that signs its webhooks another way.
     - type: input
       id: name
       attributes:

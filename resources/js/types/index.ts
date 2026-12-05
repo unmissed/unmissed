@@ -2,7 +2,20 @@ export type Role = 'admin' | 'member';
 
 export type DeliveryStatus = 'pending' | 'retrying' | 'delivered' | 'failed';
 
-export type SignatureScheme = 'stripe' | 'github' | 'shopify' | 'slack' | 'standard_webhooks' | 'hmac';
+export type SignatureScheme =
+    | 'stripe'
+    | 'github'
+    | 'shopify'
+    | 'slack'
+    | 'polar'
+    | 'supabase'
+    | 'clerk'
+    | 'resend'
+    | 'dodo_payments'
+    | 'lemon_squeezy'
+    | 'cal_com'
+    | 'standard_webhooks'
+    | 'hmac';
 
 export interface Source {
     id: number;

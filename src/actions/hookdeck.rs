@@ -243,7 +243,13 @@ fn source_plan(source: &HookdeckSource) -> SourcePlan {
         "GITHUB" => Some(SignatureScheme::Github),
         "SHOPIFY" => Some(SignatureScheme::Shopify),
         "SLACK" => Some(SignatureScheme::Slack),
-        "STANDARD_WEBHOOKS" | "SVIX" | "CLERK" | "RESEND" => Some(SignatureScheme::StandardWebhooks),
+        "POLAR" => Some(SignatureScheme::Polar),
+        "CLERK" => Some(SignatureScheme::Clerk),
+        "RESEND" => Some(SignatureScheme::Resend),
+        "DODO_PAYMENTS" => Some(SignatureScheme::DodoPayments),
+        "LEMON_SQUEEZY" => Some(SignatureScheme::LemonSqueezy),
+        "CAL_COM" => Some(SignatureScheme::CalCom),
+        "STANDARD_WEBHOOKS" | "SVIX" => Some(SignatureScheme::StandardWebhooks),
         "HMAC"
             if auth["algorithm"].as_str().unwrap_or("sha256") == "sha256"
                 && matches!(auth["encoding"].as_str().unwrap_or("base64"), "base64" | "hex") =>
