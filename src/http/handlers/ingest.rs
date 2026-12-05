@@ -2,20 +2,20 @@ use laravel::prelude::*;
 
 use crate::actions;
 use crate::actions::signatures;
-use crate::http::middleware::MultipartContentType;
+use crate::http::middleware::OriginalContentType;
 use crate::models::Source;
 use laravel::http::header;
 
 pub async fn store(source: Source, request: Request) -> laravel::Result<Response> {
     let body = request.content().cloned().unwrap_or_default();
-    let multipart = request.extension::<MultipartContentType>();
+    let original_content_type = request.extension::<OriginalContentType>();
 
     let headers = request
         .headers()
         .iter()
         .map(|(name, value)| {
-            let value = match multipart {
-                Some(MultipartContentType(original)) if name == header::CONTENT_TYPE => original,
+            let value = match original_content_type {
+                Some(OriginalContentType(original)) if name == header::CONTENT_TYPE => original,
                 _ => value,
             };
             (
