@@ -130,15 +130,7 @@ pub async fn resend_targets(webhook: &Webhook, connections: &[Connection]) -> la
 /// retention deleted it a moment ago, or none of them are connected any more.
 pub async fn resend(webhook: &Webhook, destination_ids: &[i64]) -> laravel::Result<bool> {
     db::transaction(async |_| {
-        // Held until the deliveries are saved, so retention waits for this or has already won.
-        if db::query!("SELECT id FROM webhooks WHERE id = {webhook.id} FOR KEY SHARE")
-            .scalar::<i64>()
-            .await?
-            .is_none()
-        {
-            return Ok(false);
-        }
-
+        // Destinations first and in id order, as a source delete locks them, so the two can't deadlock.
         // A disconnect locks the destination too, so it either clears what this queues or this sees it gone.
         let mut ids = destination_ids.to_vec();
         ids.sort_unstable();
@@ -148,6 +140,16 @@ pub async fn resend(webhook: &Webhook, destination_ids: &[i64]) -> laravel::Resu
                 .statement()
                 .await?;
         }
+
+        // Held until the deliveries are saved, so retention waits for this or has already won.
+        if db::query!("SELECT id FROM webhooks WHERE id = {webhook.id} FOR KEY SHARE")
+            .scalar::<i64>()
+            .await?
+            .is_none()
+        {
+            return Ok(false);
+        }
+
         let connected: Vec<i64> = Connection::query()
             .filter(Connection::source_id.eq(webhook.source_id))
             .pluck(Connection::destination_id)

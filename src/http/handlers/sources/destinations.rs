@@ -139,16 +139,19 @@ pub async fn store(source: Source, Valid(form): Valid<DestinationForm>) -> larav
 /// source's filter.
 pub async fn update(
     source: Source,
-    mut destination: Destination,
+    destination: Destination,
     Valid(form): Valid<DestinationForm>,
 ) -> laravel::Result<Redirect> {
-    let mut connection = connection(&source, &destination).await?;
     let (form, filter) = form.normalized()?;
-    let form = form.over(&destination);
-    let moved = form.url != destination.url;
 
     // One transaction, so a failed release doesn't save the new address and leave its held webhooks waiting.
     let released = db::transaction(async |_| {
+        // Another source's page may be saving this destination too. Compare against what it saved.
+        let mut destination = locked(&destination).await?;
+        let mut connection = connection(&source, &destination).await?;
+        let form = form.over(&destination);
+        let moved = form.url != destination.url;
+
         update!(destination { ..&form }).await?;
         update!(connection {
             filter_on: filter.on,
@@ -175,6 +178,12 @@ pub async fn update(
     Ok(redirect!(sources::edit, &source))
 }
 
+enum Disconnected {
+    LastOne,
+    StillUsed,
+    Removed,
+}
+
 /// Stops this source's webhooks going to the destination. A destination no source sends to any
 /// more is deleted with its history, as there's nothing left to send it.
 pub async fn destroy(
@@ -184,25 +193,23 @@ pub async fn destroy(
 ) -> laravel::Result<Redirect> {
     me.authorize(TeamPolicy::manage, ()).await?;
 
-    let connection = connection(&source, &destination).await?;
-    let remaining = Connection::query()
-        .filter(Connection::source_id.eq(source.id))
-        .count()
-        .await?;
+    let outcome = db::transaction(async |_| {
+        // Locking the destination waits out a resend or connect in flight, and holds off new ones until this is done.
+        let destination = locked(&destination).await?;
+        let connection = connection(&source, &destination).await?;
 
-    if remaining <= 1 {
-        inertia::flash(
-            "toast",
-            "A source needs at least one destination. Add another before removing this one.",
-        )?;
-        return Ok(redirect!(sources::edit, &source));
-    }
-
-    // Locking the destination waits out a resend or connect in flight, and holds off new ones until this is done.
-    let still_used = db::transaction(async |_| {
-        db::query!("SELECT id FROM destinations WHERE id = {destination.id} FOR UPDATE")
+        // Two disconnects from one source take turns here, so they can't both remove its last two destinations.
+        db::query!("SELECT id FROM sources WHERE id = {source.id} FOR NO KEY UPDATE")
             .statement()
             .await?;
+        let remaining = Connection::query()
+            .filter(Connection::source_id.eq(source.id))
+            .count()
+            .await?;
+        if remaining <= 1 {
+            return Ok(Disconnected::LastOne);
+        }
+
         db::query!(
             "DELETE FROM deliveries d USING webhooks w
              WHERE w.id = d.webhook_id AND w.source_id = {source.id}
@@ -216,25 +223,40 @@ pub async fn destroy(
             .filter(Connection::destination_id.eq(destination.id))
             .exists()
             .await?;
-        if !still_used {
-            destination.delete().await?;
+        if still_used {
+            return Ok(Disconnected::StillUsed);
         }
 
-        Ok(still_used)
+        destination.delete().await?;
+        Ok(Disconnected::Removed)
     })
     .await?;
 
-    let toast = if still_used {
-        format!(
+    let toast = match outcome {
+        Disconnected::LastOne => {
+            "A source needs at least one destination. Add another before removing this one.".to_owned()
+        }
+        Disconnected::StillUsed => format!(
             "Destination disconnected. Webhooks from {} stop going there.",
             source.name
-        )
-    } else {
-        "Destination removed.".to_owned()
+        ),
+        Disconnected::Removed => "Destination removed.".to_owned(),
     };
     inertia::flash("toast", toast)?;
 
     Ok(redirect!(sources::edit, &source))
+}
+
+/// The destination as saved now, locked until the transaction ends.
+async fn locked(destination: &Destination) -> laravel::Result<Destination> {
+    db::query!("SELECT id FROM destinations WHERE id = {destination.id} FOR UPDATE")
+        .statement()
+        .await?;
+
+    match Destination::find(destination.id).await? {
+        Some(destination) => Ok(destination),
+        None => laravel::abort!(404),
+    }
 }
 
 async fn connection(source: &Source, destination: &Destination) -> laravel::Result<Connection> {

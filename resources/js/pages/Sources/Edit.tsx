@@ -59,9 +59,10 @@ export default function Edit({
                 >
                     <Card className="p-6">
                         <div className="space-y-5">
+                            {/* Keyed on the saved settings, so when another source's page changed them the inputs show the new values. */}
                             {destinations.map((destination) => (
                                 <DestinationRow
-                                    key={destination.id}
+                                    key={`${destination.id}:${destination.url}:${destination.rate_limit}:${destination.rate_limit_per}`}
                                     source={source}
                                     destination={destination}
                                     removable={destinations.length > 1}
