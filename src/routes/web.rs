@@ -5,8 +5,8 @@ use laravel::rate_limit::Limit;
 use laravel::routing::{Action, resource};
 
 use crate::http::handlers::{
-    alerts, invites, joins, password, password_resets, sessions, setup, sources, team, tokens, users, webhook_resends,
-    webhooks,
+    alerts, destinations, invites, joins, password, password_resets, sessions, setup, sources, team, tokens, users,
+    webhook_resends, webhooks,
 };
 
 pub fn routes(route: &mut Router) {
@@ -37,7 +37,9 @@ pub fn routes(route: &mut Router) {
     route.middleware(Authenticate).group(|route| {
         route.get("/", async || redirect!(sources::index));
         resource!(sources);
-        resource!(sources::destinations::{store, update, destroy}).shallow();
+        resource!(sources::destinations::{store, update, destroy});
+        resource!(sources::connections::{store});
+        resource!(destinations::{index, show});
         resource!(sources::replays::{store});
         resource!(alerts::{index, store, destroy});
         route.get("/team", team::index);

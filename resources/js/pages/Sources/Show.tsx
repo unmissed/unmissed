@@ -16,14 +16,14 @@ import {
     StatusBadge,
     eyebrowLinkClass,
 } from '@/components/ui';
-import { bytes, dateTime, timeAgo } from '@/lib/format';
-import type { Destination, EventFilters, EventRow, Source } from '@/types';
+import { bytes, dateTime, listOf, timeAgo } from '@/lib/format';
+import type { ConnectedDestination, EventFilters, EventRow, Source } from '@/types';
 import mark from '../../../images/unmissed-mark-on-light.svg';
 
 interface Props {
     source: Source;
     receiving_url: string;
-    destinations: (Destination & { rate: string | null })[];
+    destinations: ConnectedDestination[];
     events: EventRow[];
     older: number | null;
     paged: boolean;
@@ -361,12 +361,18 @@ export default function Show({
                     <ul className="mt-2 space-y-2">
                         {destinations.map((destination) => (
                             <li key={destination.id} className="min-w-0">
-                                <div
-                                    className="flex min-h-10 items-center rounded-lg bg-paper/60 px-3 ring-1 ring-ink/8"
+                                <Link
+                                    href={`/destinations/${destination.id}`}
+                                    className="flex min-h-10 items-center rounded-lg bg-paper/60 px-3 ring-1 ring-ink/8 transition-colors duration-150 hover:bg-paper hover:ring-ink/15"
                                     title={destination.url}
                                 >
                                     <span className="truncate font-mono text-[13px] text-ink">{destination.url}</span>
-                                </div>
+                                </Link>
+                                {destination.shared_with.length > 0 && (
+                                    <div className="mt-1 truncate px-1 text-xs text-ink-subtle">
+                                        Also gets webhooks from {listOf(destination.shared_with)}
+                                    </div>
+                                )}
                                 {destination.rate && (
                                     <div className="mt-1 truncate px-1 text-xs text-ink-subtle">{destination.rate}</div>
                                 )}

@@ -24,12 +24,18 @@ struct DeliveryWithAttempts {
 
 pub async fn show(webhook: Webhook) -> laravel::Result<Page> {
     let source = Source::find_or_fail(webhook.source_id).await?;
-    let destinations = source.destinations().await?;
+    let connected = source.connected().await?;
 
     let deliveries = Delivery::query()
         .filter(Delivery::webhook_id.eq(webhook.id))
         .order_by(Delivery::destination_id)
         .order_by(Delivery::id.desc())
+        .get()
+        .await?;
+    // A delivery can be to a destination this source no longer sends to, so its address comes from all of them.
+    let delivered_to: Vec<i64> = deliveries.iter().map(|delivery| delivery.destination_id).collect();
+    let addresses = Destination::query()
+        .filter(Destination::id.is_in(&delivered_to))
         .get()
         .await?;
 
@@ -48,7 +54,7 @@ pub async fn show(webhook: Webhook) -> laravel::Result<Page> {
             attempts = rest;
 
             DeliveryWithAttempts {
-                url: destinations
+                url: addresses
                     .iter()
                     .find(|destination| destination.id == delivery.destination_id)
                     .map(|destination| destination.url.clone()),
@@ -60,10 +66,10 @@ pub async fn show(webhook: Webhook) -> laravel::Result<Page> {
 
     let headers = webhook.header_pairs();
     let event = filters::Event::new(&headers, &webhook.body);
-    let destinations: Vec<_> = destinations
+    let destinations: Vec<_> = connected
         .into_iter()
-        .map(|destination| DestinationForWebhook {
-            matches: filters::matches(&destination, &event),
+        .map(|(connection, destination)| DestinationForWebhook {
+            matches: filters::matches(&connection, &event),
             destination,
         })
         .collect();

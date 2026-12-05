@@ -4,8 +4,9 @@ import { type Ref, useId, useRef, useState } from 'react';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { LocalhostHint } from '@/components/LocalhostHint';
 import SourceForm from '@/components/SourceForm';
-import { Button, Card, CopyField, FieldError, PageHeader, Section, eyebrowLinkClass } from '@/components/ui';
-import type { Destination, FilterOn, SignatureScheme, Source } from '@/types';
+import { Button, Card, CopyField, FieldError, PageHeader, Section, eyebrowLinkClass, linkClass } from '@/components/ui';
+import { listOf } from '@/lib/format';
+import type { ConnectedDestination, FilterOn, SignatureScheme, Source } from '@/types';
 
 export default function Edit({
     source,
@@ -13,12 +14,14 @@ export default function Edit({
     has_signing_secret,
     unreadable_secret,
     destinations,
+    others,
 }: {
     source: Source;
     receiving_url: string;
     has_signing_secret: boolean;
     unreadable_secret: boolean;
-    destinations: Destination[];
+    destinations: ConnectedDestination[];
+    others: { id: number; url: string }[];
 }) {
     const newUrl = useRef<HTMLInputElement>(null);
 
@@ -59,8 +62,8 @@ export default function Edit({
                             {destinations.map((destination) => (
                                 <DestinationRow
                                     key={destination.id}
+                                    source={source}
                                     destination={destination}
-                                    scheme={source.signature_scheme}
                                     removable={destinations.length > 1}
                                 />
                             ))}
@@ -97,6 +100,7 @@ export default function Edit({
                                 </>
                             )}
                         </Form>
+                        {others.length > 0 && <ConnectForm source={source} others={others} />}
                     </Card>
                 </Section>
 
@@ -122,20 +126,22 @@ export default function Edit({
 Edit.layout = ({ source }: { source: Source }) => ({ title: `Edit ${source.name}` });
 
 function DestinationRow({
+    source,
     destination,
-    scheme,
     removable,
 }: {
-    destination: Destination;
-    scheme: SignatureScheme | null;
+    source: Source;
+    destination: ConnectedDestination;
     removable: boolean;
 }) {
     const bag = `destination-${destination.id}`;
     const url = useRef<HTMLInputElement>(null);
+    const shared = destination.shared_with.length > 0;
+    const others = listOf(destination.shared_with);
 
     return (
         <Form
-            action={`/destinations/${destination.id}`}
+            action={`/sources/${source.id}/destinations/${destination.id}`}
             method="put"
             errorBag={bag}
             options={{ preserveScroll: true }}
@@ -150,7 +156,10 @@ function DestinationRow({
                             defaultValue={destination.url}
                             aria-label={`Destination ${destination.url}`}
                             aria-invalid={errors.url ? true : undefined}
-                            aria-describedby={errors.url ? `${bag}-error` : undefined}
+                            aria-describedby={
+                                [errors.url && `${bag}-error`, shared && `${bag}-shared`].filter(Boolean).join(' ') ||
+                                undefined
+                            }
                         />
                         {isDirty && (
                             <Button type="submit" variant="secondary" disabled={processing}>
@@ -160,21 +169,88 @@ function DestinationRow({
                         {removable && (
                             <ConfirmDialog
                                 destructive
-                                title="Remove this destination?"
-                                description={`Webhooks stop going to ${destination.url}, and its delivery history is deleted.`}
-                                action="Remove destination"
+                                title={shared ? 'Disconnect this destination?' : 'Remove this destination?'}
+                                description={
+                                    shared
+                                        ? `Webhooks from ${source.name} stop going to ${destination.url}, including any still waiting. ${others} keeps sending there.`
+                                        : `Webhooks stop going to ${destination.url}, and its delivery history is deleted.`
+                                }
+                                action={shared ? 'Disconnect' : 'Remove destination'}
                                 onConfirm={(visit) =>
-                                    router.delete(`/destinations/${destination.id}`, { ...visit, preserveScroll: true })
+                                    router.delete(`/sources/${source.id}/destinations/${destination.id}`, {
+                                        ...visit,
+                                        preserveScroll: true,
+                                    })
                                 }
                             >
-                                Remove
+                                {shared ? 'Disconnect' : 'Remove'}
                             </ConfirmDialog>
                         )}
                     </div>
                     <LocalhostHint input={url} />
                     {errors.url && <FieldError id={`${bag}-error`}>{errors.url}</FieldError>}
-                    <FilterFields destination={destination} scheme={scheme} errors={errors} />
+                    {shared && (
+                        <p id={`${bag}-shared`} className="mt-1.5 text-[13px] leading-5 text-ink-subtle">
+                            {others} {destination.shared_with.length === 1 ? 'sends' : 'send'} here too, so its address
+                            and rate limit change for {destination.shared_with.length === 1 ? 'it' : 'them'} as well.{' '}
+                            <Link href={`/destinations/${destination.id}`} className={linkClass}>
+                                See deliveries
+                            </Link>
+                        </p>
+                    )}
+                    <FilterFields destination={destination} scheme={source.signature_scheme} errors={errors} />
                     <RateFields destination={destination} errors={errors} />
+                </>
+            )}
+        </Form>
+    );
+}
+
+function ConnectForm({ source, others }: { source: Source; others: { id: number; url: string }[] }) {
+    return (
+        <Form
+            action={`/sources/${source.id}/connections`}
+            method="post"
+            errorBag="connect-destination"
+            resetOnSuccess
+            options={{ preserveScroll: true }}
+            className="mt-5 border-t border-ink/10 pt-5"
+        >
+            {({ errors, processing }) => (
+                <>
+                    <label className="text-sm font-semibold text-ink" htmlFor="connect-destination-id">
+                        Or send to a destination another source uses
+                    </label>
+                    <div className="mt-1.5 flex flex-wrap gap-2">
+                        <select
+                            id="connect-destination-id"
+                            name="destination_id"
+                            required
+                            defaultValue=""
+                            aria-invalid={errors.destination_id ? true : undefined}
+                            aria-describedby={errors.destination_id ? 'connect-destination-error' : undefined}
+                            className="control control-select min-w-0 flex-1 basis-56 font-mono text-[13px]"
+                        >
+                            <option value="" disabled>
+                                Choose a destination
+                            </option>
+                            {others.map((other) => (
+                                <option key={other.id} value={other.id}>
+                                    {other.url}
+                                </option>
+                            ))}
+                        </select>
+                        <Button type="submit" variant="secondary" disabled={processing}>
+                            Connect
+                        </Button>
+                    </div>
+                    {errors.destination_id && (
+                        <FieldError id="connect-destination-error">{errors.destination_id}</FieldError>
+                    )}
+                    <p className="mt-1.5 text-[13px] leading-5 text-ink-subtle">
+                        It keeps its address, rate limit and alerts. The limit covers every source sending there.
+                    </p>
+                    <FilterFields scheme={source.signature_scheme} errors={errors} />
                 </>
             )}
         </Form>
@@ -204,7 +280,7 @@ function FilterFields({
     scheme,
     errors,
 }: {
-    destination?: Destination;
+    destination?: ConnectedDestination;
     scheme: SignatureScheme | null;
     errors: Record<string, string | undefined>;
 }) {
@@ -277,7 +353,7 @@ function RateFields({
     destination,
     errors,
 }: {
-    destination?: Destination;
+    destination?: ConnectedDestination;
     errors: Record<string, string | undefined>;
 }) {
     const hasLimit = destination?.rate_limit != null;

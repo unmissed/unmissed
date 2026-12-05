@@ -2,7 +2,7 @@ use laravel::db;
 use laravel::model::{create, update};
 
 use crate::actions::{dedupe, filters, metrics, signatures};
-use crate::models::{Delivery, DeliveryStatus, Destination, Source, Webhook};
+use crate::models::{Connection, Delivery, DeliveryStatus, Source, Webhook};
 
 /// What a secret header's value is saved as, so a team member can't read the secret from a webhook.
 pub const HIDDEN: &str = "hidden";
@@ -25,14 +25,14 @@ pub async fn receive(
     let (dedupe_key, targets) = match rejection {
         Some(_) => (None, Vec::new()),
         None => {
-            let destinations = source.destinations().await?;
+            let connections = source.connections().await?;
 
             (
                 dedupe::key(source, &event, &body),
-                destinations
+                connections
                     .iter()
-                    .filter(|destination| filters::matches(destination, &event))
-                    .map(|destination| destination.id)
+                    .filter(|connection| filters::matches(connection, &event))
+                    .map(|connection| connection.destination_id)
                     .collect::<Vec<i64>>(),
             )
         }
@@ -101,30 +101,33 @@ pub async fn receive(
 }
 
 /// Where resending to all goes: the destinations it already went to, or else those whose filter matches...
-pub async fn resend_targets(webhook: &Webhook, destinations: Vec<Destination>) -> laravel::Result<Vec<Destination>> {
+/// Only destinations the source still sends to count.
+pub async fn resend_targets(webhook: &Webhook, connections: &[Connection]) -> laravel::Result<Vec<i64>> {
     let sent_to: Vec<i64> = Delivery::query()
         .filter(Delivery::webhook_id.eq(webhook.id))
         .pluck(Delivery::destination_id)
         .await?;
 
     if !sent_to.is_empty() {
-        return Ok(destinations
-            .into_iter()
-            .filter(|destination| sent_to.contains(&destination.id))
+        return Ok(connections
+            .iter()
+            .filter(|connection| sent_to.contains(&connection.destination_id))
+            .map(|connection| connection.destination_id)
             .collect());
     }
 
     let headers = webhook.header_pairs();
     let event = filters::Event::new(&headers, &webhook.body);
 
-    Ok(destinations
-        .into_iter()
-        .filter(|destination| filters::matches(destination, &event))
+    Ok(connections
+        .iter()
+        .filter(|connection| filters::matches(connection, &event))
+        .map(|connection| connection.destination_id)
         .collect())
 }
 
 /// Sends a webhook again. Returns false when retention deleted it a moment ago.
-pub async fn resend(webhook: &Webhook, destinations: &[Destination]) -> laravel::Result<bool> {
+pub async fn resend(webhook: &Webhook, destination_ids: &[i64]) -> laravel::Result<bool> {
     db::transaction(async |_| {
         // Held until the deliveries are saved, so retention waits for this or has already won.
         if db::query!("SELECT id FROM webhooks WHERE id = {webhook.id} FOR KEY SHARE")
@@ -135,10 +138,10 @@ pub async fn resend(webhook: &Webhook, destinations: &[Destination]) -> laravel:
             return Ok(false);
         }
 
-        for destination in destinations {
+        for &destination_id in destination_ids {
             let active = Delivery::query()
                 .filter(Delivery::webhook_id.eq(webhook.id))
-                .filter(Delivery::destination_id.eq(destination.id))
+                .filter(Delivery::destination_id.eq(destination_id))
                 .filter(Delivery::status.is_in([DeliveryStatus::Pending, DeliveryStatus::Retrying]))
                 .first()
                 .await?;
@@ -153,7 +156,7 @@ pub async fn resend(webhook: &Webhook, destinations: &[Destination]) -> laravel:
                 None => {
                     create!(Delivery {
                         webhook_id: webhook.id,
-                        destination_id: destination.id,
+                        destination_id: destination_id,
                         status: DeliveryStatus::Pending,
                         next_attempt_at: laravel::now(),
                     })

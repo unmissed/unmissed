@@ -1,5 +1,6 @@
 pub mod alerts;
 pub mod api;
+pub mod destinations;
 pub mod ingest;
 pub mod invites;
 pub mod joins;

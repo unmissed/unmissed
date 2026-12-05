@@ -2,7 +2,6 @@ use app::actions::{deliveries, webhooks};
 use app::models::{Delivery, DeliveryAttempt, DeliveryStatus, Source, Webhook};
 use laravel::http::Method;
 use laravel::http::client;
-use laravel::model::create;
 use laravel::testing::prelude::*;
 
 async fn receive(source: &Source) -> laravel::Result<Webhook> {
@@ -181,7 +180,7 @@ async fn a_delivered_webhook_can_be_sent_again(_app: Application) -> laravel::Re
     let webhook = receive(&source).await?;
     deliveries::work(10, 1).await?;
 
-    webhooks::resend(&webhook, &source.destinations().await?).await?;
+    webhooks::resend(&webhook, &destination_ids(&source).await?).await?;
     deliveries::work(10, 1).await?;
 
     let count = Delivery::query()
@@ -205,7 +204,7 @@ async fn resending_a_retrying_webhook_sends_it_now(_app: Application) -> laravel
     let webhook = receive(&source).await?;
     deliveries::work(10, 1).await?;
 
-    webhooks::resend(&webhook, &source.destinations().await?).await?;
+    webhooks::resend(&webhook, &destination_ids(&source).await?).await?;
     deliveries::work(10, 1).await?;
 
     let count = Delivery::query()
@@ -247,11 +246,7 @@ async fn each_destination_gets_its_own_delivery_and_retries(_app: Application) -
         .forwarding_to("https://app.test/hook")
         .create()
         .await?;
-    create!(app::models::Destination {
-        source_id: source.id,
-        url: "https://analytics.test/hook",
-    })
-    .await?;
+    source.add_destination("https://analytics.test/hook").await?;
     let webhook = receive(&source).await?;
 
     deliveries::work(10, 2).await?;
@@ -293,4 +288,13 @@ async fn deliveries_are_claimed_oldest_due_first(app: Application) -> laravel::R
     assert_eq!(deliveries::claim(10).await?, vec![third.id, first.id, second.id]);
 
     Ok(())
+}
+
+async fn destination_ids(source: &Source) -> laravel::Result<Vec<i64>> {
+    Ok(source
+        .connections()
+        .await?
+        .iter()
+        .map(|connection| connection.destination_id)
+        .collect())
 }

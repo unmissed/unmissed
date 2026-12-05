@@ -153,11 +153,7 @@ async fn only_the_down_destinations_waiting_webhooks_are_counted(app: Applicatio
     let user = User::factory().create().await?;
     let source = forwarding_source().await?;
     let down = destination(&source, "https://app.test/webhooks").await?;
-    let up = create!(Destination {
-        source_id: source.id,
-        url: "https://other.test/webhooks",
-    })
-    .await?;
+    let up = source.add_destination("https://other.test/webhooks").await?;
     let caught_up = receive(&source).await?;
     set_status_at(&caught_up, &down, DeliveryStatus::Delivered).await?;
     set_status_at(&caught_up, &up, DeliveryStatus::Retrying).await?;
@@ -178,11 +174,7 @@ async fn a_webhook_retrying_at_two_destinations_counts_once(app: Application) ->
     let user = User::factory().create().await?;
     let source = forwarding_source().await?;
     let first = destination(&source, "https://app.test/webhooks").await?;
-    let second = create!(Destination {
-        source_id: source.id,
-        url: "https://other.test/webhooks",
-    })
-    .await?;
+    let second = source.add_destination("https://other.test/webhooks").await?;
     let webhook = receive(&source).await?;
     set_status_at(&webhook, &first, DeliveryStatus::Retrying).await?;
     set_status_at(&webhook, &second, DeliveryStatus::Retrying).await?;
@@ -228,21 +220,13 @@ async fn each_source_gets_its_own_health(app: Application) -> laravel::Result<()
         token: Source::new_token(),
     })
     .await?;
-    create!(Destination {
-        source_id: busy.id,
-        url: "https://app.test/a",
-    })
-    .await?;
+    busy.add_destination("https://app.test/a").await?;
     let quiet = create!(Source {
         name: "B quiet source",
         token: Source::new_token(),
     })
     .await?;
-    create!(Destination {
-        source_id: quiet.id,
-        url: "https://app.test/b",
-    })
-    .await?;
+    quiet.add_destination("https://app.test/b").await?;
     let webhook = receive(&busy).await?;
     set_status(&webhook, DeliveryStatus::Retrying).await?;
     let webhook = receive(&quiet).await?;
@@ -339,10 +323,12 @@ async fn resend(webhook: &Webhook, status: DeliveryStatus) -> laravel::Result<()
 }
 
 async fn destination(source: &Source, url: &str) -> laravel::Result<Destination> {
-    Destination::query()
-        .filter(Destination::source_id.eq(source.id) & Destination::url.eq(url))
-        .first_or_fail()
-        .await
+    let destinations = source.destinations().await?;
+
+    Ok(destinations
+        .into_iter()
+        .find(|destination| destination.url == url)
+        .expect("the source sends there"))
 }
 
 async fn set_status_at(webhook: &Webhook, destination: &Destination, status: DeliveryStatus) -> laravel::Result<()> {
@@ -366,17 +352,23 @@ async fn mark_destination_down(destination: &Destination) -> laravel::Result<()>
 
 async fn mark_down(source: &Source) -> laravel::Result<()> {
     let now = laravel::now().timestamp();
-    laravel::db::query!("UPDATE destinations SET alerted_at = {now} WHERE source_id = {source.id}")
-        .statement()
-        .await?;
+    laravel::db::query!(
+        "UPDATE destinations SET alerted_at = {now}
+         WHERE id IN (SELECT destination_id FROM connections WHERE source_id = {source.id})"
+    )
+    .statement()
+    .await?;
 
     Ok(())
 }
 
 async fn clear_down(source: &Source) -> laravel::Result<()> {
-    laravel::db::query!("UPDATE destinations SET alerted_at = NULL WHERE source_id = {source.id}")
-        .statement()
-        .await?;
+    laravel::db::query!(
+        "UPDATE destinations SET alerted_at = NULL
+         WHERE id IN (SELECT destination_id FROM connections WHERE source_id = {source.id})"
+    )
+    .statement()
+    .await?;
 
     Ok(())
 }

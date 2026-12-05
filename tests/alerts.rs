@@ -295,9 +295,10 @@ async fn edit_destination(
     rate_limit: &str,
 ) -> laravel::Result<TestResponse> {
     let user = User::factory().create().await?;
+    let source = destination.sources().await?.remove(0);
 
     Ok(app
-        .put(format!("/destinations/{}", destination.id))
+        .put(format!("/sources/{}/destinations/{}", source.id, destination.id))
         .acting_as(&user)
         .form([("_form", "destination"), ("url", url), ("rate_limit", rate_limit)])
         .follow_redirects()
@@ -425,9 +426,12 @@ async fn app_down(url: &'static str, since: Timestamp, waiting: usize) -> larave
     for _ in 0..waiting {
         webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
     }
-    db::query!("UPDATE destinations SET alerted_at = {since} WHERE source_id = {source.id}")
-        .statement()
-        .await?;
+    db::query!(
+        "UPDATE destinations SET alerted_at = {since}
+         WHERE id IN (SELECT destination_id FROM connections WHERE source_id = {source.id})"
+    )
+    .statement()
+    .await?;
 
     Ok(source)
 }
@@ -591,6 +595,7 @@ async fn an_alert_added_while_everything_is_up_sends_nothing(app: Application) -
 async fn the_alerts_page_shows_which_apps_are_down_right_now(app: Application) -> laravel::Result<()> {
     let since = laravel::now().timestamp().minus(2.hours());
     let source = app_down("https://app.test/secret-path?token=abc", since, 2).await?;
+    let destination = source.destinations().await?.remove(0);
     Source::factory()
         .forwarding_to("https://up.test/webhooks")
         .create()
@@ -604,8 +609,8 @@ async fn the_alerts_page_shows_which_apps_are_down_right_now(app: Application) -
             outage
                 .equals("host", "app.test")
                 .equals("since", since)
-                .equals("source_id", source.id)
-                .equals("source_name", source.name.as_str())
+                .equals("destination_id", destination.id)
+                .equals("sources", json!([source.name]))
                 .equals("waiting", 2)
         });
 

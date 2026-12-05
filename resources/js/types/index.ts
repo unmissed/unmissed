@@ -35,13 +35,41 @@ export type FilterOn = 'body' | 'header';
 
 export interface Destination {
     id: number;
-    source_id: number;
     url: string;
+    rate_limit: number | null;
+    rate_limit_per: RatePer | null;
+    last_delivered_at: string | null;
+}
+
+/** A destination as one source sees it: its settings, this source's filter, and the other sources sending there. */
+export interface ConnectedDestination extends Destination {
     filter_on: FilterOn | null;
     filter_field: string | null;
     filter_values: string | null;
-    rate_limit: number | null;
-    rate_limit_per: RatePer | null;
+    rate: string | null;
+    shared_with: string[];
+}
+
+/** A destination with what's happening to it, from every source sending there. */
+export interface DestinationHealth extends Destination {
+    rate: string | null;
+    down_since: string | null;
+    waiting: number;
+    sources: { id: number; name: string; waiting: number }[];
+}
+
+export interface DestinationDelivery {
+    id: number;
+    webhook_id: number;
+    source_id: number;
+    source_name: string;
+    event_type: string | null;
+    method: string;
+    status: DeliveryStatus;
+    attempts_count: number;
+    next_attempt_at: string;
+    last_status_code: number | null;
+    created_at: string;
 }
 
 export type RatePer = 'second' | 'minute';
@@ -151,7 +179,7 @@ export interface Alert {
 export interface Outage {
     host: string;
     since: string;
-    source_id: number;
-    source_name: string;
+    destination_id: number;
+    sources: string[];
     waiting: number;
 }

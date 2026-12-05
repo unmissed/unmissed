@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { prettyBody } from './format';
+import { listOf, prettyBody } from './format';
 
 describe('prettyBody', () => {
     it('indents JSON without changing its values', () => {
@@ -23,5 +23,14 @@ describe('prettyBody', () => {
     it('leaves a body alone when it is not JSON', () => {
         expect(prettyBody('{not json', 'application/json')).toBe('{not json');
         expect(prettyBody('{"a":1}', 'text/plain')).toBe('{"a":1}');
+    });
+});
+
+describe('listOf', () => {
+    it('joins names the way alerts do', () => {
+        expect(listOf([])).toBe('');
+        expect(listOf(['Stripe'])).toBe('Stripe');
+        expect(listOf(['GitHub', 'Stripe'])).toBe('GitHub and Stripe');
+        expect(listOf(['GitHub', 'Polar', 'Stripe'])).toBe('GitHub, Polar and Stripe');
     });
 });

@@ -188,29 +188,33 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                                         </div>
                                     </div>
                                     <div className="flex shrink-0 items-center gap-2">
-                                        {multiple && latestPerDestination.includes(delivery) && (
-                                            <Form action={`/webhooks/${webhook.id}/resends`} method="post">
-                                                {({ processing }) => (
-                                                    <>
-                                                        <input
-                                                            type="hidden"
-                                                            name="destination_id"
-                                                            value={delivery.destination_id}
-                                                        />
-                                                        <button
-                                                            type="submit"
-                                                            disabled={processing}
-                                                            className={cn(linkClass, 'text-xs disabled:opacity-60')}
-                                                        >
-                                                            {delivery.status === 'pending' ||
-                                                            delivery.status === 'retrying'
-                                                                ? 'Send now'
-                                                                : 'Resend'}
-                                                        </button>
-                                                    </>
-                                                )}
-                                            </Form>
-                                        )}
+                                        {multiple &&
+                                            latestPerDestination.includes(delivery) &&
+                                            destinations.some(
+                                                (destination) => destination.id === delivery.destination_id,
+                                            ) && (
+                                                <Form action={`/webhooks/${webhook.id}/resends`} method="post">
+                                                    {({ processing }) => (
+                                                        <>
+                                                            <input
+                                                                type="hidden"
+                                                                name="destination_id"
+                                                                value={delivery.destination_id}
+                                                            />
+                                                            <button
+                                                                type="submit"
+                                                                disabled={processing}
+                                                                className={cn(linkClass, 'text-xs disabled:opacity-60')}
+                                                            >
+                                                                {delivery.status === 'pending' ||
+                                                                delivery.status === 'retrying'
+                                                                    ? 'Send now'
+                                                                    : 'Resend'}
+                                                            </button>
+                                                        </>
+                                                    )}
+                                                </Form>
+                                            )}
                                         <StatusBadge status={delivery.status} />
                                     </div>
                                 </div>

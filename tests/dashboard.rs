@@ -241,7 +241,7 @@ async fn destinations_can_be_added_edited_and_removed(app: Application) -> larav
     assert_eq!(destinations.len(), 2);
     let added = &destinations[1];
 
-    app.put(format!("/destinations/{}", added.id))
+    app.put(format!("/sources/{}/destinations/{}", source.id, added.id))
         .acting_as(&user)
         .form([("url", "https://analytics.test/v2")])
         .await
@@ -252,11 +252,11 @@ async fn destinations_can_be_added_edited_and_removed(app: Application) -> larav
     )
     .await;
 
-    app.delete(format!("/destinations/{}", added.id))
+    app.delete(format!("/sources/{}/destinations/{}", source.id, added.id))
         .acting_as(&user)
         .await
         .assert_redirect();
-    app.delete(format!("/destinations/{}", destinations[0].id))
+    app.delete(format!("/sources/{}/destinations/{}", source.id, destinations[0].id))
         .acting_as(&user)
         .await
         .assert_redirect();

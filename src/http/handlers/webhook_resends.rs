@@ -24,12 +24,13 @@ pub async fn store(
     }
 
     let source = Source::find_or_fail(webhook.source_id).await?;
-    let all = source.destinations().await?;
+    let connections = source.connections().await?;
+    let all: Vec<i64> = connections.iter().map(|connection| connection.destination_id).collect();
 
-    let destinations = match form.destination_id {
-        Some(id) => all.into_iter().filter(|destination| destination.id == id).collect(),
+    let destinations: Vec<i64> = match form.destination_id {
+        Some(id) => all.into_iter().filter(|&destination_id| destination_id == id).collect(),
         None => {
-            let targets = actions::webhooks::resend_targets(&webhook, all.clone()).await?;
+            let targets = actions::webhooks::resend_targets(&webhook, &connections).await?;
 
             // "Send anyway" on a webhook no filter matches is a deliberate choice to send it everywhere...
             if targets.is_empty() { all } else { targets }

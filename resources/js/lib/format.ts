@@ -19,6 +19,13 @@ export function dateTime(iso: string): string {
     });
 }
 
+/** "Stripe, GitHub and Polar", the way the server writes lists in alerts. */
+export function listOf(names: string[]): string {
+    if (names.length < 2) return names.join('');
+
+    return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
 export function bytes(size: number): string {
     if (size < 1024) return `${size} B`;
     if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;

@@ -104,8 +104,8 @@ async fn rejected_webhooks_are_resent_only_where_their_filter_matches(app: Appli
         signing_secret: Some(Source::seal("secret")?),
     })
     .await?;
-    let mut destination = source.destinations().await?.remove(0);
-    update!(destination {
+    let mut connection = source.connections().await?.remove(0);
+    update!(connection {
         filter_field: Some("type".to_owned()),
         filter_values: Some("invoice.*".to_owned()),
     })

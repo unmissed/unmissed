@@ -34,6 +34,9 @@ export default function AppLayout({ title, children }: { title?: string; childre
                         <Link href="/sources" aria-current={current('/sources', '/webhooks')} className={navLinkClass}>
                             Sources
                         </Link>
+                        <Link href="/destinations" aria-current={current('/destinations')} className={navLinkClass}>
+                            Destinations
+                        </Link>
                         {auth.user?.role === 'admin' && (
                             <Link href="/alerts" aria-current={current('/alerts')} className={navLinkClass}>
                                 Alerts

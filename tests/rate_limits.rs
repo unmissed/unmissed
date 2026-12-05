@@ -96,7 +96,7 @@ async fn the_limit_is_set_on_the_destination_form(app: Application) -> laravel::
         .await?;
     let destination = source.destinations().await?.remove(0);
     let save = |limit: &'static str| {
-        app.put(format!("/destinations/{}", destination.id))
+        app.put(format!("/sources/{}/destinations/{}", source.id, destination.id))
             .acting_as(&user)
             .form([
                 ("_form", "destination"),

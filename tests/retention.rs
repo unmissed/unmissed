@@ -191,7 +191,7 @@ async fn an_old_webhook_sent_again_recently_is_kept_for_a_while(app: Application
     deliveries::work(10, 1).await?;
 
     app.travel(8.days());
-    webhooks::resend(&webhook, &source.destinations().await?).await?;
+    webhooks::resend(&webhook, &destination_ids(&source).await?).await?;
     deliveries::work(10, 1).await?;
 
     // Rate limits and down alerts still read this delivery, so it isn't pulled out from under them.
@@ -231,4 +231,13 @@ async fn an_original_is_kept_while_a_copy_of_it_is(app: Application) -> laravel:
     assert!(!still_there(&original).await?);
 
     Ok(())
+}
+
+async fn destination_ids(source: &Source) -> laravel::Result<Vec<i64>> {
+    Ok(source
+        .connections()
+        .await?
+        .iter()
+        .map(|connection| connection.destination_id)
+        .collect())
 }

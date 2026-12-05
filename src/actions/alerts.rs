@@ -8,8 +8,8 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::actions::{deliveries, mailer};
-use crate::http::handlers::sources;
-use crate::models::{Alert, AlertKind, Delivery, Destination, Source};
+use crate::http::handlers::destinations;
+use crate::models::{Alert, AlertKind, Delivery, Destination};
 
 /// How many tries in a row must fail before an app counts as down, so one blip doesn't page anyone...
 pub const DOWN_AFTER_ATTEMPTS: i32 = 3;
@@ -54,17 +54,17 @@ pub async fn failed(destination: &Destination, delivery: &Delivery, problem: &st
         return Ok(());
     }
 
-    let source = Source::find_or_fail(destination.source_id).await?;
+    let from = from_sources(destination).await?;
     let host = host(&destination.url);
 
     send(&AlertMessage {
         event: "destination.down",
         subject: format!("{host} isn't accepting webhooks"),
         body: format!(
-            "{host} has failed {} times in a row ({problem}). Webhooks from {} are safe: Unmissed is holding them and will keep retrying. We'll tell you when it's back.",
-            delivery.attempts_count, source.name
+            "{host} has failed {} times in a row ({problem}). Webhooks{from} are safe: Unmissed is holding them and will keep retrying. We'll tell you when it's back.",
+            delivery.attempts_count
         ),
-        url: route!(sources::show, &source).ok(),
+        url: route!(destinations::show, destination).ok(),
     })
     .await;
 
@@ -95,17 +95,14 @@ pub async fn delivered(destination: &Destination) -> laravel::Result<()> {
         return Ok(());
     }
 
-    let source = Source::find_or_fail(destination.source_id).await?;
+    let from = from_sources(destination).await?;
     let host = host(&destination.url);
 
     send(&AlertMessage {
         event: "destination.recovered",
         subject: format!("{host} is back"),
-        body: format!(
-            "{host} is accepting webhooks again. Anything held from {} is being delivered now.",
-            source.name
-        ),
-        url: route!(sources::show, &source).ok(),
+        body: format!("{host} is accepting webhooks again. Anything held{from} is being delivered now."),
+        url: route!(destinations::show, destination).ok(),
     })
     .await;
 
@@ -117,27 +114,31 @@ pub async fn delivered(destination: &Destination) -> laravel::Result<()> {
 pub struct Outage {
     pub host: String,
     pub since: Timestamp,
-    pub source_id: i64,
-    pub source_name: String,
+    pub destination_id: i64,
+    /// The names of the sources sending to it.
+    pub sources: Vec<String>,
     pub waiting: i64,
 }
 
 #[derive(db::FromRow)]
 struct OutageRow {
+    id: i64,
     url: String,
     since: Timestamp,
-    source_id: i64,
-    source_name: String,
+    #[db(json)]
+    sources: Vec<String>,
     waiting: i64,
 }
 
 /// Every app that's down, longest first, with how many webhooks are waiting for it.
 pub async fn outages() -> laravel::Result<Vec<Outage>> {
     let rows = db::query!(
-        "SELECT d.url, d.alerted_at AS since, s.id AS source_id, s.name AS source_name,
+        "SELECT d.id, d.url, d.alerted_at AS since,
+                (SELECT COALESCE(json_agg(s.name ORDER BY s.name), '[]') FROM connections c
+                 JOIN sources s ON s.id = c.source_id WHERE c.destination_id = d.id) AS sources,
                 (SELECT COUNT(*) FROM deliveries
                  WHERE destination_id = d.id AND status IN ('pending', 'retrying')) AS waiting
-         FROM destinations d JOIN sources s ON s.id = d.source_id
+         FROM destinations d
          WHERE d.alerted_at IS NOT NULL
          ORDER BY d.alerted_at, d.id"
     )
@@ -149,8 +150,8 @@ pub async fn outages() -> laravel::Result<Vec<Outage>> {
         .map(|row| Outage {
             host: host(&row.url),
             since: row.since,
-            source_id: row.source_id,
-            source_name: row.source_name,
+            destination_id: row.id,
+            sources: row.sources,
             waiting: row.waiting,
         })
         .collect())
@@ -206,15 +207,14 @@ fn late_down(outage: &Outage) -> AlertMessage {
         "{host} has been down since {}.",
         outage.since.format("%Y-%m-%d %H:%M UTC")
     );
+    let from = from_names(&outage.sources);
     let body = match outage.waiting {
         0 => format!("{down_since} We'll tell you when it's back."),
         1 => format!(
-            "{down_since} 1 webhook from {} is safe: Unmissed is holding it and will keep retrying. We'll tell you when it's back.",
-            outage.source_name
+            "{down_since} 1 webhook{from} is safe: Unmissed is holding it and will keep retrying. We'll tell you when it's back."
         ),
         waiting => format!(
-            "{down_since} {waiting} webhooks from {} are safe: Unmissed is holding them and will keep retrying. We'll tell you when it's back.",
-            outage.source_name
+            "{down_since} {waiting} webhooks{from} are safe: Unmissed is holding them and will keep retrying. We'll tell you when it's back."
         ),
     };
 
@@ -222,7 +222,27 @@ fn late_down(outage: &Outage) -> AlertMessage {
         event: "destination.down",
         subject: format!("{host} isn't accepting webhooks"),
         body,
-        url: route!(sources::show, outage.source_id).ok(),
+        url: route!(destinations::show, outage.destination_id).ok(),
+    }
+}
+
+/// " from Stripe and GitHub": who the held webhooks came from, as it reads mid-sentence.
+async fn from_sources(destination: &Destination) -> laravel::Result<String> {
+    let names: Vec<String> = destination
+        .sources()
+        .await?
+        .into_iter()
+        .map(|source| source.name)
+        .collect();
+
+    Ok(from_names(&names))
+}
+
+fn from_names(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [only] => format!(" from {only}"),
+        [rest @ .., last] => format!(" from {} and {last}", rest.join(", ")),
     }
 }
 
