@@ -3,7 +3,7 @@ use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
 use crate::http::guards::ApiTokens;
-use crate::http::handlers::api::{failures, resends, sources, webhook_resends, webhooks};
+use crate::http::handlers::api::{cli_sources, destinations, failures, resends, sources, webhook_resends, webhooks};
 
 pub fn routes(route: &mut Router) {
     // After the guard, so each person has their own count rather than sharing their address's.
@@ -15,7 +15,25 @@ pub fn routes(route: &mut Router) {
         .group(|route| {
             route.prefix("/v1").group(|route| {
                 route.get("/sources", sources::index);
+                route.post("/sources", sources::store);
+                route.get("/sources/{source}", sources::show);
+                route.patch("/sources/{source}", sources::update);
+                route.delete("/sources/{source}", sources::destroy);
                 route.get("/sources/{source}/stream", sources::stream::show);
+                route.post("/sources/{source}/destinations", sources::destinations::store);
+                route.patch(
+                    "/sources/{source}/destinations/{destination}",
+                    sources::destinations::update,
+                );
+                route.delete(
+                    "/sources/{source}/destinations/{destination}",
+                    sources::destinations::destroy,
+                );
+                route.get("/destinations", destinations::index);
+                route.post("/destinations", destinations::store);
+                route.get("/destinations/{destination}", destinations::show);
+                route.patch("/destinations/{destination}", destinations::update);
+                route.delete("/destinations/{destination}", destinations::destroy);
                 route.get("/webhooks", webhooks::index);
                 route.get("/webhooks/{webhook}", webhooks::show);
                 route.post("/webhooks/{webhook}/resends", webhook_resends::store);
@@ -26,7 +44,7 @@ pub fn routes(route: &mut Router) {
             });
 
             // The paths `unmissed` CLI 0.1.0 calls, kept so it goes on working.
-            route.get("/sources", sources::index);
+            route.get("/sources", cli_sources::index);
             route.get("/sources/{source}/stream", sources::stream::show);
         });
 

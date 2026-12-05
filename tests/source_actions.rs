@@ -1,0 +1,264 @@
+use app::actions::actor::{Actor, Via};
+use app::actions::connections::{self, ConnectionInput, FilterInput};
+use app::actions::destinations::{self, Deletion, DestinationInput};
+use app::actions::sources::{self, SourceInput};
+use app::models::{AuditAction, AuditEntry, AuditVia, Connection, Destination, Role, Source, User};
+use laravel::testing::prelude::*;
+
+fn status(error: &laravel::Error) -> u16 {
+    error.status().as_u16()
+}
+
+fn source_named(name: &str) -> SourceInput {
+    SourceInput {
+        name: name.to_owned(),
+        forward_url: None,
+        signature_scheme: None,
+        signing_secret: None,
+        clear_signing_secret: false,
+        signature_header: None,
+        dedupe_by: None,
+        dedupe_on: None,
+        dedupe_field: None,
+        retention_days: None,
+    }
+}
+
+fn destination_at(url: &str) -> DestinationInput {
+    DestinationInput {
+        url: url.to_owned(),
+        filter_on: None,
+        filter_field: None,
+        filter_values: None,
+        rate_limit: None,
+        rate_limit_per: None,
+        loaded_url: None,
+        loaded_rate_limit: None,
+        loaded_rate_limit_per: None,
+    }
+}
+
+fn connection_to(destination: &Destination) -> ConnectionInput {
+    ConnectionInput {
+        destination_id: destination.id,
+        filter_on: None,
+        filter_field: None,
+        filter_values: None,
+    }
+}
+
+async fn as_role(role: Role) -> laravel::Result<Actor> {
+    let user = match role {
+        Role::Admin => User::factory().create().await?,
+        Role::Member => User::factory().member().create().await?,
+        Role::Viewer => User::factory().viewer().create().await?,
+    };
+
+    Ok(Actor::session(user))
+}
+
+#[laravel::test]
+async fn every_role_can_look_at_sources_and_destinations(_app: Application) -> laravel::Result<()> {
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    let destination = source.destinations().await?.remove(0);
+
+    for role in [Role::Admin, Role::Member, Role::Viewer] {
+        let actor = as_role(role).await?;
+
+        assert_eq!(sources::list(&actor).await?.len(), 1, "{role:?}");
+        assert_eq!(sources::show(&actor, source.clone()).await?.destinations.len(), 1);
+        assert_eq!(destinations::list(&actor).await?.len(), 1);
+        assert_eq!(destinations::show(&actor, destination.clone()).await?.sources.len(), 1);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn viewers_never_get_a_receiving_url(_app: Application) -> laravel::Result<()> {
+    let source = Source::factory().create().await?;
+
+    for role in [Role::Admin, Role::Member] {
+        let actor = as_role(role).await?;
+        let url = sources::show(&actor, source.clone()).await?.receiving_url;
+        assert!(url.is_some_and(|url| url.ends_with(&format!("/in/{}", source.token))));
+    }
+
+    let viewer = as_role(Role::Viewer).await?;
+    assert_eq!(sources::show(&viewer, source.clone()).await?.receiving_url, None);
+    assert!(sources::list(&viewer).await?[0].receiving_url.is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_admins_change_sources_and_destinations(_app: Application) -> laravel::Result<()> {
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    let connected = source.destinations().await?.remove(0);
+    let spare = destinations::create(&as_role(Role::Admin).await?, destination_at("https://spare.test"), None).await?;
+    let entries = AuditEntry::query().count().await?;
+
+    for role in [Role::Member, Role::Viewer] {
+        let actor = as_role(role).await?;
+        let refused = [
+            sources::create(&actor, source_named("GitHub")).await.err(),
+            sources::update(&actor, &source, source_named("Renamed")).await.err(),
+            sources::delete(&actor, source.clone()).await.err(),
+            destinations::create(&actor, destination_at("https://other.test"), None)
+                .await
+                .err(),
+            destinations::update(&actor, &connected, destination_at("https://moved.test"), None)
+                .await
+                .err(),
+            destinations::delete(&actor, &spare).await.err(),
+            connections::connect(&actor, &source, connection_to(&spare)).await.err(),
+            connections::update(
+                &actor,
+                &source,
+                &connected,
+                FilterInput::from(&Connection::query().first().await?.unwrap()),
+            )
+            .await
+            .err(),
+            connections::disconnect(&actor, &source, &connected).await.err(),
+        ];
+
+        for (action, error) in refused.iter().enumerate() {
+            let error = error.as_ref().unwrap_or_else(|| panic!("{role:?} did action {action}"));
+            assert_eq!(status(error), 403, "{role:?} action {action}");
+        }
+    }
+
+    // Nothing changed, and nothing was logged.
+    assert_eq!(Source::query().count().await?, 1);
+    assert_eq!(Destination::query().count().await?, 2);
+    assert_eq!(Connection::query().count().await?, 1);
+    assert_eq!(AuditEntry::query().count().await?, entries);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_does_everything_and_each_change_is_logged(_app: Application) -> laravel::Result<()> {
+    let admin = as_role(Role::Admin).await?;
+
+    let mut input = source_named("Stripe");
+    input.forward_url = Some("https://app.test/stripe".to_owned());
+    let source = sources::create(&admin, input).await?;
+    let first = source.destinations().await?.remove(0);
+    let mut renamed = SourceInput::from(&source);
+    renamed.retention_days = Some(30);
+    let source = sources::update(&admin, &source, renamed).await?;
+    assert_eq!(source.retention_days, Some(30));
+
+    let second = destinations::create(&admin, destination_at("https://other.test/hooks"), None).await?;
+    let mut filtered = connection_to(&second);
+    filtered.filter_field = Some("type".to_owned());
+    filtered.filter_values = Some("invoice.*".to_owned());
+    connections::connect(&admin, &source, filtered).await?;
+    let mut everything = FilterInput::from(
+        &Connection::query()
+            .filter(Connection::destination_id.eq(second.id))
+            .first()
+            .await?
+            .unwrap(),
+    );
+    everything.filter_values = None;
+    let connection = connections::update(&admin, &source, &second, everything).await?;
+    assert_eq!(connection.filter_values, None);
+
+    let mut slower = DestinationInput::from(&second);
+    slower.rate_limit = Some(5);
+    destinations::update(&admin, &second, slower, None).await?;
+    connections::disconnect(&admin, &source, &second).await?;
+    assert!(matches!(destinations::delete(&admin, &first).await?, Deletion::InUse));
+    assert!(matches!(
+        destinations::delete(&admin, &second).await?,
+        Deletion::Deleted { .. }
+    ));
+    let deleted = sources::delete(&admin, source).await?;
+    assert_eq!(deleted.disconnected, vec![first.id]);
+    assert!(Destination::find(first.id).await?.is_some());
+
+    let logged: Vec<AuditAction> = AuditEntry::query()
+        .order_by(AuditEntry::id)
+        .get()
+        .await?
+        .into_iter()
+        .map(|entry| entry.action)
+        .collect();
+    assert_eq!(
+        logged,
+        [
+            AuditAction::SourceCreated,
+            AuditAction::SourceUpdated,
+            AuditAction::DestinationAdded,
+            AuditAction::DestinationConnected,
+            AuditAction::DestinationUpdated,
+            AuditAction::DestinationUpdated,
+            AuditAction::DestinationDisconnected,
+            AuditAction::DestinationDeleted,
+            AuditAction::SourceDeleted,
+        ]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_change_through_a_token_is_logged_with_the_token(_app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let agent = Actor::new(
+        admin.clone(),
+        Via::ApiToken {
+            id: 7,
+            name: "Claude".to_owned(),
+        },
+    );
+
+    let destination = destinations::create(&agent, destination_at("https://app.test/hooks?key=abc"), None).await?;
+
+    let entry = AuditEntry::query().first().await?.unwrap();
+    assert_eq!((entry.via, entry.via_id), (AuditVia::ApiToken, Some(7)));
+    assert_eq!(
+        entry.sentence(),
+        format!(
+            "{}, via Claude, added destination #{} (https://app.test/…).",
+            admin.email, destination.id
+        )
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn actions_check_their_own_input(_app: Application) -> laravel::Result<()> {
+    let admin = as_role(Role::Admin).await?;
+    Source::factory().create().await?;
+
+    let mut bad = source_named("");
+    bad.retention_days = Some(1);
+    let error = sources::create(&admin, bad).await.unwrap_err();
+    assert_eq!(status(&error), 422);
+
+    let error = destinations::create(&admin, destination_at("not a url"), None)
+        .await
+        .unwrap_err();
+    assert_eq!(status(&error), 422);
+
+    // A filter belongs to a source, so a destination on its own can't have one.
+    let mut filtered = destination_at("https://app.test");
+    filtered.filter_field = Some("type".to_owned());
+    filtered.filter_values = Some("invoice.*".to_owned());
+    let error = destinations::create(&admin, filtered, None).await.unwrap_err();
+    assert_eq!(status(&error), 422);
+    assert_eq!(Destination::query().count().await?, 0);
+
+    Ok(())
+}

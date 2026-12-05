@@ -141,19 +141,18 @@ pub fn source_settings(source: &Source) -> Vec<Change> {
     settings
 }
 
-/// A destination's settings for one source, as changes from nothing. Only what's set, since an
-/// unlimited, unfiltered destination is the usual case.
+/// A destination's settings, and one source's filter for it, as changes from nothing. Only what's
+/// set, since an unlimited, unfiltered destination is the usual case.
 pub fn destination_settings(
     destination: Option<&Destination>,
-    connection: &Connection,
-    source: &Source,
+    filtered: Option<(&Connection, &Source)>,
 ) -> Vec<Change> {
     let mut settings = Vec::new();
 
     if let Some(destination) = destination.filter(|destination| destination.rate_limit.is_some()) {
         settings.push(setting("rate_limit", rate(destination)));
     }
-    if connection.filter_values.is_some() {
+    if let Some((connection, source)) = filtered.filter(|(connection, _)| connection.filter_values.is_some()) {
         settings.push(setting("filter", filter(connection, source)));
     }
 
@@ -201,17 +200,12 @@ pub fn source_changes(before: &Source, after: &Source) -> Vec<Change> {
     changes
 }
 
-/// The settings that differ between two versions of a destination, and of one source's filter
-/// for it.
-pub fn destination_changes(
-    before: (&Destination, &Connection),
-    after: (&Destination, &Connection),
-    source: &Source,
-) -> Vec<Change> {
+/// The settings that differ between two versions of a destination.
+pub fn destination_changes(before: &Destination, after: &Destination) -> Vec<Change> {
     let mut changes = Vec::new();
 
-    let (from, to) = (url(&before.0.url), url(&after.0.url));
-    if from == to && before.0.url != after.0.url {
+    let (from, to) = (url(&before.url), url(&after.url));
+    if from == to && before.url != after.url {
         changes.push(Change {
             field: "url".to_owned(),
             from: Some("set".to_owned()),
@@ -221,10 +215,18 @@ pub fn destination_changes(
     } else {
         differ(&mut changes, "url", Some(from), Some(to));
     }
-    differ(&mut changes, "rate_limit", Some(rate(before.0)), Some(rate(after.0)));
-    let (from, to) = (filter(before.1, source), filter(after.1, source));
-    let refiltered = (&before.1.filter_on, &before.1.filter_field, &before.1.filter_values)
-        != (&after.1.filter_on, &after.1.filter_field, &after.1.filter_values);
+    differ(&mut changes, "rate_limit", Some(rate(before)), Some(rate(after)));
+
+    changes
+}
+
+/// How one source's filter for a destination changed, if it did.
+pub fn filter_changes(before: &Connection, after: &Connection, source: &Source) -> Vec<Change> {
+    let mut changes = Vec::new();
+
+    let (from, to) = (filter(before, source), filter(after, source));
+    let refiltered = (&before.filter_on, &before.filter_field, &before.filter_values)
+        != (&after.filter_on, &after.filter_field, &after.filter_values);
     if from == to && refiltered {
         changes.push(Change {
             field: "filter".to_owned(),

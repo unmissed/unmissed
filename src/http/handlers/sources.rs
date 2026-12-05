@@ -1,128 +1,20 @@
 use laravel::db;
 use laravel::inertia::{self, Page, props};
-use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::validation::invalid;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
 pub mod connections;
 pub mod destinations;
 pub mod replays;
 
 use crate::actions::actor::Actor;
-use crate::actions::audit::{self, Entry};
 pub use crate::actions::search::EventStatus;
 use crate::actions::search::{self, Filters, Moment};
+use crate::actions::sources::{self, SourceInput};
 use crate::http::handlers::ingest;
-use crate::models::{
-    AuditAction, Connection, DedupeBy, Destination, FilterOn, Role, Secret, SignatureScheme, Source, TeamPolicy, User,
-};
-
-#[laravel::input(fills = Source)]
-#[validate(authorize(TeamPolicy::manage))]
-pub struct SourceForm {
-    #[validate(
-        required.message("Enter a name."),
-        max_length(255).message("Keep this under :max characters.")
-    )]
-    pub name: String,
-    #[fill(skip)]
-    #[validate(url.message("Enter a full URL, like https://your-app.com/webhooks."), max_length(2048).message("Keep this under :max characters."))]
-    pub forward_url: Option<String>,
-    #[validate(invalid = "Choose a sender from the list.")]
-    pub signature_scheme: Option<SignatureScheme>,
-    #[fill(skip)]
-    #[validate(max_length(1000).message("Keep this under :max characters."))]
-    pub signing_secret: Option<String>,
-    #[validate(
-        required_if(signature_scheme, "hmac").message("Enter a signature header, like X-Signature."),
-        required_if(signature_scheme, "supabase").message("Enter a header name, like x-webhook-secret."),
-        max_length(100).message("Keep this under :max characters."),
-        regex("^[A-Za-z0-9-]+$").message("Use letters, numbers and dashes, like X-Signature.")
-    )]
-    pub signature_header: Option<String>,
-    #[validate(invalid = "Choose how to drop copies.")]
-    pub dedupe_by: Option<DedupeBy>,
-    #[validate(invalid = "Choose the body or a header.")]
-    pub dedupe_on: Option<FilterOn>,
-    #[validate(
-        required_if(dedupe_by, "id").message("Enter where the event ID is, like id."),
-        max_length(200).message("Keep this under :max characters.")
-    )]
-    pub dedupe_field: Option<String>,
-    #[validate(
-        min_value(7).message("Keep webhooks for at least 7 days, or forever."),
-        max_value(3650).message("Keep webhooks for up to 3650 days, or forever."),
-        invalid = "Enter a number of days, like 30."
-    )]
-    pub retention_days: Option<i32>,
-}
-
-impl SourceForm {
-    /// `unmissed listen` picks a source by name, so two can't share one.
-    async fn check_name(&self, source_id: Option<i64>) -> laravel::Result<()> {
-        if Source::name_taken(&self.name, source_id).await? {
-            invalid!(name => "You already have a source with that name.");
-        }
-
-        Ok(())
-    }
-
-    fn dedupes_by_id(&self) -> bool {
-        self.dedupe_by == Some(DedupeBy::Id)
-    }
-
-    /// Senders' secrets often start with `whsec_`, so pasting just that is an easy slip. A Supabase
-    /// secret is made up on the spot, so there's no reason to leave it for later.
-    fn check_secret(&self, saved: Option<&Source>) -> laravel::Result<()> {
-        let keeps_supabase_secret = saved.is_some_and(|source| {
-            source.signature_scheme == Some(SignatureScheme::Supabase) && source.signing_secret.is_some()
-        });
-        if self.signature_scheme == Some(SignatureScheme::Supabase)
-            && self.signing_secret.is_none()
-            && !keeps_supabase_secret
-        {
-            invalid!(signing_secret => "Enter a secret. Make up a long random value.");
-        }
-
-        let Some(secret) = self
-            .signing_secret
-            .as_deref()
-            .filter(|_| self.signature_scheme.is_some())
-        else {
-            return Ok(());
-        };
-        let secret = secret.trim();
-
-        if secret.strip_prefix("whsec_").unwrap_or(secret).is_empty() {
-            invalid!(signing_secret => "That's only the start of the secret. Paste the whole thing.");
-        }
-
-        Ok(())
-    }
-
-    /// The sealed secret to store. Left blank, the saved one stays for the same sender, even one
-    /// this server can't read, so it keeps rejecting webhooks until the secret is entered again.
-    fn sealed_secret(&self, saved: Option<&Source>) -> laravel::Result<Option<String>> {
-        let Some(scheme) = self.signature_scheme else {
-            return Ok(None);
-        };
-
-        match &self.signing_secret {
-            Some(secret) => Source::seal(secret).map(Some),
-            None => Ok(saved
-                .filter(|source| source.signature_scheme == Some(scheme))
-                .and_then(|source| source.signing_secret.clone())),
-        }
-    }
-
-    /// A signature check is picked but its secret is left for later.
-    fn awaits_secret(&self) -> Option<SignatureScheme> {
-        self.signature_scheme.filter(|_| self.signing_secret.is_none())
-    }
-}
+use crate::models::{Connection, Destination, FilterOn, Secret, Source, TeamPolicy};
 
 #[laravel::query]
 #[derive(Clone, Serialize)]
@@ -367,44 +259,36 @@ async fn source_stats() -> laravel::Result<Vec<SourceStats>> {
     Ok(stats)
 }
 
-/// Anyone with a receiving URL can send webhooks on to the app, so viewers don't get it.
-fn receiving_url(me: &User, source: &Source) -> laravel::Result<Option<String>> {
-    if me.role == Role::Viewer {
-        return Ok(None);
-    }
-
-    route!(ingest::store, source).map(Some)
-}
-
 #[laravel::auth::page(home)]
 pub async fn index(me: Actor) -> laravel::Result<Page> {
-    let sources = Source::query().order_by(Source::name).get().await?;
-    let connections = Connection::query().order_by(Connection::destination_id).get().await?;
-    let destinations = Destination::query().order_by(Destination::id).get().await?;
+    let sources = sources::list(&me).await?;
     let stats = source_stats().await?;
 
-    let sources = sources
+    let sources: Vec<SourceSummary> = sources
         .into_iter()
-        .map(|source| {
+        .map(|details| {
+            let source = details.source;
             let stats = stats.iter().find(|stats| stats.source_id == source.id);
-            let destinations = destinations.iter().filter(|destination| {
-                connections
-                    .iter()
-                    .any(|connection| connection.source_id == source.id && connection.destination_id == destination.id)
-            });
-            let down = destinations.clone().any(|destination| destination.alerted_at.is_some());
+            let down = details
+                .destinations
+                .iter()
+                .any(|(_, destination)| destination.alerted_at.is_some());
 
-            Ok(SourceSummary {
-                receiving_url: receiving_url(&me, &source)?,
-                destinations: destinations.map(|destination| destination.url.clone()).collect(),
+            SourceSummary {
+                receiving_url: details.receiving_url,
+                destinations: details
+                    .destinations
+                    .into_iter()
+                    .map(|(_, destination)| destination.url)
+                    .collect(),
                 webhooks_count: stats.map_or(0, |stats| stats.webhooks_count),
                 last_received_at: stats.and_then(|stats| stats.last_received_at),
                 health: stats.and_then(|stats| stats.health(down)),
                 signatures_unchecked: source.signatures_unchecked(),
                 source,
-            })
+            }
         })
-        .collect::<laravel::Result<Vec<_>>>()?;
+        .collect();
 
     Ok(inertia::render("Sources/Index", props! { sources }))
 }
@@ -415,39 +299,15 @@ pub async fn create(me: Actor) -> laravel::Result<Page> {
     Ok(inertia::render("Sources/Create", props! {}))
 }
 
-pub async fn store(me: Actor, Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> {
-    form.check_name(None).await?;
-    form.check_secret(None)?;
-    let signing_secret = form.sealed_secret(None)?;
-    let Some(url) = form.forward_url.clone() else {
+pub async fn store(me: Actor, Valid(form): Valid<SourceInput>) -> laravel::Result<Redirect> {
+    if form.forward_url.is_none() {
         invalid!(forward_url => "Enter where to forward webhooks.");
-    };
+    }
+    let awaits_secret = form.awaits_secret();
 
-    let source = db::transaction(async |_| {
-        let source = create!(Source {
-            token: Source::new_token(),
-            signing_secret: signing_secret.clone(),
-            dedupe_on: form.dedupe_on.filter(|_| form.dedupes_by_id()),
-            dedupe_field: form.dedupe_field.clone().filter(|_| form.dedupes_by_id()),
-            ..&form
-        })
-        .await?;
+    let source = sources::create(&me, form).await?;
 
-        let destination = source.add_destination(&url).await?;
-        audit::record(
-            Some(&me),
-            Entry::new(AuditAction::SourceCreated)
-                .on(source.id, &source.name)
-                .changes(audit::source_settings(&source))
-                .details(json!({ "destination": audit::url(&url), "destination_id": destination.id })),
-        )
-        .await?;
-
-        Ok(source)
-    })
-    .await?;
-
-    match form.awaits_secret() {
+    match awaits_secret {
         Some(scheme) => inertia::flash(
             "toast",
             format!(
@@ -466,7 +326,7 @@ pub async fn show(me: Actor, source: Source, Query(filters): Query<EventFilters>
     let events = page.webhooks;
     let older = page.next_before;
 
-    let receiving_url = receiving_url(&me, &source)?;
+    let receiving_url = sources::receiving_url(&me, &source)?;
     let destinations = connected_destinations(&source).await?;
     let paged = filters.before.is_some();
     let matching_filters = filters.on(&source);
@@ -512,9 +372,7 @@ pub async fn edit(me: Actor, source: Source) -> laravel::Result<Page> {
     ))
 }
 
-pub async fn update(me: Actor, source: Source, Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> {
-    form.check_name(Some(source.id)).await?;
-    form.check_secret(Some(&source))?;
+pub async fn update(me: Actor, source: Source, Valid(form): Valid<SourceInput>) -> laravel::Result<Redirect> {
     let toast = match form.awaits_secret() {
         Some(scheme) if source.signature_scheme != Some(scheme) => format!(
             "Source saved. Paste {}'s signing secret to block fake webhooks.",
@@ -526,59 +384,14 @@ pub async fn update(me: Actor, source: Source, Valid(form): Valid<SourceForm>) -
         _ => "Source saved.".to_owned(),
     };
 
-    db::transaction(async |_| {
-        // Read it again under a lock, so the log says what this save changed, not an earlier one.
-        // Not FOR UPDATE, which would wait on every webhook being received for it.
-        db::query!("SELECT id FROM sources WHERE id = {source.id} FOR NO KEY UPDATE")
-            .statement()
-            .await?;
-        let Some(mut saved) = Source::find(source.id).await? else {
-            laravel::abort!(404);
-        };
-        let before = saved.clone();
-        let signing_secret = form.sealed_secret(Some(&saved))?;
-        update!(saved {
-            signing_secret: signing_secret,
-            dedupe_on: form.dedupe_on.filter(|_| form.dedupes_by_id()),
-            dedupe_field: form.dedupe_field.clone().filter(|_| form.dedupes_by_id()),
-            ..&form
-        })
-        .await?;
-
-        let changes = audit::source_changes(&before, &saved);
-        if changes.is_empty() {
-            return Ok(());
-        }
-        audit::record(
-            Some(&me),
-            Entry::new(AuditAction::SourceUpdated)
-                .on(saved.id, &before.name)
-                .changes(changes),
-        )
-        .await
-    })
-    .await?;
-
+    sources::update(&me, &source, form).await?;
     inertia::flash("toast", toast)?;
 
     Ok(redirect!(show, &source))
 }
 
 pub async fn destroy(me: Actor, source: Source) -> laravel::Result<Redirect> {
-    me.authorize(TeamPolicy::manage, ()).await?;
-
-    // Its destinations stay, with their history, for other sources or to connect again.
-    db::transaction(async |_| {
-        audit::record(
-            Some(&me),
-            Entry::new(AuditAction::SourceDeleted).on(source.id, &source.name),
-        )
-        .await?;
-
-        source.delete().await
-    })
-    .await?;
-
+    sources::delete(&me, source).await?;
     inertia::flash("toast", "Source deleted.")?;
 
     Ok(redirect!(index))

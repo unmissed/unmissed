@@ -11,9 +11,12 @@ info:
         Each server runs on its own, so every URL starts with that server's `APP_URL`.
 
         The API is at `/api/v1`. It signs in with a token from the CLI page and acts as that token's
-        owner, with their role: viewers can look but not resend, and only admins forward webhooks that
-        failed their signature check. Resends through the API show up in the audit log under the
-        token's name.
+        owner, with their role: viewers can look but not resend, and only admins add, change or delete
+        sources and destinations, or forward webhooks that failed their signature check. Every change
+        and resend through the API shows up in the audit log under the token's name.
+
+        Signing secrets are write-only: you can set, replace or remove one, and responses only say
+        whether one is set. Destination URLs come back without credentials or a query string.
 
         Each person gets 120 API requests a minute. Past that, the API answers `429` with a
         `Retry-After` header saying how many seconds to wait.
@@ -39,7 +42,11 @@ tags:
     - name: Receiving
       description: Where sources send their webhooks.
     - name: Sources
-      description: Sources, and the live stream `unmissed listen` uses to send webhooks to the app on your laptop.
+      description: |
+          Sources, the destinations each sends to, and the live stream `unmissed listen` uses to send
+          webhooks to the app on your laptop.
+    - name: Destinations
+      description: Your apps that webhooks are sent to. Any number of sources can send to one destination.
     - name: Webhooks
       description: Finding webhooks and seeing how their deliveries went.
     - name: Resends
@@ -132,7 +139,12 @@ paths:
         get:
             operationId: listSources
             summary: List sources
-            description: Every source on the server, oldest first. The CLI uses it to find a source by name, and any filter that takes a source takes its name or id.
+            description: |
+                Every source on the server, by name, with the destinations each sends to. The CLI uses
+                it to find a source by name, and any filter that takes a source takes its name or id.
+
+                Admins and members get each source's receiving URL. Viewers get `null`, since anyone
+                with it can send webhooks on to your app.
             tags: [Sources]
             security:
                 - apiToken: []
@@ -145,15 +157,167 @@ paths:
                                 type: array
                                 items:
                                     $ref: '#/components/schemas/Source'
-                            example:
-                                - id: 1
-                                  name: Stripe
-                                - id: 2
-                                  name: GitHub
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+                '429':
+                    $ref: '#/components/responses/TooManyRequests'
+                '500':
+                    $ref: '#/components/responses/ApiServerError'
+                '503':
+                    $ref: '#/components/responses/ApiServerError'
+        post:
+            operationId: createSource
+            summary: Create a source
+            description: |
+                Adds a source and returns it with its receiving URL. Give that URL to the sender, such
+                as Stripe, in place of your app's URL.
+
+                With `forward_url`, it also adds a destination at that URL and sends the source's
+                webhooks there. Without it, the source keeps its webhooks until you connect a
+                destination with [Connect a destination](#tag/Sources/operation/connectDestination).
+
+                Only admins can create sources. The change shows up in the audit log under the token's name.
+            tags: [Sources]
+            security:
+                - apiToken: []
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/SourceInput'
+                        example:
+                            name: Stripe
+                            forward_url: https://app.example.com/webhooks/stripe
+                            signature_scheme: stripe
+                            signing_secret: whsec_...
+                            retention_days: 30
+            responses:
+                '201':
+                    description: The new source.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Source'
                 '401':
                     $ref: '#/components/responses/Unauthenticated'
                 '403':
-                    $ref: '#/components/responses/Forbidden'
+                    $ref: '#/components/responses/AdminsOnly'
+                '422':
+                    $ref: '#/components/responses/InvalidSettings'
+                '429':
+                    $ref: '#/components/responses/TooManyRequests'
+                '500':
+                    $ref: '#/components/responses/ApiServerError'
+                '503':
+                    $ref: '#/components/responses/ApiServerError'
+    /api/v1/sources/{source}:
+        parameters:
+            - $ref: '#/components/parameters/SourceId'
+        get:
+            operationId: getSource
+            summary: Show a source
+            description: |
+                One source's settings and the destinations it sends to, each with this source's filter.
+                Its signing secret is never returned, only whether one is set. Viewers get `null` for
+                the receiving URL.
+            tags: [Sources]
+            security:
+                - apiToken: []
+            responses:
+                '200':
+                    description: The source.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Source'
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+                '404':
+                    $ref: '#/components/responses/ApiNotFound'
+                '429':
+                    $ref: '#/components/responses/TooManyRequests'
+                '500':
+                    $ref: '#/components/responses/ApiServerError'
+                '503':
+                    $ref: '#/components/responses/ApiServerError'
+        patch:
+            operationId: updateSource
+            summary: Change a source
+            description: |
+                Changes the settings you send. Each one left out keeps its value, and `null` clears it.
+
+                `signing_secret` is write-only. Send a new one to replace it, or `null` to remove it.
+                Left out, the saved secret stays while the signature check stays the same. Picking
+                another sender without a secret leaves the check waiting for one, so webhooks get
+                through unchecked until you send it.
+
+                Only admins can change sources.
+            tags: [Sources]
+            security:
+                - apiToken: []
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/SourceChanges'
+                        example:
+                            retention_days: 90
+            responses:
+                '200':
+                    description: The source as saved.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Source'
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+                '403':
+                    $ref: '#/components/responses/AdminsOnly'
+                '404':
+                    $ref: '#/components/responses/ApiNotFound'
+                '422':
+                    $ref: '#/components/responses/InvalidSettings'
+                '429':
+                    $ref: '#/components/responses/TooManyRequests'
+                '500':
+                    $ref: '#/components/responses/ApiServerError'
+                '503':
+                    $ref: '#/components/responses/ApiServerError'
+        delete:
+            operationId: deleteSource
+            summary: Delete a source
+            description: |
+                Deletes the source and every webhook it received, with their deliveries. Its receiving
+                URL stops working. The destinations it sent to stay, with their history, for other
+                sources or to connect again.
+
+                Only admins can delete sources. This can't be undone.
+            tags: [Sources]
+            security:
+                - apiToken: []
+            responses:
+                '200':
+                    description: What was deleted.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/DeletedSource'
+                            example:
+                                deleted:
+                                    source:
+                                        id: 1
+                                        name: Stripe
+                                    webhooks: 12
+                                    disconnected_destination_ids: [3]
+                                message: Deleted Stripe and its 12 webhooks. Its destination stays.
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+                '403':
+                    $ref: '#/components/responses/AdminsOnly'
+                '404':
+                    $ref: '#/components/responses/ApiNotFound'
                 '429':
                     $ref: '#/components/responses/TooManyRequests'
                 '500':
@@ -250,6 +414,333 @@ paths:
                                 $ref: '#/components/schemas/ErrorMessage'
                             example:
                                 message: Not Found
+                '429':
+                    $ref: '#/components/responses/TooManyRequests'
+                '500':
+                    $ref: '#/components/responses/ApiServerError'
+                '503':
+                    $ref: '#/components/responses/ApiServerError'
+    /api/v1/sources/{source}/destinations:
+        parameters:
+            - $ref: '#/components/parameters/SourceId'
+        post:
+            operationId: connectDestination
+            summary: Connect a destination
+            description: |
+                Sends this source's new webhooks to a destination too. The destination's URL, rate
+                limit and down alerts are shared with every other source sending there. The filter is
+                this source's own: with `filter_values`, only matching webhooks go there.
+
+                Only admins can connect destinations.
+            tags: [Sources]
+            security:
+                - apiToken: []
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/ConnectionInput'
+                        example:
+                            destination_id: 3
+                            filter_on: body
+                            filter_field: type
+                            filter_values: invoice.*
+            responses:
+                '201':
+                    description: The connection.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Connection'
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+                '403':
+                    $ref: '#/components/responses/AdminsOnly'
+                '404':
+                    $ref: '#/components/responses/ApiNotFound'
+                '422':
+                    $ref: '#/components/responses/InvalidSettings'
+                '429':
+                    $ref: '#/components/responses/TooManyRequests'
+                '500':
+                    $ref: '#/components/responses/ApiServerError'
+                '503':
+                    $ref: '#/components/responses/ApiServerError'
+    /api/v1/sources/{source}/destinations/{destination}:
+        parameters:
+            - $ref: '#/components/parameters/SourceId'
+            - $ref: '#/components/parameters/DestinationId'
+        patch:
+            operationId: updateConnection
+            summary: Change a source's filter for a destination
+            description: |
+                Changes which of this source's webhooks go to the destination. Each setting left out
+                keeps its value. Send `filter_values: null` to send every webhook.
+
+                To change the destination's URL or rate limit, which every source shares, use
+                [Change a destination](#tag/Destinations/operation/updateDestination).
+
+                Only admins can change filters.
+            tags: [Sources]
+            security:
+                - apiToken: []
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/FilterChanges'
+                        example:
+                            filter_values: invoice.*, customer.subscription.*
+            responses:
+                '200':
+                    description: The connection as saved.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Connection'
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+                '403':
+                    $ref: '#/components/responses/AdminsOnly'
+                '404':
+                    description: There's no such source or destination, or the source doesn't send there.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorMessage'
+                            example:
+                                message: Not Found
+                '422':
+                    $ref: '#/components/responses/InvalidSettings'
+                '429':
+                    $ref: '#/components/responses/TooManyRequests'
+                '500':
+                    $ref: '#/components/responses/ApiServerError'
+                '503':
+                    $ref: '#/components/responses/ApiServerError'
+        delete:
+            operationId: disconnectDestination
+            summary: Disconnect a destination
+            description: |
+                Stops this source's webhooks going to the destination. Webhooks from this source still
+                waiting for their first try there are dropped, and ones being retried stop and count
+                as failed. The destination stays, with its history, for other sources or to connect
+                again.
+
+                Only admins can disconnect destinations.
+            tags: [Sources]
+            security:
+                - apiToken: []
+            responses:
+                '200':
+                    description: What stopped.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Disconnected'
+                            example:
+                                source_id: 1
+                                destination_id: 3
+                                dropped: 0
+                                stopped: 2
+                                message: 'Webhooks from Stripe stop going to destination #3. The destination stays.'
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+                '403':
+                    $ref: '#/components/responses/AdminsOnly'
+                '404':
+                    description: There's no such source or destination, or the source doesn't send there.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorMessage'
+                            example:
+                                message: Not Found
+                '429':
+                    $ref: '#/components/responses/TooManyRequests'
+                '500':
+                    $ref: '#/components/responses/ApiServerError'
+                '503':
+                    $ref: '#/components/responses/ApiServerError'
+    /api/v1/destinations:
+        get:
+            operationId: listDestinations
+            summary: List destinations
+            description: Every destination, by URL, with the sources sending to each and their filters.
+            tags: [Destinations]
+            security:
+                - apiToken: []
+            responses:
+                '200':
+                    description: The destinations.
+                    content:
+                        application/json:
+                            schema:
+                                type: array
+                                items:
+                                    $ref: '#/components/schemas/Destination'
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+                '429':
+                    $ref: '#/components/responses/TooManyRequests'
+                '500':
+                    $ref: '#/components/responses/ApiServerError'
+                '503':
+                    $ref: '#/components/responses/ApiServerError'
+        post:
+            operationId: createDestination
+            summary: Create a destination
+            description: |
+                Adds a destination no source sends to yet. Connect sources to it with
+                [Connect a destination](#tag/Sources/operation/connectDestination). A filter belongs to
+                a source, so it's set when you connect one.
+
+                Only admins can create destinations.
+            tags: [Destinations]
+            security:
+                - apiToken: []
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/DestinationInput'
+                        example:
+                            url: https://app.example.com/webhooks
+                            rate_limit: 10
+                            rate_limit_per: second
+            responses:
+                '201':
+                    description: The new destination.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Destination'
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+                '403':
+                    $ref: '#/components/responses/AdminsOnly'
+                '422':
+                    $ref: '#/components/responses/InvalidSettings'
+                '429':
+                    $ref: '#/components/responses/TooManyRequests'
+                '500':
+                    $ref: '#/components/responses/ApiServerError'
+                '503':
+                    $ref: '#/components/responses/ApiServerError'
+    /api/v1/destinations/{destination}:
+        parameters:
+            - $ref: '#/components/parameters/DestinationId'
+        get:
+            operationId: getDestination
+            summary: Show a destination
+            description: One destination, with the sources sending to it and their filters.
+            tags: [Destinations]
+            security:
+                - apiToken: []
+            responses:
+                '200':
+                    description: The destination.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Destination'
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+                '404':
+                    $ref: '#/components/responses/ApiNotFound'
+                '429':
+                    $ref: '#/components/responses/TooManyRequests'
+                '500':
+                    $ref: '#/components/responses/ApiServerError'
+                '503':
+                    $ref: '#/components/responses/ApiServerError'
+        patch:
+            operationId: updateDestination
+            summary: Change a destination
+            description: |
+                Changes the destination's URL or rate limit, for every source sending there. Each
+                setting left out keeps its value, so a change without `url` never touches the URL,
+                which the API only shows masked.
+
+                A new URL sends webhooks held while the destination was down there right away.
+
+                Only admins can change destinations.
+            tags: [Destinations]
+            security:
+                - apiToken: []
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/DestinationChanges'
+                        example:
+                            rate_limit: 5
+                            rate_limit_per: second
+            responses:
+                '200':
+                    description: The destination as saved.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Destination'
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+                '403':
+                    $ref: '#/components/responses/AdminsOnly'
+                '404':
+                    $ref: '#/components/responses/ApiNotFound'
+                '422':
+                    $ref: '#/components/responses/InvalidSettings'
+                '429':
+                    $ref: '#/components/responses/TooManyRequests'
+                '500':
+                    $ref: '#/components/responses/ApiServerError'
+                '503':
+                    $ref: '#/components/responses/ApiServerError'
+        delete:
+            operationId: deleteDestination
+            summary: Delete a destination
+            description: |
+                Deletes a destination no source sends to, with its deliveries. The webhooks themselves
+                stay with their sources. A destination a source still sends to can't be deleted:
+                disconnect every source first.
+
+                Only admins can delete destinations. This can't be undone.
+            tags: [Destinations]
+            security:
+                - apiToken: []
+            responses:
+                '200':
+                    description: What was deleted.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/DeletedDestination'
+                            example:
+                                deleted:
+                                    destination:
+                                        id: 3
+                                        url: https://app.example.com/webhooks
+                                    deliveries: 40
+                                message: 'Deleted destination #3 and its 40 deliveries.'
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+                '403':
+                    $ref: '#/components/responses/AdminsOnly'
+                '404':
+                    $ref: '#/components/responses/ApiNotFound'
+                '409':
+                    description: A source still sends here. Disconnect every source first.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorMessage'
+                            example:
+                                message: A source still sends here. Disconnect every source first, then delete it.
                 '429':
                     $ref: '#/components/responses/TooManyRequests'
                 '500':
@@ -560,8 +1051,8 @@ paths:
             summary: List sources (old path)
             deprecated: true
             description: |
-                The same as [List sources](#tag/Sources/operation/listSources), at the path `unmissed`
-                CLI 0.1.0 calls. It keeps working, so an older CLI goes on working. Use `/api/v1/sources`.
+                The sources' ids and names, oldest first, at the path `unmissed` CLI 0.1.0 calls. It keeps
+                working as it was, so an older CLI goes on working. Use [List sources](#tag/Sources/operation/listSources).
             tags: [CLI 0.1.0]
             security:
                 - apiToken: []
@@ -573,7 +1064,7 @@ paths:
                             schema:
                                 type: array
                                 items:
-                                    $ref: '#/components/schemas/Source'
+                                    $ref: '#/components/schemas/SourceName'
                 '401':
                     $ref: '#/components/responses/Unauthenticated'
                 '403':
@@ -714,6 +1205,22 @@ components:
             in: path
             required: true
             description: The webhook's id.
+            schema:
+                type: integer
+                format: int64
+        SourceId:
+            name: source
+            in: path
+            required: true
+            description: The source's id, from [List sources](#tag/Sources/operation/listSources).
+            schema:
+                type: integer
+                format: int64
+        DestinationId:
+            name: destination
+            in: path
+            required: true
+            description: The destination's id, from [List destinations](#tag/Destinations/operation/listDestinations).
             schema:
                 type: integer
                 format: int64
@@ -933,6 +1440,27 @@ components:
                         member:
                             value:
                                 message: Only admins can do that. Ask an admin on your team.
+        AdminsOnly:
+            description: |
+                Only admins can change sources and destinations. Members and viewers can look. An admin
+                can change roles on the Team page.
+            content:
+                application/json:
+                    schema:
+                        $ref: '#/components/schemas/ErrorMessage'
+                    example:
+                        message: Only admins can do that. Ask an admin on your team.
+        InvalidSettings:
+            description: A setting doesn't make sense. `errors` says which and what to send instead.
+            content:
+                application/json:
+                    schema:
+                        $ref: '#/components/schemas/ValidationError'
+                    example:
+                        message: You already have a source with that name.
+                        errors:
+                            name:
+                                - You already have a source with that name.
         ApiNotFound:
             description: There's nothing with that id. It may have been deleted, or removed by the source's retention.
             content:
@@ -978,13 +1506,402 @@ components:
     schemas:
         Source:
             type: object
-            description: The service that sends webhooks, like Stripe.
-            required: [id, name]
+            description: The service that sends webhooks, like Stripe, with where it sends them.
+            required:
+                - id
+                - name
+                - receiving_url
+                - signature_scheme
+                - has_signing_secret
+                - signing_secret_unreadable
+                - signatures_unchecked
+                - signature_header
+                - dedupe_by
+                - dedupe_on
+                - dedupe_field
+                - retention_days
+                - destinations
+                - created_at
+                - updated_at
             properties:
                 id:
                     type: integer
                     format: int64
                 name:
+                    type: string
+                receiving_url:
+                    type: [string, 'null']
+                    description: Where the sender posts webhooks. `null` for viewers, since anyone with it can send webhooks on to your app.
+                signature_scheme:
+                    oneOf:
+                        - $ref: '#/components/schemas/SignatureScheme'
+                        - type: 'null'
+                has_signing_secret:
+                    type: boolean
+                    description: Whether a signing secret is saved. The secret itself is never returned.
+                signing_secret_unreadable:
+                    type: boolean
+                    description: The secret was saved with another server key, so every webhook fails its check until you send it again.
+                signatures_unchecked:
+                    type: boolean
+                    description: A signature check is picked but has no secret yet, so every webhook gets through unchecked.
+                signature_header:
+                    type: [string, 'null']
+                    description: The header the signature or secret arrives in, for `hmac` and `supabase`.
+                dedupe_by:
+                    type: [string, 'null']
+                    enum: [content, id, null]
+                    description: How copies are dropped. `content` for the same body, `id` for the same event ID, `null` for off.
+                dedupe_on:
+                    type: [string, 'null']
+                    enum: [body, header, null]
+                    description: Where the event ID is, when `dedupe_by` is `id`.
+                dedupe_field:
+                    type: [string, 'null']
+                    description: The body field or header holding the event ID, like `id`.
+                retention_days:
+                    type: [integer, 'null']
+                    description: How many days webhooks are kept, or `null` for forever.
+                destinations:
+                    type: array
+                    description: Where it sends webhooks, each with this source's filter.
+                    items:
+                        $ref: '#/components/schemas/ConnectedDestination'
+                created_at:
+                    type: string
+                    format: date-time
+                updated_at:
+                    type: string
+                    format: date-time
+            additionalProperties: false
+        SignatureScheme:
+            type: string
+            description: |
+                Who signs the webhooks, so Unmissed checks each one and keeps fakes from your app.
+                `standard_webhooks` covers senders following the Standard Webhooks spec, and `hmac` any
+                sender putting a hex HMAC-SHA256 of the body in `signature_header`.
+            enum:
+                - stripe
+                - github
+                - shopify
+                - slack
+                - polar
+                - supabase
+                - clerk
+                - resend
+                - dodo_payments
+                - lemon_squeezy
+                - cal_com
+                - standard_webhooks
+                - hmac
+        SourceInput:
+            type: object
+            required: [name]
+            properties:
+                name:
+                    type: string
+                    maxLength: 255
+                    description: Who sends these webhooks. Each source needs its own name.
+                forward_url:
+                    type: [string, 'null']
+                    maxLength: 2048
+                    description: Also adds a destination at this URL, so the source's webhooks go to your app.
+                signature_scheme:
+                    oneOf:
+                        - $ref: '#/components/schemas/SignatureScheme'
+                        - type: 'null'
+                signing_secret:
+                    type: [string, 'null']
+                    maxLength: 1000
+                    writeOnly: true
+                    description: The sender's signing secret. Never returned. Leave it out to add it later.
+                signature_header:
+                    type: [string, 'null']
+                    maxLength: 100
+                    pattern: '^[A-Za-z0-9-]+$'
+                    description: Required for `hmac` and `supabase`.
+                dedupe_by:
+                    type: [string, 'null']
+                    enum: [content, id, null]
+                dedupe_on:
+                    type: [string, 'null']
+                    enum: [body, header, null]
+                dedupe_field:
+                    type: [string, 'null']
+                    maxLength: 200
+                    description: Required when `dedupe_by` is `id`.
+                retention_days:
+                    type: [integer, 'null']
+                    minimum: 7
+                    maximum: 3650
+                    description: How many days to keep webhooks. Left out or `null`, forever.
+        SourceChanges:
+            type: object
+            description: Only the settings to change. Each one left out keeps its value.
+            properties:
+                name:
+                    type: string
+                    maxLength: 255
+                signature_scheme:
+                    oneOf:
+                        - $ref: '#/components/schemas/SignatureScheme'
+                        - type: 'null'
+                signing_secret:
+                    type: [string, 'null']
+                    maxLength: 1000
+                    writeOnly: true
+                    description: A new secret to replace the saved one, or `null` to remove it.
+                signature_header:
+                    type: [string, 'null']
+                    maxLength: 100
+                    pattern: '^[A-Za-z0-9-]+$'
+                dedupe_by:
+                    type: [string, 'null']
+                    enum: [content, id, null]
+                dedupe_on:
+                    type: [string, 'null']
+                    enum: [body, header, null]
+                dedupe_field:
+                    type: [string, 'null']
+                    maxLength: 200
+                retention_days:
+                    type: [integer, 'null']
+                    minimum: 7
+                    maximum: 3650
+        ConnectedDestination:
+            type: object
+            description: A destination a source sends to, with that source's filter for it.
+            required: [id, url, filter_on, filter_field, filter_values]
+            properties:
+                id:
+                    type: integer
+                    format: int64
+                url:
+                    type: string
+                    description: Where it sends, without credentials or a query string.
+                filter_on:
+                    type: [string, 'null']
+                    enum: [body, header, null]
+                filter_field:
+                    type: [string, 'null']
+                filter_values:
+                    type: [string, 'null']
+                    description: The values that go there, like `invoice.*`, or `null` for every webhook.
+            additionalProperties: false
+        ConnectionInput:
+            type: object
+            required: [destination_id]
+            properties:
+                destination_id:
+                    type: integer
+                    format: int64
+                filter_on:
+                    type: [string, 'null']
+                    enum: [body, header, null]
+                    description: Where `filter_field` is. `body` when left out.
+                filter_field:
+                    type: [string, 'null']
+                    maxLength: 200
+                    description: The body field or header to match, like `type`. Required with `filter_values`.
+                filter_values:
+                    type: [string, 'null']
+                    maxLength: 2000
+                    description: |
+                        Values to match, separated by commas, like `invoice.*, customer.created`. A `*`
+                        matches anything and a leading `!` leaves a value out. Left out, every webhook
+                        goes there.
+        FilterChanges:
+            type: object
+            description: Only the filter settings to change. Each one left out keeps its value.
+            properties:
+                filter_on:
+                    type: [string, 'null']
+                    enum: [body, header, null]
+                filter_field:
+                    type: [string, 'null']
+                    maxLength: 200
+                filter_values:
+                    type: [string, 'null']
+                    maxLength: 2000
+                    description: Values to match, or `null` to send every webhook.
+        Connection:
+            type: object
+            description: A source sending to a destination.
+            required: [source_id, destination_id, filter_on, filter_field, filter_values]
+            properties:
+                source_id:
+                    type: integer
+                    format: int64
+                destination_id:
+                    type: integer
+                    format: int64
+                filter_on:
+                    type: [string, 'null']
+                    enum: [body, header, null]
+                filter_field:
+                    type: [string, 'null']
+                filter_values:
+                    type: [string, 'null']
+            additionalProperties: false
+        Disconnected:
+            type: object
+            required: [source_id, destination_id, dropped, stopped, message]
+            properties:
+                source_id:
+                    type: integer
+                    format: int64
+                destination_id:
+                    type: integer
+                    format: int64
+                dropped:
+                    type: integer
+                    description: Webhooks from this source still waiting for their first try there, which won't be sent.
+                stopped:
+                    type: integer
+                    description: Webhooks from this source being retried there, which stop and count as failed.
+                message:
+                    type: string
+            additionalProperties: false
+        DeletedSource:
+            type: object
+            required: [deleted, message]
+            properties:
+                deleted:
+                    type: object
+                    required: [source, webhooks, disconnected_destination_ids]
+                    properties:
+                        source:
+                            $ref: '#/components/schemas/SourceName'
+                        webhooks:
+                            type: integer
+                            description: Webhooks deleted with it, with their deliveries.
+                        disconnected_destination_ids:
+                            type: array
+                            description: The destinations it sent to. They stay.
+                            items:
+                                type: integer
+                                format: int64
+                    additionalProperties: false
+                message:
+                    type: string
+            additionalProperties: false
+        Destination:
+            type: object
+            description: An app webhooks are sent to. Any number of sources can send to it.
+            required:
+                - id
+                - url
+                - rate_limit
+                - rate_limit_per
+                - down_since
+                - last_delivered_at
+                - sources
+                - created_at
+                - updated_at
+            properties:
+                id:
+                    type: integer
+                    format: int64
+                url:
+                    type: string
+                    description: Where it sends, without credentials or a query string.
+                rate_limit:
+                    type: [integer, 'null']
+                    description: The most webhooks sent per `rate_limit_per`, from every source together, or `null` for no limit.
+                rate_limit_per:
+                    type: [string, 'null']
+                    enum: [second, minute, null]
+                down_since:
+                    type: [string, 'null']
+                    format: date-time
+                    description: When it stopped accepting webhooks, while it's down.
+                last_delivered_at:
+                    type: [string, 'null']
+                    format: date-time
+                sources:
+                    type: array
+                    description: The sources sending here, each with its filter.
+                    items:
+                        $ref: '#/components/schemas/SendingSource'
+                created_at:
+                    type: string
+                    format: date-time
+                updated_at:
+                    type: string
+                    format: date-time
+            additionalProperties: false
+        SendingSource:
+            type: object
+            required: [id, name, filter_on, filter_field, filter_values]
+            properties:
+                id:
+                    type: integer
+                    format: int64
+                name:
+                    type: string
+                filter_on:
+                    type: [string, 'null']
+                    enum: [body, header, null]
+                filter_field:
+                    type: [string, 'null']
+                filter_values:
+                    type: [string, 'null']
+            additionalProperties: false
+        DestinationInput:
+            type: object
+            required: [url]
+            properties:
+                url:
+                    type: string
+                    maxLength: 2048
+                    description: Your app's webhook endpoint, like `https://app.example.com/webhooks`.
+                rate_limit:
+                    type: [integer, 'null']
+                    minimum: 1
+                    maximum: 100000
+                    description: The most webhooks to send per `rate_limit_per`. Left out or `null`, no limit.
+                rate_limit_per:
+                    type: [string, 'null']
+                    enum: [second, minute, null]
+                    description: '`second` when left out.'
+        DestinationChanges:
+            type: object
+            description: Only the settings to change. Each one left out keeps its value.
+            properties:
+                url:
+                    type: string
+                    maxLength: 2048
+                rate_limit:
+                    type: [integer, 'null']
+                    minimum: 1
+                    maximum: 100000
+                    description: '`null` for no limit.'
+                rate_limit_per:
+                    type: [string, 'null']
+                    enum: [second, minute, null]
+        DeletedDestination:
+            type: object
+            required: [deleted, message]
+            properties:
+                deleted:
+                    type: object
+                    required: [destination, deliveries]
+                    properties:
+                        destination:
+                            type: object
+                            required: [id, url]
+                            properties:
+                                id:
+                                    type: integer
+                                    format: int64
+                                url:
+                                    type: string
+                            additionalProperties: false
+                        deliveries:
+                            type: integer
+                            description: Deliveries to it deleted with it. The webhooks stay.
+                    additionalProperties: false
+                message:
                     type: string
             additionalProperties: false
         WebhookStatus:
