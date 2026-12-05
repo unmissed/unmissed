@@ -17,6 +17,10 @@ To cut a release:
 
 A version with a suffix, like `unmissed-cli-v0.2.0-beta.1`, is published as a prerelease and skips Homebrew.
 
+Wait for one release to finish before you tag the next, so an older run can't overwrite a newer formula.
+
+The install script is downloaded from the release marked latest, so that must always be a CLI release. Create any other release in this repo with "Set as the latest release" unticked, or `gh release create --latest=false`.
+
 ## Changing the release setup
 
 The settings live in `dist-workspace.toml`. The workflow in `.github/workflows/unmissed-cli-release.yml` is generated from them, so don't edit it by hand. After changing the settings, regenerate it with the dist version named in `cargo-dist-version`:

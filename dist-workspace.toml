@@ -11,17 +11,21 @@ targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-
 tap = "unmissed/homebrew-tap"
 formula = "unmissed"
 publish-jobs = ["homebrew"]
+# The shell installer puts the binary here, not in ~/.cargo/bin.
+install-path = "~/.local/bin"
+# Release assets are the CLI only. The repo source would bring the server with it.
+source-tarball = false
 # Only tags like unmissed-cli-v0.1.0 start a release, so server tags never do.
 tag-namespace = "unmissed-cli"
 # Build jobs get a read-only token and sign what they build.
 github-attestations = true
 
 [dist.github-custom-runners]
-global = "blacksmith-2vcpu-ubuntu-2404"
-x86_64-unknown-linux-musl = { runner = "blacksmith-4vcpu-ubuntu-2404", host = "x86_64-unknown-linux-gnu" }
-aarch64-unknown-linux-musl = { runner = "blacksmith-4vcpu-ubuntu-2404-arm", host = "aarch64-unknown-linux-gnu" }
-aarch64-apple-darwin = { runner = "blacksmith-6vcpu-macos-15", host = "aarch64-apple-darwin" }
-x86_64-apple-darwin = { runner = "blacksmith-6vcpu-macos-15", host = "aarch64-apple-darwin" }
+global = "ubuntu-24.04"
+x86_64-unknown-linux-musl = { runner = "ubuntu-24.04", host = "x86_64-unknown-linux-gnu" }
+aarch64-unknown-linux-musl = { runner = "ubuntu-24.04-arm", host = "aarch64-unknown-linux-gnu" }
+aarch64-apple-darwin = "macos-15"
+x86_64-apple-darwin = "macos-15-intel"
 
 # Latest release of each action, pinned to its commit.
 [dist.github-action-commits]
