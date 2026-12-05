@@ -1,8 +1,11 @@
 use laravel::db;
 use laravel::model::{create, update};
+use laravel::prelude::*;
+use serde::Serialize;
 
+use crate::actions::actor::Actor;
 use crate::actions::{dedupe, filters, metrics, signatures};
-use crate::models::{Connection, Delivery, DeliveryStatus, Source, Webhook};
+use crate::models::{Connection, Delivery, DeliveryAttempt, DeliveryStatus, Destination, Source, TeamPolicy, Webhook};
 
 /// What a secret header's value is saved as, so a team member can't read the secret from a webhook.
 pub const HIDDEN: &str = "hidden";
@@ -112,18 +115,32 @@ pub async fn receive(
     Ok(webhook)
 }
 
-/// Where resending to all goes: the destinations it already went to, or else those whose filter matches...
-/// Only destinations the source still sends to count.
+/// Where resending goes when no destination is picked. A webhook sent before goes to the
+/// destinations that didn't get it, or, when every one did, to all of them again. One never sent
+/// goes to those whose filter matches. Only destinations the source still sends to count.
 pub async fn resend_targets(webhook: &Webhook, connections: &[Connection]) -> laravel::Result<Vec<i64>> {
-    let sent_to: Vec<i64> = Delivery::query()
+    let latest = Delivery::query()
         .filter(Delivery::webhook_id.eq(webhook.id))
-        .pluck(Delivery::destination_id)
+        .order_by(Delivery::destination_id)
+        .order_by(Delivery::id.desc())
+        .get()
         .await?;
+    let mut latest: Vec<&Delivery> = latest.iter().collect();
+    latest.dedup_by_key(|delivery| delivery.destination_id);
 
-    if !sent_to.is_empty() {
+    if !latest.is_empty() {
+        let unfinished = latest
+            .iter()
+            .any(|delivery| delivery.status != DeliveryStatus::Delivered);
+
         return Ok(connections
             .iter()
-            .filter(|connection| sent_to.contains(&connection.destination_id))
+            .filter(|connection| {
+                latest.iter().any(|delivery| {
+                    delivery.destination_id == connection.destination_id
+                        && (!unfinished || delivery.status != DeliveryStatus::Delivered)
+                })
+            })
             .map(|connection| connection.destination_id)
             .collect());
     }
@@ -201,4 +218,93 @@ pub async fn resend(webhook: &Webhook, destination_ids: &[i64]) -> laravel::Resu
         Ok(true)
     })
     .await
+}
+
+/// A destination the webhook's source sends to now, and whether its filter lets this webhook through.
+#[derive(Debug, Serialize)]
+pub struct DestinationForWebhook {
+    #[serde(flatten)]
+    pub destination: Destination,
+    pub matches: bool,
+}
+
+/// One destination's delivery, newest attempt first.
+#[derive(Debug, Serialize)]
+pub struct DeliveryWithAttempts {
+    #[serde(flatten)]
+    pub delivery: Delivery,
+    /// Where it went. A delivery can be to a destination the source no longer sends to.
+    pub url: Option<String>,
+    pub attempts: Vec<DeliveryAttempt>,
+}
+
+/// Everything about one webhook: where it can go, and every delivery and its attempts.
+#[derive(Debug)]
+pub struct Details {
+    pub webhook: Webhook,
+    pub source: Source,
+    pub destinations: Vec<DestinationForWebhook>,
+    pub deliveries: Vec<DeliveryWithAttempts>,
+}
+
+/// One webhook, with every destination's deliveries and responses. Everyone on the team can look.
+pub async fn show(actor: &Actor, webhook: Webhook) -> laravel::Result<Details> {
+    actor.authorize(TeamPolicy::view, ()).await?;
+
+    let source = Source::find_or_fail(webhook.source_id).await?;
+    let connected = source.connected().await?;
+
+    let deliveries = Delivery::query()
+        .filter(Delivery::webhook_id.eq(webhook.id))
+        .order_by(Delivery::destination_id)
+        .order_by(Delivery::id.desc())
+        .get()
+        .await?;
+    let delivered_to: Vec<i64> = deliveries.iter().map(|delivery| delivery.destination_id).collect();
+    let addresses = Destination::query()
+        .filter(Destination::id.is_in(&delivered_to))
+        .get()
+        .await?;
+
+    let mut attempts = DeliveryAttempt::query()
+        .filter(DeliveryAttempt::delivery_id.is_in(deliveries.keys()))
+        .order_by(DeliveryAttempt::id.desc())
+        .get()
+        .await?;
+
+    let deliveries = deliveries
+        .into_iter()
+        .map(|delivery| {
+            let (mine, rest) = attempts
+                .drain(..)
+                .partition(|attempt| attempt.delivery_id == delivery.id);
+            attempts = rest;
+
+            DeliveryWithAttempts {
+                url: addresses
+                    .iter()
+                    .find(|destination| destination.id == delivery.destination_id)
+                    .map(|destination| destination.url.clone()),
+                delivery,
+                attempts: mine,
+            }
+        })
+        .collect();
+
+    let headers = webhook.header_pairs();
+    let event = filters::Event::new(&headers, &webhook.body);
+    let destinations = connected
+        .into_iter()
+        .map(|(connection, destination)| DestinationForWebhook {
+            matches: filters::matches(&connection, &event),
+            destination,
+        })
+        .collect();
+
+    Ok(Details {
+        webhook,
+        source,
+        destinations,
+        deliveries,
+    })
 }

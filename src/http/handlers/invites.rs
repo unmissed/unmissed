@@ -1,4 +1,3 @@
-use laravel::auth::Authenticated;
 use laravel::db;
 use laravel::inertia;
 use laravel::mail::{self, Message};
@@ -8,6 +7,7 @@ use laravel::validation::invalid;
 use serde_json::json;
 
 use crate::actions;
+use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
 use crate::http::handlers::{joins, team};
 use crate::models::{AuditAction, Invite, Role, TeamPolicy, User};
@@ -26,10 +26,7 @@ pub struct InviteForm {
     pub role: Option<Role>,
 }
 
-pub async fn store(
-    Authenticated(me): Authenticated<User>,
-    Valid(form): Valid<InviteForm>,
-) -> laravel::Result<Redirect> {
+pub async fn store(me: Actor, Valid(form): Valid<InviteForm>) -> laravel::Result<Redirect> {
     let token = Invite::new_token();
 
     // Under the team lock, so two invites to one address can't both survive with different roles,
@@ -97,7 +94,7 @@ pub async fn store(
     Ok(redirect!(team::index))
 }
 
-pub async fn destroy(Authenticated(me): Authenticated<User>, invite: Invite) -> laravel::Result<Redirect> {
+pub async fn destroy(me: Actor, invite: Invite) -> laravel::Result<Redirect> {
     me.authorize(TeamPolicy::manage, ()).await?;
 
     db::transaction(async |_| {

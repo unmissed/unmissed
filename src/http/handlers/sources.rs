@@ -11,11 +11,13 @@ pub mod connections;
 pub mod destinations;
 pub mod replays;
 
+use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
+pub use crate::actions::search::EventStatus;
+use crate::actions::search::{self, Filters, Moment};
 use crate::http::handlers::ingest;
 use crate::models::{
-    AuditAction, Connection, DedupeBy, DeliveryStatus, Destination, FilterOn, Role, Secret, SignatureScheme, Source,
-    TeamPolicy, User,
+    AuditAction, Connection, DedupeBy, Destination, FilterOn, Role, Secret, SignatureScheme, Source, TeamPolicy, User,
 };
 
 #[laravel::input(fills = Source)]
@@ -134,18 +136,6 @@ pub struct EventFilters {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
-#[serde(rename_all = "snake_case")]
-pub enum EventStatus {
-    Failed,
-    Retrying,
-    Pending,
-    Delivered,
-    Rejected,
-    Duplicate,
-    Skipped,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
 pub enum Since {
     #[serde(rename = "1h")]
     Hour,
@@ -158,25 +148,31 @@ pub enum Since {
 }
 
 impl Since {
-    fn timestamp(self) -> Timestamp {
-        let hours = match self {
-            Since::Hour => 1,
-            Since::Day => 24,
-            Since::Week => 24 * 7,
-            Since::Month => 24 * 30,
+    fn moment(self) -> Moment {
+        let (label, minutes) = match self {
+            Since::Hour => ("1h", 60),
+            Since::Day => ("24h", 24 * 60),
+            Since::Week => ("7d", 7 * 24 * 60),
+            Since::Month => ("30d", 30 * 24 * 60),
         };
 
-        laravel::now().timestamp().minus(hours.hours())
+        Moment::Ago {
+            label: label.to_owned(),
+            minutes,
+        }
     }
 }
 
 impl EventFilters {
-    fn any(&self) -> bool {
-        self.status.is_some() || self.search().is_some() || self.since.is_some()
-    }
-
-    fn search(&self) -> Option<&str> {
-        self.q.as_deref().map(str::trim).filter(|q| !q.is_empty())
+    /// The same filters for the actions, on one source.
+    pub fn on(&self, source: &Source) -> Filters {
+        Filters {
+            source_id: Some(source.id),
+            status: self.status,
+            q: self.q.clone(),
+            since: self.since.map(Since::moment),
+            ..Filters::default()
+        }
     }
 }
 
@@ -313,25 +309,6 @@ impl SourceStats {
     }
 }
 
-#[derive(Serialize, db::FromRow)]
-struct EventRow {
-    id: i64,
-    method: String,
-    event_type: Option<String>,
-    size: i64,
-    content_type: Option<String>,
-    created_at: Timestamp,
-    rejection: Option<String>,
-    duplicate_of: Option<i64>,
-    status: Option<DeliveryStatus>,
-    destinations_count: i64,
-    delivered_count: i64,
-    /// The tries the hardest-to-reach destination needed, rather than a sum across destinations.
-    most_attempts: Option<i64>,
-    next_attempt_at: Option<Timestamp>,
-    last_status_code: Option<i32>,
-}
-
 const EVENTS_PER_PAGE: i64 = 50;
 
 /// Every source's counts in one query, however many sources there are.
@@ -400,7 +377,7 @@ fn receiving_url(me: &User, source: &Source) -> laravel::Result<Option<String>> 
 }
 
 #[laravel::auth::page(home)]
-pub async fn index(Authenticated(me): Authenticated<User>) -> laravel::Result<Page> {
+pub async fn index(me: Actor) -> laravel::Result<Page> {
     let sources = Source::query().order_by(Source::name).get().await?;
     let connections = Connection::query().order_by(Connection::destination_id).get().await?;
     let destinations = Destination::query().order_by(Destination::id).get().await?;
@@ -432,16 +409,13 @@ pub async fn index(Authenticated(me): Authenticated<User>) -> laravel::Result<Pa
     Ok(inertia::render("Sources/Index", props! { sources }))
 }
 
-pub async fn create(Authenticated(me): Authenticated<User>) -> laravel::Result<Page> {
+pub async fn create(me: Actor) -> laravel::Result<Page> {
     me.authorize(TeamPolicy::manage, ()).await?;
 
     Ok(inertia::render("Sources/Create", props! {}))
 }
 
-pub async fn store(
-    Authenticated(me): Authenticated<User>,
-    Valid(form): Valid<SourceForm>,
-) -> laravel::Result<Redirect> {
+pub async fn store(me: Actor, Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> {
     form.check_name(None).await?;
     form.check_secret(None)?;
     let signing_secret = form.sealed_secret(None)?;
@@ -487,96 +461,28 @@ pub async fn store(
     Ok(redirect!(show, &source))
 }
 
-/// The source's webhooks that match the filters, newest first...
-async fn events(
-    source_id: i64,
-    filters: &EventFilters,
-    before: i64,
-    limit: i64,
-    replaying: bool,
-) -> laravel::Result<Vec<EventRow>> {
-    let status = filters.status;
-    let search = filters.search();
-    let pattern = search.map(|q| format!("%{}%", q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")));
-    let id = search.and_then(|q| q.trim_start_matches('#').parse::<i64>().ok());
-    let since = filters.since.map(Since::timestamp);
-
-    // The worst outcome across destinations leads, so one failing destination is never hidden...
-    let events = db::query!(
-        "SELECT * FROM (
-             SELECT w.id, w.method, w.event_type, w.size, w.content_type, w.created_at, w.rejection, w.duplicate_of,
-                    d.status, d.destinations_count, d.delivered_count, d.most_attempts,
-                    d.next_attempt_at, d.last_status_code,
-                    CASE WHEN d.status IS NOT NULL THEN d.status
-                         WHEN w.rejection IS NOT NULL THEN 'rejected'
-                         WHEN w.duplicate_of IS NOT NULL THEN 'duplicate'
-                         ELSE 'skipped' END AS outcome
-             FROM webhooks w
-             CROSS JOIN LATERAL (
-                 SELECT (array_agg(status ORDER BY CASE status WHEN 'failed' THEN 0 WHEN 'retrying' THEN 1 WHEN 'pending' THEN 2 ELSE 3 END))[1] AS status,
-                        COUNT(*) AS destinations_count,
-                        COUNT(*) FILTER (WHERE status = 'delivered') AS delivered_count,
-                        MAX(attempts_count)::bigint AS most_attempts,
-                        MIN(next_attempt_at) FILTER (WHERE status = 'retrying') AS next_attempt_at,
-                        (array_agg(last_status_code ORDER BY CASE status WHEN 'failed' THEN 0 WHEN 'retrying' THEN 1 WHEN 'pending' THEN 2 ELSE 3 END))[1] AS last_status_code
-                 FROM (
-                     SELECT DISTINCT ON (destination_id) *
-                     FROM deliveries WHERE webhook_id = w.id
-                     ORDER BY destination_id, id DESC
-                 ) latest
-             ) d
-             WHERE w.source_id = {source_id} AND w.id < {before}
-               AND ({since}::timestamp IS NULL OR w.created_at >= {since})
-               AND ({pattern}::text IS NULL
-                    OR w.id = {id}
-                    OR position(convert_to({search}, 'UTF8') in w.body) > 0
-                    OR encode(w.body, 'escape') ILIKE {pattern}
-                    OR w.headers::text ILIKE {pattern})
-         ) events
-         WHERE ({status}::text IS NULL OR outcome = {status})
-           AND (NOT {replaying} OR {status}::text IS NOT NULL OR outcome NOT IN ('rejected', 'duplicate'))
-         ORDER BY id DESC
-         LIMIT {limit}"
-    )
-    .select_as::<EventRow>()
-    .await?;
-
-    Ok(events)
-}
-
-pub async fn show(
-    Authenticated(me): Authenticated<User>,
-    source: Source,
-    Query(filters): Query<EventFilters>,
-) -> laravel::Result<Page> {
-    let before = filters.before.unwrap_or(i64::MAX);
-    let mut events = events(source.id, &filters, before, EVENTS_PER_PAGE + 1, false).await?;
-
-    let older = if events.len() as i64 > EVENTS_PER_PAGE {
-        events.truncate(EVENTS_PER_PAGE as usize);
-        events.last().map(|event| event.id)
-    } else {
-        None
-    };
+pub async fn show(me: Actor, source: Source, Query(filters): Query<EventFilters>) -> laravel::Result<Page> {
+    let page = search::list(&me, &filters.on(&source), filters.before, EVENTS_PER_PAGE).await?;
+    let events = page.webhooks;
+    let older = page.next_before;
 
     let receiving_url = receiving_url(&me, &source)?;
     let destinations = connected_destinations(&source).await?;
     let paged = filters.before.is_some();
-    let filtered = filters.any();
+    let matching_filters = filters.on(&source);
+    let filtered = matching_filters.any();
     let signatures_unchecked = source.signatures_unchecked();
-    let source_id = source.id;
-    let matching_filters = filters.clone();
 
     Ok(inertia::render(
         "Sources/Show",
         props! {
             source, receiving_url, destinations, events, older, paged, filtered, filters, signatures_unchecked,
-            matching => inertia::defer(async move || replays::matching(source_id, &matching_filters).await),
+            matching => inertia::defer(async move || replays::matching(&me, &matching_filters).await),
         },
     ))
 }
 
-pub async fn edit(Authenticated(me): Authenticated<User>, source: Source) -> laravel::Result<Page> {
+pub async fn edit(me: Actor, source: Source) -> laravel::Result<Page> {
     me.authorize(TeamPolicy::manage, ()).await?;
 
     let receiving_url = route!(ingest::store, &source)?;
@@ -606,11 +512,7 @@ pub async fn edit(Authenticated(me): Authenticated<User>, source: Source) -> lar
     ))
 }
 
-pub async fn update(
-    Authenticated(me): Authenticated<User>,
-    source: Source,
-    Valid(form): Valid<SourceForm>,
-) -> laravel::Result<Redirect> {
+pub async fn update(me: Actor, source: Source, Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> {
     form.check_name(Some(source.id)).await?;
     form.check_secret(Some(&source))?;
     let toast = match form.awaits_secret() {
@@ -662,7 +564,7 @@ pub async fn update(
     Ok(redirect!(show, &source))
 }
 
-pub async fn destroy(Authenticated(me): Authenticated<User>, source: Source) -> laravel::Result<Redirect> {
+pub async fn destroy(me: Actor, source: Source) -> laravel::Result<Redirect> {
     me.authorize(TeamPolicy::manage, ()).await?;
 
     // Its destinations stay, with their history, for other sources or to connect again.

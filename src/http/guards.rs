@@ -3,10 +3,10 @@ use laravel::container::singleton;
 use laravel::model::update;
 use laravel::prelude::*;
 
-use crate::actions::audit;
-use crate::models::{ApiToken, AuditVia, User};
+use crate::actions::actor::{self, Via};
+use crate::models::{ApiToken, User};
 
-/// Signs in the `unmissed` CLI with a token from the CLI page...
+/// Signs in the `unmissed` CLI, and agents, with a token from the CLI page...
 #[singleton]
 pub struct ApiTokens;
 
@@ -26,7 +26,10 @@ impl RequestGuard for ApiTokens {
             last_used_at: Some(laravel::now().timestamp())
         })
         .await?;
-        audit::acting_via(AuditVia::ApiToken, Some(api_token.id), &api_token.name);
+        actor::acting_via(Via::ApiToken {
+            id: api_token.id,
+            name: api_token.name.clone(),
+        });
 
         User::find(api_token.user_id).await
     }

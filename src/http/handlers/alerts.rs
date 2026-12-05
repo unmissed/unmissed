@@ -9,8 +9,9 @@ pub mod pings;
 use serde_json::json;
 
 use crate::actions;
+use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
-use crate::models::{Alert, AlertKind, AuditAction, TeamPolicy, User};
+use crate::models::{Alert, AlertKind, AuditAction, TeamPolicy};
 
 #[laravel::input(fills = Alert)]
 #[validate(authorize(TeamPolicy::manage))]
@@ -45,7 +46,7 @@ impl AlertForm {
 }
 
 /// Admins only, since a webhook alert's URL can be a secret.
-pub async fn index(Authenticated(me): Authenticated<User>) -> laravel::Result<Page> {
+pub async fn index(me: Actor) -> laravel::Result<Page> {
     me.authorize(TeamPolicy::manage, ()).await?;
 
     let alerts = Alert::query().order_by(Alert::id).get().await?;
@@ -55,7 +56,7 @@ pub async fn index(Authenticated(me): Authenticated<User>) -> laravel::Result<Pa
     Ok(inertia::render("Alerts/Index", props! { alerts, outages, email_ready }))
 }
 
-pub async fn store(Authenticated(me): Authenticated<User>, Valid(form): Valid<AlertForm>) -> laravel::Result<Redirect> {
+pub async fn store(me: Actor, Valid(form): Valid<AlertForm>) -> laravel::Result<Redirect> {
     let form = form.checked()?;
 
     let alert = db::transaction(async |_| {
@@ -81,7 +82,7 @@ pub async fn store(Authenticated(me): Authenticated<User>, Valid(form): Valid<Al
     Ok(redirect!(index))
 }
 
-pub async fn destroy(Authenticated(me): Authenticated<User>, alert: Alert) -> laravel::Result<Redirect> {
+pub async fn destroy(me: Actor, alert: Alert) -> laravel::Result<Redirect> {
     me.authorize(TeamPolicy::manage, ()).await?;
 
     db::transaction(async |_| {

@@ -4,8 +4,9 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
+use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
-use crate::models::{AuditAction, Connection, DeliveryStatus, Destination, Source, TeamPolicy, User};
+use crate::models::{AuditAction, Connection, DeliveryStatus, Destination, Source, TeamPolicy};
 
 const DELIVERIES_PER_PAGE: i64 = 50;
 
@@ -94,7 +95,7 @@ pub async fn show(destination: Destination, Query(page): Query<DeliveryPage>) ->
 }
 
 /// Deletes a destination no source sends to any more, with its history.
-pub async fn destroy(Authenticated(me): Authenticated<User>, destination: Destination) -> laravel::Result<Redirect> {
+pub async fn destroy(me: Actor, destination: Destination) -> laravel::Result<Redirect> {
     me.authorize(TeamPolicy::manage, ()).await?;
     let id = destination.id;
 

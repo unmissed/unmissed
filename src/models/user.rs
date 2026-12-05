@@ -86,6 +86,11 @@ impl TeamPolicy {
 
 #[policy]
 impl TeamPolicy {
+    /// Sources, webhooks and their deliveries. Every role can look.
+    pub fn view(_user: &User) -> Access {
+        Access::allow()
+    }
+
     /// Sources, destinations, alerts and the team itself.
     pub fn manage(user: &User) -> Access {
         if user.role == Role::Admin {

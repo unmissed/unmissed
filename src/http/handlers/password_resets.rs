@@ -7,6 +7,7 @@ use laravel::prelude::*;
 use laravel::validation::{InvalidInput, invalid};
 use serde_json::json;
 
+use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
 use crate::actions::{self, links};
 use crate::http::handlers::{password, sources};
@@ -112,7 +113,7 @@ pub async fn update(
             user => user?,
         };
         audit::record(
-            Some(&user),
+            Some(&Actor::session(user.clone())),
             Entry::new(AuditAction::PasswordChanged)
                 .on(user.id as i64, &user.email)
                 .details(json!({ "with": "reset_link" })),

@@ -7,9 +7,10 @@ use laravel::validation::invalid;
 use serde_json::json;
 
 use super::destinations::Filter;
+use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
 use crate::http::handlers::sources;
-use crate::models::{AuditAction, Connection, Destination, FilterOn, Source, TeamPolicy, User};
+use crate::models::{AuditAction, Connection, Destination, FilterOn, Source, TeamPolicy};
 
 #[laravel::input]
 #[validate(authorize(TeamPolicy::manage))]
@@ -32,11 +33,7 @@ pub struct ConnectionForm {
 
 /// Sends this source's webhooks to a destination another source already uses, sharing its address,
 /// rate limit and alerts.
-pub async fn store(
-    Authenticated(me): Authenticated<User>,
-    source: Source,
-    Valid(form): Valid<ConnectionForm>,
-) -> laravel::Result<Redirect> {
+pub async fn store(me: Actor, source: Source, Valid(form): Valid<ConnectionForm>) -> laravel::Result<Redirect> {
     let filter = Filter::new(form.filter_on, form.filter_field, form.filter_values)?;
 
     db::transaction(async |_| {

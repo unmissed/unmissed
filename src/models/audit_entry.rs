@@ -384,15 +384,26 @@ impl AuditEntry {
         if let Some(q) = self.details["filters"]["q"].as_str() {
             matching.push(format!("search “{q}”"));
         }
+        if let Some(destination) = self.details["filters"]["destination"].as_str() {
+            matching.push(format!("sent to {destination}"));
+        }
         if let Some(since) = self.details["filters"]["since"].as_str() {
-            let since = match since {
-                "1h" => "the last hour",
-                "24h" => "the last 24 hours",
-                "7d" => "the last 7 days",
-                "30d" => "the last 30 days",
-                other => other,
-            };
-            matching.push(format!("received in {since}"));
+            matching.push(match since {
+                "1h" => "received in the last hour".to_owned(),
+                "24h" => "received in the last 24 hours".to_owned(),
+                "7d" => "received in the last 7 days".to_owned(),
+                "30d" => "received in the last 30 days".to_owned(),
+                other => match span(other) {
+                    Some(span) => format!("received in the last {span}"),
+                    None => format!("received since {other}"),
+                },
+            });
+        }
+        if let Some(until) = self.details["filters"]["until"].as_str() {
+            match span(until) {
+                Some(span) => matching.push(format!("received more than {span} ago")),
+                None => matching.push(format!("received before {until}")),
+            }
         }
 
         matching
@@ -460,6 +471,20 @@ fn tidy(text: String) -> String {
         Some(text) => format!("{text}…"),
         None => text,
     }
+}
+
+/// A span like `90m` in words, like "90 minutes".
+fn span(text: &str) -> Option<String> {
+    let unit = text.chars().last()?;
+    let amount: u64 = text[..text.len() - unit.len_utf8()].parse().ok()?;
+    let unit = match unit {
+        'm' => "minute",
+        'h' => "hour",
+        'd' => "day",
+        _ => return None,
+    };
+
+    Some(plural(amount as usize, unit))
 }
 
 fn plural(count: usize, noun: &str) -> String {

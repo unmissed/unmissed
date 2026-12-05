@@ -51,10 +51,15 @@ pub fn configure() -> ApplicationBuilder {
         .with_errors(|errors, _| {
             errors.dont_flash(["signing_secret"]);
             errors.render(|error: &TooManyAttempts, request, status| {
+                let seconds = error.retry_after().as_millis().div_ceil(1_000).max(1);
+                if request.path().starts_with("/api/") {
+                    let message = format!("Too many requests. Wait {} and try again.", wait(seconds));
+                    return Some((status, Json(json!({ "message": message }))).into_response());
+                }
                 if request.expects_json() {
                     return None;
                 }
-                let message = too_many_attempts(request, error.retry_after().as_millis().div_ceil(1_000).max(1));
+                let message = too_many_attempts(request, seconds);
 
                 Some(
                     request
@@ -63,7 +68,8 @@ pub fn configure() -> ApplicationBuilder {
                             "Error",
                             props! { error => json!({ "status": status.as_u16(), "message": message }) },
                         )
-                        .with_status(status),
+                        .with_status(status)
+                        .into_response(),
                 )
             });
             errors.respond(plain_error_page);
@@ -89,13 +95,7 @@ pub fn configure() -> ApplicationBuilder {
 
 /// What a throttled page says, with the same wait as its `Retry-After` header.
 fn too_many_attempts(request: &Request, seconds: u128) -> String {
-    let minutes = seconds.div_ceil(60);
-    let wait = match seconds {
-        1 => "1 second".to_owned(),
-        2..60 => format!("{seconds} seconds"),
-        _ if minutes == 1 => "1 minute".to_owned(),
-        _ => format!("{minutes} minutes"),
-    };
+    let wait = wait(seconds);
 
     if request.route_is(invites::store) {
         format!("That's a lot of invites. Try again in {wait}.")
@@ -103,6 +103,17 @@ fn too_many_attempts(request: &Request, seconds: u128) -> String {
         format!("Too many tries. Wait {wait} and open your invite link again.")
     } else {
         format!("Too many tries. Try again in {wait}.")
+    }
+}
+
+/// How long to wait, as "1 second" or "3 minutes".
+fn wait(seconds: u128) -> String {
+    let minutes = seconds.div_ceil(60);
+    match seconds {
+        1 => "1 second".to_owned(),
+        2..60 => format!("{seconds} seconds"),
+        _ if minutes == 1 => "1 minute".to_owned(),
+        _ => format!("{minutes} minutes"),
     }
 }
 

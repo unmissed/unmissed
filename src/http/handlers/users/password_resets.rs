@@ -1,18 +1,15 @@
-use laravel::auth::{Authenticated, Passwords};
+use laravel::auth::Passwords;
 use laravel::inertia;
 use laravel::mail;
 use laravel::prelude::*;
 
 use crate::actions;
+use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
 use crate::http::handlers::{password_resets, team};
 use crate::models::{AuditAction, TeamPolicy, User};
 
-pub async fn store(
-    Authenticated(me): Authenticated<User>,
-    passwords: Passwords<User>,
-    user: User,
-) -> laravel::Result<Redirect> {
+pub async fn store(me: Actor, passwords: Passwords<User>, user: User) -> laravel::Result<Redirect> {
     me.authorize(TeamPolicy::manage, ()).await?;
 
     if user.id == me.id {

@@ -3,6 +3,7 @@ use laravel::inertia::{self, Page, props};
 use laravel::model::create;
 use laravel::prelude::*;
 
+use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
 use crate::models::{ApiToken, AuditAction, Source, TeamPolicy, User};
 
@@ -16,7 +17,7 @@ pub struct TokenForm {
     pub name: String,
 }
 
-pub async fn index(Authenticated(me): Authenticated<User>) -> laravel::Result<Page> {
+pub async fn index(me: Actor) -> laravel::Result<Page> {
     me.authorize(TeamPolicy::resend, ()).await?;
 
     page(&me).await
@@ -24,9 +25,17 @@ pub async fn index(Authenticated(me): Authenticated<User>) -> laravel::Result<Pa
 
 /// The new token is flashed to this one response: never stored in the session, and kept out of
 /// browser history, so Back can't bring it up again.
-pub async fn store(Authenticated(me): Authenticated<User>, Valid(form): Valid<TokenForm>) -> laravel::Result<Page> {
+pub async fn store(me: Actor, Valid(form): Valid<TokenForm>) -> laravel::Result<Page> {
     let token = ApiToken::new_token();
     db::transaction(async |_| {
+        // Takes turns with role changes, so a token made while its owner becomes a viewer can't
+        // outlive the change that revokes viewers' tokens.
+        User::lock_team().await?;
+        User::find_or_fail(me.id)
+            .await?
+            .authorize(TeamPolicy::resend, ())
+            .await?;
+
         let api_token = create!(ApiToken {
             user_id: me.id,
             name: &form.name,
@@ -57,7 +66,7 @@ async fn page(me: &User) -> laravel::Result<Page> {
     Ok(inertia::render("Tokens/Index", props! { tokens, source, server }))
 }
 
-pub async fn destroy(Authenticated(me): Authenticated<User>, token: ApiToken) -> laravel::Result<Redirect> {
+pub async fn destroy(me: Actor, token: ApiToken) -> laravel::Result<Redirect> {
     if token.user_id != me.id {
         laravel::abort!(404);
     }
