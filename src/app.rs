@@ -118,7 +118,9 @@ fn plain_error_page(response: Response, error: &laravel::Error, request: &Reques
     let (message, home) = if is_untrusted_host(error) {
         let url = laravel::config().app.url.trim_end_matches('/').to_owned();
         (
-            format!("Unmissed runs at {url}. Open it there, or set APP_URL to this address."),
+            format!(
+                "Unmissed runs at {url}. Open it there, or set APP_URL to this address. Already there? Have your proxy pass the Host header."
+            ),
             url,
         )
     } else {

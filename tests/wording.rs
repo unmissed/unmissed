@@ -170,7 +170,7 @@ async fn opening_unmissed_at_another_address_says_where_it_runs(app: Application
         .header("host", "127.0.0.1:8080")
         .await
         .assert_status(400)
-        .assert_see("Unmissed runs at http://localhost:8080. Open it there, or set APP_URL to this address.")
+        .assert_see("Unmissed runs at http://localhost:8080. Open it there, or set APP_URL to this address. Already there? Have your proxy pass the Host header.")
         .assert_see_html(r#"<a href="http://localhost:8080">"#)
         .assert_dont_see("Bad request");
 }
