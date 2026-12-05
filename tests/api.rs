@@ -607,8 +607,6 @@ async fn viewers_tokens_look_but_dont_resend(app: Application) -> laravel::Resul
 
 #[laravel::test]
 async fn the_api_is_rate_limited_per_person(app: Application) -> laravel::Result<()> {
-    // The bucket refills as time passes, so a slow run would earn back a request.
-    app.freeze_time();
     let user = User::factory().member().create().await?;
     let other = User::factory().member().create().await?;
     let token = token_for(&user).await?;
