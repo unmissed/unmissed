@@ -213,20 +213,23 @@ async fn refresh(params: &TokenParams) -> laravel::Result<Result<Tokens, TokenEr
 /// A used code or rotated-out refresh token came back, so someone may have copied it.
 /// Disconnecting the app stops both copies.
 async fn revoke_reused(grant: &OauthGrant) -> laravel::Result<()> {
-    if OauthGrant::query().filter(OauthGrant::id.eq(grant.id)).delete().await? == 0 {
-        return Ok(());
-    }
-    let owner = User::find(grant.user_id).await?;
+    db::transaction(async |_| {
+        if OauthGrant::query().filter(OauthGrant::id.eq(grant.id)).delete().await? == 0 {
+            return Ok(());
+        }
+        let owner = User::find(grant.user_id).await?;
 
-    audit::record(
-        None,
-        Entry::new(AuditAction::AppDisconnected)
-            .on(grant.id, &grant.client_name)
-            .details(json!({
-                "reason": "reused",
-                "owner": owner.map(|owner| owner.email),
-            })),
-    )
+        audit::record(
+            None,
+            Entry::new(AuditAction::AppDisconnected)
+                .on(grant.id, &grant.client_name)
+                .details(json!({
+                    "reason": "reused",
+                    "owner": owner.map(|owner| owner.email),
+                })),
+        )
+        .await
+    })
     .await
 }
 
