@@ -1,18 +1,19 @@
 use laravel::model::model;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::models::{Connection, Source};
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FilterOn {
     Body,
     Header,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RatePer {
     Second,

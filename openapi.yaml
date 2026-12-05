@@ -17,7 +17,7 @@ info:
         and resend through the API shows up in the audit log under the token's or app's name.
 
         Signing secrets are write-only: you can set, replace or remove one, and responses only say
-        whether one is set. Destination URLs come back without credentials or a query string.
+        whether one is set. Destination URLs come back as their host only, since the rest often holds a secret.
 
         Each person gets 120 API requests a minute. Past that, the API answers `429` with a
         `Retry-After` header saying how many seconds to wait.
@@ -769,7 +769,7 @@ paths:
                                 deleted:
                                     destination:
                                         id: 3
-                                        url: https://app.example.com/webhooks
+                                        url: 'https://app.example.com/…'
                                     deliveries: 40
                                 message: 'Deleted destination #3 and its 40 deliveries.'
                 '401':
@@ -1076,7 +1076,7 @@ paths:
                             example:
                                 failures:
                                     - destination_id: 3
-                                      url: https://app.example.com/webhooks
+                                      url: 'https://app.example.com/…'
                                       status_code: 500
                                       error: null
                                       count: 42
@@ -1971,7 +1971,7 @@ components:
                     format: int64
                 url:
                     type: string
-                    description: Where it sends, without credentials or a query string.
+                    description: Where it sends, as its host only, like `https://app.example.com/…`. The rest of an address often holds a secret.
                 filter_on:
                     type: [string, 'null']
                     enum: [body, header, null]
@@ -2097,7 +2097,7 @@ components:
                     format: int64
                 url:
                     type: string
-                    description: Where it sends, without credentials or a query string.
+                    description: Where it sends, as its host only, like `https://app.example.com/…`. The rest of an address often holds a secret.
                 rate_limit:
                     type: [integer, 'null']
                     description: The most webhooks sent per `rate_limit_per`, from every source together, or `null` for no limit.
@@ -2189,6 +2189,7 @@ components:
                                     format: int64
                                 url:
                                     type: string
+                                    description: Where it sent, as its host only.
                             additionalProperties: false
                         deliveries:
                             type: integer
@@ -2381,7 +2382,7 @@ components:
                     format: int64
                 url:
                     type: string
-                    description: Where it sends, without credentials or a query string.
+                    description: Where it sends, as its host only, like `https://app.example.com/…`. The rest of an address often holds a secret.
                 matches:
                     type: boolean
                     description: Whether the destination's filter takes this webhook.
@@ -2408,7 +2409,7 @@ components:
                     format: int64
                 url:
                     type: [string, 'null']
-                    description: Where it went, without credentials or a query string.
+                    description: Where it went, as its host only, like `https://app.example.com/…`. The rest of an address often holds a secret.
                 status:
                     type: string
                     enum: [pending, retrying, delivered, failed]
@@ -2480,7 +2481,7 @@ components:
                     format: int64
                 url:
                     type: string
-                    description: Where it sends, without credentials or a query string.
+                    description: Where it sends, as its host only, like `https://app.example.com/…`. The rest of an address often holds a secret.
                 status_code:
                     type: [integer, 'null']
                     description: The app's response status, or `null` when it couldn't be reached.

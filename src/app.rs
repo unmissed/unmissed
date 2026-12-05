@@ -44,6 +44,7 @@ pub fn configure() -> ApplicationBuilder {
                 .web(routes::web::routes)
                 .api(routes::api::routes)
                 .routes(routes::ingest::routes)
+                .routes(routes::mcp::routes)
                 .routes(routes::metrics::routes)
                 .routes(routes::oauth::routes)
                 .channels(routes::channels::routes)
@@ -53,7 +54,7 @@ pub fn configure() -> ApplicationBuilder {
             errors.dont_flash(["signing_secret"]);
             errors.render(|error: &TooManyAttempts, request, status| {
                 let seconds = error.retry_after().as_millis().div_ceil(1_000).max(1);
-                if request.path().starts_with("/api/") {
+                if request.path().starts_with("/api/") || request.path() == "/mcp" {
                     let message = format!("Too many requests. Wait {} and try again.", wait(seconds));
                     return Some((status, Json(json!({ "message": message }))).into_response());
                 }
@@ -108,7 +109,7 @@ fn too_many_attempts(request: &Request, seconds: u128) -> String {
 }
 
 /// How long to wait, as "1 second" or "3 minutes".
-fn wait(seconds: u128) -> String {
+pub(crate) fn wait(seconds: u128) -> String {
     let minutes = seconds.div_ceil(60);
     match seconds {
         1 => "1 second".to_owned(),

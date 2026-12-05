@@ -75,6 +75,7 @@ pub async fn record(actor: Option<&Actor>, entry: Entry) -> laravel::Result<()> 
         via: via,
         via_id: via_id,
         via_name: via_name,
+        over_mcp: actor.is_some_and(|actor| actor.over_mcp),
         action: entry.action,
         subject_id: entry.subject_id,
         subject_name: entry.subject_name,

@@ -4,11 +4,12 @@ use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::prelude::*;
 use laravel::str;
 use laravel::time::Timestamp;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::models::{Connection, Destination, FilterOn};
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SignatureScheme {
     Stripe,
@@ -46,7 +47,7 @@ impl SignatureScheme {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DedupeBy {
     Content,
@@ -125,6 +126,13 @@ impl Source {
 
     pub fn new_token() -> String {
         str::random(32)
+    }
+
+    /// The source with this name, ignoring case, since names are unique regardless of it.
+    pub async fn named(name: &str) -> laravel::Result<Option<Source>> {
+        db::query!("SELECT * FROM sources WHERE lower(name) = lower({name})")
+            .select_one_as::<Source>()
+            .await
     }
 
     /// Whether another source already has this name, ignoring case.

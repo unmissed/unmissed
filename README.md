@@ -67,6 +67,16 @@ curl -fsSL https://github.com/unmissed/unmissed/releases/latest/download/unmisse
 
 Then follow the CLI page in Unmissed. More in [cli/README.md](cli/README.md).
 
+## Let your agent find and resend webhooks
+
+Every install serves an MCP server at `/mcp`. Agents can find webhooks, see why deliveries failed, resend them, and set up sources and destinations, with your role's permissions. Add it to Claude Code:
+
+```sh
+claude mcp add --transport http unmissed https://unmissed.example.com/mcp
+```
+
+Claude Code opens Unmissed to sign in. Choose read-only access if the agent should only look. Changes an agent makes show in the audit log, marked as made over MCP.
+
 ## How it compares
 
 | | Unmissed | [Hookdeck Event Gateway](https://hookdeck.com) | [Svix](https://www.svix.com) | [Convoy](https://getconvoy.io) | [Hook0](https://www.hook0.com) |

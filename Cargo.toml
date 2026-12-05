@@ -17,6 +17,9 @@ hmac = "0.13"
 libc = "0.2"
 laravel-rust = { version = "0.2", features = ["database-postgres", "opentelemetry", "redis", "sqs"] }
 mimalloc = "0.1"
+# Pinned: rmcp follows the MCP spec closely and renames things between minor releases.
+rmcp = { version = "=3.12.1", default-features = false, features = ["server", "transport-streamable-http-server"] }
+schemars = { version = "1", features = ["derive"] }
 # The same versions Laravel uses, so the tracer provider's types match.
 opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = [

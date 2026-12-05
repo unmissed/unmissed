@@ -2,6 +2,7 @@
 //! destinations that didn't get it, so an app that already has it doesn't get it twice.
 
 use laravel::db;
+use laravel::rate_limit::{self, Limit};
 use laravel::validation::invalid;
 use serde::Serialize;
 use serde_json::json;
@@ -24,11 +25,13 @@ const WRITE_BATCH: usize = 5000;
 /// Sends one webhook again: to `destination_id` alone, or where [`webhooks::resend_targets`] says.
 /// Returns the destinations it was queued for, or `None` when there's nowhere to send it.
 pub async fn one(actor: &Actor, webhook: &Webhook, destination_id: Option<i64>) -> laravel::Result<Option<Vec<i64>>> {
-    actor.authorize(TeamPolicy::resend, ()).await?;
     // Forwarding a webhook that failed its signature check overrides the source's settings, and
-    // anyone who can see the receiving URL could have sent it.
+    // anyone who can see the receiving URL could have sent it. One check, so a read-only app is
+    // asked for full access only when that would let its person do it.
     if webhook.rejection.is_some() {
         actor.authorize(TeamPolicy::manage, ()).await?;
+    } else {
+        actor.authorize(TeamPolicy::resend, ()).await?;
     }
 
     let source = Source::find_or_fail(webhook.source_id).await?;
@@ -105,7 +108,14 @@ pub struct BulkResend {
 /// `before`, oldest first. With a destination picked, they go to that destination alone. A dry run
 /// only counts them.
 pub async fn bulk(actor: &Actor, filters: &Filters, before: Option<i64>, dry_run: bool) -> laravel::Result<BulkResend> {
-    actor.authorize(TeamPolicy::resend, ()).await?;
+    // Only admins forward webhooks that failed their signature check, as with a single resend.
+    if filters.status == Some(EventStatus::Rejected) {
+        actor.authorize(TeamPolicy::manage, ()).await?;
+    } else {
+        actor.authorize(TeamPolicy::resend, ()).await?;
+    }
+    // Each person's, whether through the API or an agent, so a broad filter can't be repeated quickly...
+    rate_limit::attempt(&format!("bulk-resends:{}", actor.id), Limit::per_minute(10)).await??;
     // An agent says what it's resending, so a request missing its filter can't resend everything.
     if actor.is_agent() && filters.status.is_none() {
         invalid!(status => "Choose a status, like failed, before resending webhooks.");
@@ -113,11 +123,6 @@ pub async fn bulk(actor: &Actor, filters: &Filters, before: Option<i64>, dry_run
     if !filters.any() {
         laravel::abort!(422, "Choose a filter before resending webhooks.");
     }
-    // Only admins forward webhooks that failed their signature check, as with a single resend.
-    if filters.status == Some(EventStatus::Rejected) {
-        actor.authorize(TeamPolicy::manage, ()).await?;
-    }
-
     let picking = Picking::Resending {
         admin: actor.role() == Role::Admin,
     };
@@ -145,7 +150,7 @@ pub async fn bulk(actor: &Actor, filters: &Filters, before: Option<i64>, dry_run
             capped,
             limit: MAX_BULK,
             next_before,
-            message: dry_run_message(matched, capped, to_one),
+            message: dry_run_message(matched, capped, to_one, filters.status == Some(EventStatus::Delivered)),
         });
     }
 
@@ -454,18 +459,31 @@ fn matched_words(matched: u64) -> String {
     }
 }
 
-fn dry_run_message(matched: u64, capped: bool, to_one: bool) -> String {
+/// `delivered` says the webhooks were picked as delivered, so a resend sends them everywhere again.
+fn dry_run_message(matched: u64, capped: bool, to_one: bool, delivered: bool) -> String {
     match (matched, capped) {
         (0, _) => "Nothing matches these filters.".to_owned(),
         (1, _) if to_one => "1 webhook matches. A resend sends it to this destination.".to_owned(),
+        (1, _) if delivered => {
+            "1 webhook matches. It was already delivered, so a resend sends it to every destination again.".to_owned()
+        }
         (1, _) => "1 webhook matches. A resend sends it to the destinations that didn't get it.".to_owned(),
         (_, false) if to_one => format!(
             "{} match. A resend sends each to this destination.",
             webhooks_count(matched)
         ),
+        (_, false) if delivered => format!(
+            "{} match. They were already delivered, so a resend sends each to every destination again.",
+            webhooks_count(matched)
+        ),
         (_, false) => format!(
             "{} match. A resend sends each to the destinations that didn't get it.",
             webhooks_count(matched)
+        ),
+        (_, true) if delivered && !to_one => format!(
+            "Matched {}. A resend sends the newest {} to every destination again.",
+            matched_words(matched),
+            thousands(MAX_BULK as u64)
         ),
         (_, true) => format!(
             "Matched {}. A resend sends the newest {}.",

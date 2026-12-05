@@ -7,6 +7,7 @@ use laravel::time::ToSpan;
 fn cors() -> Cors {
     Cors {
         // Browser-based apps discover the server and trade codes for tokens from their own origin.
+        // Not `/mcp`, which only takes pages on the app's own address, against DNS rebinding.
         paths: vec!["api/*".to_owned(), "oauth/token".to_owned(), ".well-known/*".to_owned()],
         methods: Allowed::Any,
         origins: Allowed::Any,

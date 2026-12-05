@@ -210,7 +210,7 @@ async fn a_webhook_shows_a_short_body_and_hides_credentials(app: Application) ->
         )
         .assert_json_fragment(json!({
             "id": failing.id,
-            "url": "https://app.test/webhooks?…",
+            "url": "https://app.test/…",
             "matches": true,
         }))
         .assert_json_fragment(json!({
@@ -262,7 +262,7 @@ async fn failures_are_grouped_by_destination_and_response(app: Application) -> l
         .assert_json(json!({
             "failures": [{
                 "destination_id": failing.id,
-                "url": "https://app.test/webhooks?…",
+                "url": "https://app.test/…",
                 "status_code": 500,
                 "error": null,
                 "count": 3,
