@@ -6,12 +6,13 @@ use laravel::time::Timestamp;
 use laravel::validation::invalid;
 use serde::{Deserialize, Serialize};
 
+pub mod connections;
 pub mod destinations;
 pub mod replays;
 
 use crate::http::handlers::ingest;
 use crate::models::{
-    DedupeBy, DeliveryStatus, Destination, FilterOn, Secret, SignatureScheme, Source, TeamPolicy, User,
+    Connection, DedupeBy, DeliveryStatus, Destination, FilterOn, Secret, SignatureScheme, Source, TeamPolicy, User,
 };
 
 #[laravel::input(fills = Source)]
@@ -211,11 +212,62 @@ enum Health {
     Healthy,
 }
 
+/// A destination as one source sees it: its own settings, this source's filter, and who else
+/// sends there, since its address and rate limit apply to them too.
 #[derive(Serialize)]
-struct DestinationSummary {
+struct ConnectedDestination {
     #[serde(flatten)]
     destination: Destination,
+    filter_on: Option<FilterOn>,
+    filter_field: Option<String>,
+    filter_values: Option<String>,
     rate: Option<String>,
+    shared_with: Vec<String>,
+}
+
+/// Another source's destination, named by its sources too, since two can share a URL.
+#[derive(Serialize, db::FromRow)]
+struct DestinationChoice {
+    id: i64,
+    url: String,
+    #[db(json)]
+    sources: Vec<String>,
+}
+
+async fn connected_destinations(source: &Source) -> laravel::Result<Vec<ConnectedDestination>> {
+    let connected = source.connected().await?;
+    let ids: Vec<i64> = connected.iter().map(|(_, destination)| destination.id).collect();
+    let others = Connection::query()
+        .filter(Connection::destination_id.is_in(&ids))
+        .filter(Connection::source_id.ne(source.id))
+        .get()
+        .await?;
+    let other_ids: Vec<i64> = others.iter().map(|connection| connection.source_id).collect();
+    let other_sources = Source::query()
+        .filter(Source::id.is_in(&other_ids))
+        .order_by(Source::name)
+        .get()
+        .await?;
+
+    Ok(connected
+        .into_iter()
+        .map(|(connection, destination)| ConnectedDestination {
+            shared_with: other_sources
+                .iter()
+                .filter(|other| {
+                    others.iter().any(|connection| {
+                        connection.source_id == other.id && connection.destination_id == destination.id
+                    })
+                })
+                .map(|other| other.name.clone())
+                .collect(),
+            rate: destination.rate(),
+            filter_on: connection.filter_on,
+            filter_field: connection.filter_field,
+            filter_values: connection.filter_values,
+            destination,
+        })
+        .collect())
 }
 
 #[derive(db::FromRow)]
@@ -306,14 +358,15 @@ async fn source_stats() -> laravel::Result<Vec<SourceStats>> {
                AND NOT EXISTS (SELECT 1 FROM deliveries WHERE webhook_id = webhooks.id)
          ) rejected
          LEFT JOIN (
-             SELECT dst.source_id,
+             SELECT w.source_id,
                     COUNT(DISTINCT d.webhook_id) FILTER (WHERE dst.alerted_at IS NOT NULL) AS down_count,
                     COUNT(DISTINCT d.webhook_id) FILTER (WHERE d.status = 'retrying') AS retrying_count,
                     COUNT(DISTINCT d.webhook_id) FILTER (WHERE d.status = 'pending') AS sending_count
              FROM deliveries d
+             JOIN webhooks w ON w.id = d.webhook_id
              JOIN destinations dst ON dst.id = d.destination_id
              WHERE d.status IN ('pending', 'retrying')
-             GROUP BY dst.source_id
+             GROUP BY w.source_id
          ) waiting ON waiting.source_id = s.id
          LEFT JOIN (
              SELECT w.source_id, COUNT(DISTINCT w.id) AS gave_up_count
@@ -337,6 +390,7 @@ async fn source_stats() -> laravel::Result<Vec<SourceStats>> {
 #[laravel::auth::page(home)]
 pub async fn index() -> laravel::Result<Page> {
     let sources = Source::query().order_by(Source::name).get().await?;
+    let connections = Connection::query().order_by(Connection::destination_id).get().await?;
     let destinations = Destination::query().order_by(Destination::id).get().await?;
     let stats = source_stats().await?;
 
@@ -344,9 +398,11 @@ pub async fn index() -> laravel::Result<Page> {
         .into_iter()
         .map(|source| {
             let stats = stats.iter().find(|stats| stats.source_id == source.id);
-            let destinations = destinations
-                .iter()
-                .filter(|destination| destination.source_id == source.id);
+            let destinations = destinations.iter().filter(|destination| {
+                connections
+                    .iter()
+                    .any(|connection| connection.source_id == source.id && connection.destination_id == destination.id)
+            });
             let down = destinations.clone().any(|destination| destination.alerted_at.is_some());
 
             Ok(SourceSummary {
@@ -388,11 +444,7 @@ pub async fn store(Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> 
         })
         .await?;
 
-        create!(Destination {
-            source_id: source.id,
-            url: url.clone(),
-        })
-        .await?;
+        source.add_destination(&url).await?;
 
         Ok(source)
     })
@@ -481,15 +533,7 @@ pub async fn show(source: Source, Query(filters): Query<EventFilters>) -> larave
     };
 
     let receiving_url = route!(ingest::store, &source)?;
-    let destinations: Vec<_> = source
-        .destinations()
-        .await?
-        .into_iter()
-        .map(|destination| DestinationSummary {
-            rate: destination.rate(),
-            destination,
-        })
-        .collect();
+    let destinations = connected_destinations(&source).await?;
     let paged = filters.before.is_some();
     let filtered = filters.any();
     let signatures_unchecked = source.signatures_unchecked();
@@ -515,11 +559,23 @@ pub async fn edit(Authenticated(me): Authenticated<User>, source: Source) -> lar
         Secret::Readable(_) => (true, false),
         Secret::Unreadable => (false, true),
     };
-    let destinations = source.destinations().await?;
+    let destinations = connected_destinations(&source).await?;
+    let others = db::query!(
+        "SELECT d.id, d.url,
+                COALESCE(json_agg(s.name ORDER BY s.name) FILTER (WHERE s.id IS NOT NULL), '[]') AS sources
+         FROM destinations d
+         LEFT JOIN connections c ON c.destination_id = d.id
+         LEFT JOIN sources s ON s.id = c.source_id
+         WHERE NOT EXISTS (SELECT 1 FROM connections mine WHERE mine.destination_id = d.id AND mine.source_id = {source.id})
+         GROUP BY d.id
+         ORDER BY d.url, d.id"
+    )
+    .select_as::<DestinationChoice>()
+    .await?;
 
     Ok(inertia::render(
         "Sources/Edit",
-        props! { source, receiving_url, has_signing_secret, unreadable_secret, destinations },
+        props! { source, receiving_url, has_signing_secret, unreadable_secret, destinations, others },
     ))
 }
 
@@ -554,6 +610,7 @@ pub async fn update(mut source: Source, Valid(form): Valid<SourceForm>) -> larav
 pub async fn destroy(Authenticated(me): Authenticated<User>, source: Source) -> laravel::Result<Redirect> {
     me.authorize(TeamPolicy::manage, ()).await?;
 
+    // Its destinations stay, with their history, for other sources or to connect again.
     source.delete().await?;
 
     inertia::flash("toast", "Source deleted.")?;

@@ -8,7 +8,7 @@ use laravel::model::create;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::models::{Destination, FilterOn, RatePer, SignatureScheme, Source};
+use crate::models::{self, Destination, FilterOn, RatePer, SignatureScheme, Source};
 
 const API: &str = "https://api.hookdeck.com/2026-09-01";
 
@@ -467,14 +467,18 @@ pub async fn apply(plans: Vec<SourcePlan>) -> laravel::Result<Vec<(Source, Vec<S
                     Some((on, field, values)) => (Some(on), Some(field), Some(values)),
                     None => (None, None, None),
                 };
-                create!(Destination {
-                    source_id: source.id,
+                let saved = create!(Destination {
                     url: &destination.url,
+                    rate_limit: destination.rate_limit.map(|(rate, _)| rate),
+                    rate_limit_per: destination.rate_limit.map(|(_, per)| per),
+                })
+                .await?;
+                create!(models::Connection {
+                    source_id: source.id,
+                    destination_id: saved.id,
                     filter_on: filter_on,
                     filter_field: filter_field,
                     filter_values: filter_values,
-                    rate_limit: destination.rate_limit.map(|(rate, _)| rate),
-                    rate_limit_per: destination.rate_limit.map(|(_, per)| per),
                 })
                 .await?;
             }

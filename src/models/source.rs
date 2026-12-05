@@ -6,7 +6,7 @@ use laravel::str;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::models::{Destination, FilterOn};
+use crate::models::{Connection, Destination, FilterOn};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
@@ -135,12 +135,59 @@ impl Source {
         Ok(taken.is_some())
     }
 
-    pub async fn destinations(&self) -> laravel::Result<Vec<Destination>> {
-        Destination::query()
-            .filter(Destination::source_id.eq(self.id))
-            .order_by(Destination::id)
+    pub async fn connections(&self) -> laravel::Result<Vec<Connection>> {
+        Connection::query()
+            .filter(Connection::source_id.eq(self.id))
+            .order_by(Connection::destination_id)
             .get()
             .await
+    }
+
+    pub async fn destinations(&self) -> laravel::Result<Vec<Destination>> {
+        Ok(self
+            .connected()
+            .await?
+            .into_iter()
+            .map(|(_, destination)| destination)
+            .collect())
+    }
+
+    /// Each destination this source sends to, with the connection that holds its filter.
+    pub async fn connected(&self) -> laravel::Result<Vec<(Connection, Destination)>> {
+        let connections = self.connections().await?;
+        let ids: Vec<i64> = connections.iter().map(|connection| connection.destination_id).collect();
+        let mut destinations = Destination::query()
+            .filter(Destination::id.is_in(&ids))
+            .order_by(Destination::id)
+            .get()
+            .await?;
+
+        Ok(connections
+            .into_iter()
+            .filter_map(|connection| {
+                let index = destinations
+                    .iter()
+                    .position(|destination| destination.id == connection.destination_id)?;
+                Some((connection, destinations.remove(index)))
+            })
+            .collect())
+    }
+
+    /// Sends this source's webhooks to a new destination too.
+    pub async fn add_destination(&self, url: &str) -> laravel::Result<Destination> {
+        let destination = create!(Destination { url: url }).await?;
+        self.connect(&destination).await?;
+
+        Ok(destination)
+    }
+
+    /// Connects a destination, as one more place this source's webhooks go.
+    pub async fn connect(&self, destination: &Destination) -> laravel::Result<Connection> {
+        create!(Connection {
+            source_id: self.id,
+            destination_id: destination.id,
+        })
+        .await
     }
 }
 
@@ -157,11 +204,7 @@ impl SourceFactory {
 
     pub fn forwarding_to(self, url: &'static str) -> Self {
         self.after_creating(move |source| async move {
-            create!(Destination {
-                source_id: source.id,
-                url: url,
-            })
-            .await?;
+            source.add_destination(url).await?;
 
             Ok(())
         })

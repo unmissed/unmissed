@@ -15,9 +15,7 @@ async fn source() -> laravel::Result<(Source, Destination)> {
         .forwarding_to("https://app.test/webhooks")
         .create()
         .await?;
-    let destination = Destination::first_where(Destination::source_id.eq(source.id))
-        .await?
-        .expect("the source forwards somewhere");
+    let destination = source.destinations().await?.remove(0);
 
     Ok((source, destination))
 }
@@ -96,12 +94,12 @@ async fn members_cant_change_sources_or_destinations(app: Application) -> larave
         .form(destination_form)
         .await
         .assert_forbidden();
-    app.patch(format!("/destinations/{}", destination.id))
+    app.patch(format!("/sources/{}/destinations/{}", source.id, destination.id))
         .acting_as(&member)
         .form(destination_form)
         .await
         .assert_forbidden();
-    app.delete(format!("/destinations/{}", destination.id))
+    app.delete(format!("/sources/{}/destinations/{}", source.id, destination.id))
         .acting_as(&member)
         .await
         .assert_forbidden();

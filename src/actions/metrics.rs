@@ -104,10 +104,15 @@ struct SourceInfo {
 }
 
 #[derive(db::FromRow)]
-struct Backlog {
+struct DestinationInfo {
     destination_id: i64,
     source_id: i64,
     url: String,
+}
+
+#[derive(db::FromRow)]
+struct Backlog {
+    destination_id: i64,
     waiting: i64,
     oldest_seconds: i64,
     down: bool,
@@ -139,7 +144,7 @@ pub async fn render() -> laravel::Result<String> {
 
     let now = laravel::now().timestamp();
     let destinations = db::query!(
-        "SELECT dst.id AS destination_id, dst.source_id, dst.url,
+        "SELECT dst.id AS destination_id,
                 COUNT(d.destination_id) AS waiting,
                 COALESCE(EXTRACT(EPOCH FROM {now} - MIN(d.created_at)), 0)::bigint AS oldest_seconds,
                 dst.alerted_at IS NOT NULL AS down
@@ -149,6 +154,13 @@ pub async fn render() -> laravel::Result<String> {
          ORDER BY dst.id"
     )
     .select_as::<Backlog>()
+    .await?;
+    let connected = db::query!(
+        "SELECT c.destination_id, c.source_id, dst.url
+         FROM connections c JOIN destinations dst ON dst.id = c.destination_id
+         ORDER BY c.destination_id, c.source_id"
+    )
+    .select_as::<DestinationInfo>()
     .await?;
 
     let mut out = String::new();
@@ -168,9 +180,9 @@ pub async fn render() -> laravel::Result<String> {
         &mut out,
         "unmissed_destination_info",
         "gauge",
-        "Each destination's host and source.",
+        "Each destination's host, once for each source sending to it.",
     );
-    for destination in &destinations {
+    for destination in &connected {
         let _ = writeln!(
             out,
             "unmissed_destination_info{{destination_id=\"{}\",source_id=\"{}\",destination=\"{}\"}} 1",

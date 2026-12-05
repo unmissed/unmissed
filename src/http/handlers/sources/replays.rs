@@ -33,7 +33,7 @@ pub async fn store(
     }
     let admin = me.role == Role::Admin;
 
-    let destinations = source.destinations().await?;
+    let connections = source.connections().await?;
     let mut resent = 0;
 
     // Rejected and duplicate webhooks only go out in bulk when that status is picked on purpose...
@@ -51,7 +51,7 @@ pub async fn store(
         if webhook.rejection.is_some() && !admin {
             continue;
         }
-        let targets = actions::webhooks::resend_targets(&webhook, destinations.clone()).await?;
+        let targets = actions::webhooks::resend_targets(&webhook, &connections).await?;
 
         if !targets.is_empty() && actions::webhooks::resend(&webhook, &targets).await? {
             resent += 1;

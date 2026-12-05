@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
-use crate::models::{Destination, FilterOn, SignatureScheme};
+use crate::models::{Connection, FilterOn, SignatureScheme};
 
 const MAX_EVENT_TYPE_CHARS: usize = 80;
 /// Above this, a label isn't worth parsing the whole body on every request; header labels still work.
@@ -114,16 +114,16 @@ impl<'a> Event<'a> {
     }
 }
 
-pub fn matches(destination: &Destination, event: &Event) -> bool {
-    let Some(field) = destination.filter_field.as_deref().filter(|field| !field.is_empty()) else {
+pub fn matches(connection: &Connection, event: &Event) -> bool {
+    let Some(field) = connection.filter_field.as_deref().filter(|field| !field.is_empty()) else {
         return true;
     };
-    let on = destination.filter_on.unwrap_or(FilterOn::Body);
+    let on = connection.filter_on.unwrap_or(FilterOn::Body);
     let Some(value) = event.value(on, field) else {
         return false;
     };
 
-    let patterns = patterns(destination.filter_values.as_deref().unwrap_or_default());
+    let patterns = patterns(connection.filter_values.as_deref().unwrap_or_default());
     let (excluded, included): (Vec<&str>, Vec<&str>) = patterns.iter().partition(|pattern| pattern.starts_with('!'));
 
     let is_included = included.is_empty() || included.iter().any(|pattern| glob(pattern, &value));

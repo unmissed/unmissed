@@ -67,11 +67,7 @@ enum Outcome {
 async fn source(name: &str, urls: &[&str]) -> laravel::Result<Source> {
     let source = create!(Source::factory() { name: name }).await?;
     for url in urls {
-        create!(Destination {
-            source_id: source.id,
-            url: *url,
-        })
-        .await?;
+        source.add_destination(url).await?;
     }
 
     Ok(source)

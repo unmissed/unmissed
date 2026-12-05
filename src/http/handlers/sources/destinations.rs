@@ -6,7 +6,7 @@ use laravel::validation::invalid;
 
 use crate::actions::{deliveries, filters};
 use crate::http::handlers::sources;
-use crate::models::{Destination, FilterOn, RatePer, Source, TeamPolicy, User};
+use crate::models::{Connection, Destination, FilterOn, RatePer, Source, TeamPolicy, User};
 
 #[laravel::input(fills = Destination)]
 #[validate(authorize(TeamPolicy::manage))]
@@ -17,13 +17,16 @@ pub struct DestinationForm {
         max_length(2048).message("Keep this under :max characters.")
     )]
     pub url: String,
+    #[fill(skip)]
     #[validate(invalid = "Choose the body or a header.")]
     pub filter_on: Option<FilterOn>,
+    #[fill(skip)]
     #[validate(
         required_with(filter_values).message("Enter the field to match on, like type."),
         max_length(200).message("Keep this under :max characters.")
     )]
     pub filter_field: Option<String>,
+    #[fill(skip)]
     #[validate(max_length(2000).message("Keep this under :max characters."))]
     pub filter_values: Option<String>,
     #[validate(
@@ -34,36 +37,96 @@ pub struct DestinationForm {
     pub rate_limit: Option<i32>,
     #[validate(invalid = "Choose per second or per minute.")]
     pub rate_limit_per: Option<RatePer>,
+    /// The settings as the page showed them. Another source's page may have changed them since,
+    /// so a setting left as it was keeps its current value.
+    #[fill(skip)]
+    pub loaded_url: Option<String>,
+    #[fill(skip)]
+    pub loaded_rate_limit: Option<i32>,
+    #[fill(skip)]
+    pub loaded_rate_limit_per: Option<RatePer>,
 }
 
-impl DestinationForm {
-    /// Blank values mean the destination gets every webhook, whatever the field says...
-    fn normalized(mut self) -> laravel::Result<Self> {
-        self.rate_limit_per = self.rate_limit.map(|_| self.rate_limit_per.unwrap_or(RatePer::Second));
+/// Which of a source's webhooks a destination gets.
+pub struct Filter {
+    pub on: Option<FilterOn>,
+    pub field: Option<String>,
+    pub values: Option<String>,
+}
 
-        let Some(values) = self.filter_values.as_deref() else {
-            self.filter_on = None;
-            self.filter_field = None;
-            return Ok(self);
+impl Filter {
+    /// Blank values mean the destination gets every webhook, whatever the field says...
+    pub fn new(on: Option<FilterOn>, field: Option<String>, values: Option<String>) -> laravel::Result<Self> {
+        let Some(values) = values else {
+            return Ok(Self {
+                on: None,
+                field: None,
+                values: None,
+            });
         };
 
-        let patterns = filters::patterns(values);
+        let patterns = filters::patterns(&values);
         if patterns.is_empty() || patterns.contains(&"!") {
             invalid!(filter_values => "Enter values to match, like invoice.*, or clear them to send everything.");
         }
 
-        self.filter_on = Some(self.filter_on.unwrap_or(FilterOn::Body));
-
-        Ok(self)
+        Ok(Self {
+            on: Some(on.unwrap_or(FilterOn::Body)),
+            field,
+            values: Some(values),
+        })
     }
 }
 
-pub async fn store(source: Source, Valid(form): Valid<DestinationForm>) -> laravel::Result<Redirect> {
-    let form = form.normalized()?;
+impl DestinationForm {
+    fn normalized(mut self) -> laravel::Result<(Self, Filter)> {
+        self.rate_limit_per = per(self.rate_limit, self.rate_limit_per);
+        let filter = Filter::new(self.filter_on, self.filter_field.take(), self.filter_values.take())?;
 
-    create!(Destination {
-        source_id: source.id,
-        ..form
+        Ok((self, filter))
+    }
+
+    /// Keeps the saved value of any setting this page didn't change.
+    fn over(mut self, destination: &Destination) -> Self {
+        let Some(loaded_url) = self.loaded_url.as_deref() else {
+            return self;
+        };
+
+        if self.url == loaded_url {
+            self.url = destination.url.clone();
+        }
+        let loaded_rate = (
+            self.loaded_rate_limit,
+            per(self.loaded_rate_limit, self.loaded_rate_limit_per),
+        );
+        if (self.rate_limit, self.rate_limit_per) == loaded_rate {
+            self.rate_limit = destination.rate_limit;
+            self.rate_limit_per = destination.rate_limit_per;
+        }
+
+        self
+    }
+}
+
+fn per(limit: Option<i32>, per: Option<RatePer>) -> Option<RatePer> {
+    limit.map(|_| per.unwrap_or(RatePer::Second))
+}
+
+pub async fn store(source: Source, Valid(form): Valid<DestinationForm>) -> laravel::Result<Redirect> {
+    let (form, filter) = form.normalized()?;
+
+    db::transaction(async |_| {
+        let destination = create!(Destination { ..&form }).await?;
+        create!(Connection {
+            source_id: source.id,
+            destination_id: destination.id,
+            filter_on: filter.on,
+            filter_field: filter.field.clone(),
+            filter_values: filter.values.clone(),
+        })
+        .await?;
+
+        Ok(())
     })
     .await?;
 
@@ -72,13 +135,30 @@ pub async fn store(source: Source, Valid(form): Valid<DestinationForm>) -> larav
     Ok(redirect!(sources::edit, &source))
 }
 
-pub async fn update(mut destination: Destination, Valid(form): Valid<DestinationForm>) -> laravel::Result<Redirect> {
-    let form = form.normalized()?;
-    let moved = form.url != destination.url;
+/// Saves the destination's own settings, which apply to every source sending there, and this
+/// source's filter.
+pub async fn update(
+    source: Source,
+    destination: Destination,
+    Valid(form): Valid<DestinationForm>,
+) -> laravel::Result<Redirect> {
+    let (form, filter) = form.normalized()?;
 
     // One transaction, so a failed release doesn't save the new address and leave its held webhooks waiting.
     let released = db::transaction(async |_| {
-        update!(destination { ..form }).await?;
+        // Another source's page may be saving this destination too. Compare against what it saved.
+        let mut destination = locked(&destination).await?;
+        let mut connection = connection(&source, &destination).await?;
+        let form = form.over(&destination);
+        let moved = form.url != destination.url;
+
+        update!(destination { ..&form }).await?;
+        update!(connection {
+            filter_on: filter.on,
+            filter_field: filter.field.clone(),
+            filter_values: filter.values.clone(),
+        })
+        .await?;
 
         if moved {
             deliveries::release_held(destination.id).await
@@ -95,24 +175,85 @@ pub async fn update(mut destination: Destination, Valid(form): Valid<Destination
     };
     inertia::flash("toast", toast)?;
 
-    Ok(redirect!(sources::edit, destination.source_id))
+    Ok(redirect!(sources::edit, &source))
 }
 
-pub async fn destroy(Authenticated(me): Authenticated<User>, destination: Destination) -> laravel::Result<Redirect> {
+/// Stops this source's webhooks going to the destination. The destination stays, with its history,
+/// even when no source sends there any more, so it can be connected again.
+pub async fn destroy(
+    Authenticated(me): Authenticated<User>,
+    source: Source,
+    destination: Destination,
+) -> laravel::Result<Redirect> {
     me.authorize(TeamPolicy::manage, ()).await?;
 
-    let source_id = destination.source_id;
-    let remaining = Destination::query()
-        .filter(Destination::source_id.eq(source_id))
-        .count()
+    db::transaction(async |_| {
+        // Locking the destination waits out a resend in flight, and holds off new ones until this is done.
+        let destination = locked(&destination).await?;
+        let connection = connection(&source, &destination).await?;
+
+        let now = laravel::now().timestamp();
+        // Ones already tried keep their attempts, as failed. Ones never tried have nothing to keep.
+        db::query!(
+            "DELETE FROM deliveries d USING webhooks w
+             WHERE w.id = d.webhook_id AND w.source_id = {source.id} AND d.destination_id = {destination.id}
+               AND d.status IN ('pending', 'retrying') AND d.attempts_count = 0"
+        )
+        .statement()
+        .await?;
+        db::query!(
+            "UPDATE deliveries d SET status = 'failed', locked_until = NULL,
+                    last_error = 'Stopped when this destination was disconnected.', updated_at = {now}
+             FROM webhooks w
+             WHERE w.id = d.webhook_id AND w.source_id = {source.id} AND d.destination_id = {destination.id}
+               AND d.status IN ('pending', 'retrying')"
+        )
+        .statement()
+        .await?;
+        connection.delete().await?;
+
+        // Nothing can be held for it now, so it isn't down for anyone.
+        db::query!(
+            "UPDATE destinations SET alerted_at = NULL
+             WHERE id = {destination.id} AND NOT EXISTS (SELECT 1 FROM connections WHERE destination_id = {destination.id})"
+        )
+        .statement()
+        .await
+    })
+    .await?;
+
+    inertia::flash(
+        "toast",
+        format!(
+            "Destination disconnected. Webhooks from {} stop going there.",
+            source.name
+        ),
+    )?;
+
+    Ok(redirect!(sources::edit, &source))
+}
+
+/// The destination as saved now, locked until the transaction ends.
+async fn locked(destination: &Destination) -> laravel::Result<Destination> {
+    db::query!("SELECT id FROM destinations WHERE id = {destination.id} FOR UPDATE")
+        .statement()
         .await?;
 
-    if remaining <= 1 {
-        inertia::flash("toast", "A source needs at least one destination.")?;
-    } else {
-        destination.delete().await?;
-        inertia::flash("toast", "Destination removed.")?;
+    match Destination::find(destination.id).await? {
+        Some(destination) => Ok(destination),
+        None => laravel::abort!(404),
     }
+}
 
-    Ok(redirect!(sources::edit, source_id))
+async fn connection(source: &Source, destination: &Destination) -> laravel::Result<Connection> {
+    let connection = Connection::query()
+        .filter(Connection::source_id.eq(source.id))
+        .filter(Connection::destination_id.eq(destination.id))
+        .first()
+        .await?;
+
+    match connection {
+        Some(connection) => Ok(connection),
+        None => laravel::abort!(404),
+    }
 }

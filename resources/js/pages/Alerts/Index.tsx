@@ -3,7 +3,7 @@ import { CaretRightIcon } from '@phosphor-icons/react/dist/ssr/CaretRight';
 import { useState } from 'react';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { Button, Card, Chip, Dot, FieldError, PageHeader, Section } from '@/components/ui';
-import { dateTime, timeAgo } from '@/lib/format';
+import { dateTime, listOf, timeAgo } from '@/lib/format';
 import type { Alert, AlertKind, Outage } from '@/types';
 
 interface Props {
@@ -138,14 +138,14 @@ function byApp(outages: Outage[]): Outage[] {
     const apps = new Map<string, Outage>();
 
     for (const outage of outages) {
-        const key = `${outage.source_id} ${outage.host}`;
-        const seen = apps.get(key);
+        const seen = apps.get(outage.host);
 
         apps.set(
-            key,
+            outage.host,
             seen
                 ? {
                       ...seen,
+                      sources: [...new Set([...seen.sources, ...outage.sources])].sort(),
                       waiting: seen.waiting + outage.waiting,
                       since: seen.since < outage.since ? seen.since : outage.since,
                   }
@@ -172,18 +172,21 @@ function RightNow({ outages: all }: { outages: Outage[] }) {
         <Card className="overflow-hidden ring-red-600/30">
             <ul className="divide-y divide-ink/8">
                 {outages.map((outage) => (
-                    <li key={`${outage.source_id}-${outage.host}`}>
+                    <li key={outage.host}>
                         <Link
-                            href={`/sources/${outage.source_id}`}
+                            href={`/destinations/${outage.destination_id}`}
                             className="group flex items-start gap-3 px-6 py-4 text-sm -outline-offset-2 transition-colors duration-150 hover:bg-paper/60"
                         >
                             <Dot tone="red" className="mt-1.5 size-2" />
                             <span className="min-w-0 flex-1">
                                 <span className="block font-semibold wrap-anywhere text-ink">
-                                    {outage.source_name}{' '}
-                                    <span className="font-mono text-[13px] font-normal text-ink-muted">
-                                        {outage.host}
-                                    </span>
+                                    <span className="font-mono text-[13px]">{outage.host}</span>
+                                    {outage.sources.length > 0 && (
+                                        <span className="font-normal text-ink-muted">
+                                            {' '}
+                                            from {listOf(outage.sources)}
+                                        </span>
+                                    )}
                                 </span>
                                 <span className="mt-0.5 block text-ink-muted" title={dateTime(outage.since)}>
                                     {outageLine(outage)}

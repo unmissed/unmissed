@@ -85,9 +85,17 @@ function SourceCard({ source }: { source: SourceSummary }) {
                             )}
                         </div>
                         <div className="mt-1.5 truncate text-sm text-ink-subtle">
-                            Forwards to{' '}
-                            <span className="font-mono text-[13px] text-ink-muted">{source.destinations[0]}</span>
-                            {source.destinations.length > 1 && ` and ${source.destinations.length - 1} more`}
+                            {source.destinations.length === 0 ? (
+                                'No destinations, so webhooks go nowhere'
+                            ) : (
+                                <>
+                                    Forwards to{' '}
+                                    <span className="font-mono text-[13px] text-ink-muted">
+                                        {source.destinations[0]}
+                                    </span>
+                                    {source.destinations.length > 1 && ` and ${source.destinations.length - 1} more`}
+                                </>
+                            )}
                         </div>
                     </div>
                     <div className="text-sm tabular-nums sm:text-right">

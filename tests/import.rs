@@ -162,7 +162,10 @@ async fn the_import_command_creates_sources_once(app: Application) -> laravel::R
     assert_eq!(stripe.secret().readable().as_deref(), Some("whsec_test"));
     let destinations: Vec<Destination> = stripe.destinations().await?;
     assert_eq!(destinations[0].url, "https://billing.test/hooks");
-    assert_eq!(destinations[0].filter_values.as_deref(), Some("invoice.*"));
+    assert_eq!(
+        stripe.connections().await?[0].filter_values.as_deref(),
+        Some("invoice.*")
+    );
     assert_eq!(destinations[0].rate_limit, Some(10));
 
     app.command("import hookdeck --api-key hk_test")

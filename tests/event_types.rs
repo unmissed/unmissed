@@ -1,7 +1,7 @@
 use app::actions::deliveries;
-use app::models::{Delivery, Destination, SignatureScheme, Source, User, Webhook};
+use app::models::{Delivery, SignatureScheme, Source, User, Webhook};
 use laravel::http::client;
-use laravel::model::{create, update};
+use laravel::model::update;
 use laravel::testing::prelude::*;
 
 const NUL_TYPE: &str = r#"{"type":"a\u0000b"}"#;
@@ -94,11 +94,7 @@ async fn the_webhook_list_shows_event_types_and_tries(app: Application) -> larav
         .forwarding_to("https://app.test/webhooks")
         .create()
         .await?;
-    create!(Destination {
-        source_id: source.id,
-        url: "https://backup.test/webhooks",
-    })
-    .await?;
+    source.add_destination("https://backup.test/webhooks").await?;
 
     app.post(format!("/in/{}", source.token))
         .body(r#"{"type":"invoice.paid"}"#)
