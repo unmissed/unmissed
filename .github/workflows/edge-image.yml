@@ -37,6 +37,7 @@ jobs:
         if: github.ref == 'refs/heads/main'
         strategy:
             matrix:
+                # Runner labels: one per architecture here, plus the publish job's `runs-on`.
                 include:
                     - platform: linux/amd64
                       arch: amd64
@@ -76,8 +77,10 @@ jobs:
                   platforms: ${{ matrix.platform }}
                   labels: ${{ steps.meta.outputs.labels }}
                   outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+                  # mode=max keeps the compiled dependencies, which live in a build stage rather than the image.
+                  # zstd makes that layer smaller and faster to save and restore than gzip.
                   cache-from: type=gha,scope=edge-image-${{ matrix.arch }}
-                  cache-to: type=gha,scope=edge-image-${{ matrix.arch }},mode=max
+                  cache-to: type=gha,scope=edge-image-${{ matrix.arch }},mode=max,compression=zstd
 
             - name: Save digest
               env:
