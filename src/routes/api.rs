@@ -6,14 +6,17 @@ use crate::http::guards::AgentTokens;
 use crate::http::handlers::api::{cli_sources, destinations, failures, resends, sources, webhook_resends, webhooks};
 use crate::http::middleware::bearer_challenge;
 
-pub fn routes(route: &mut Router) {
-    // After the guard, so each person has their own count rather than sharing their address's.
-    let throttle = Throttle::per_minute(120).bucket("api");
+/// Each person's limit across `/api` and `/mcp`. After the guard, so each person has their own
+/// count rather than sharing their address's.
+pub fn throttle() -> Throttle {
+    Throttle::per_minute(120).bucket("api")
+}
 
+pub fn routes(route: &mut Router) {
     route
         .middleware(bearer_challenge)
         .middleware(Authenticate::via::<AgentTokens>())
-        .middleware(throttle)
+        .middleware(throttle())
         .group(|route| {
             route.prefix("/v1").group(|route| {
                 route.get("/sources", sources::index);

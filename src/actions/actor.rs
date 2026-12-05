@@ -22,6 +22,8 @@ pub struct Actor {
     /// With a read-only OAuth grant, their role is already a viewer's.
     pub user: User,
     pub via: Via,
+    /// Whether it came through the MCP server at `/mcp`, rather than the app or the REST API.
+    pub over_mcp: bool,
     pub read_only: Option<ReadOnly>,
 }
 
@@ -48,7 +50,13 @@ impl Actor {
             user,
             via,
             read_only: None,
+            over_mcp: false,
         }
+    }
+
+    /// The same person, acting through the MCP server.
+    pub fn over_mcp(self) -> Self {
+        Self { over_mcp: true, ..self }
     }
 
     /// Someone signed in to the app itself.

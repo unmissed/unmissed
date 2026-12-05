@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use crate::actions::actor::Actor;
 use crate::actions::agent_safe::{self, Body};
-use crate::actions::search::{self, EventStatus, FilterInput, WebhookRow};
+use crate::actions::search::{self, EventStatus, FilterInput, WebhookPage, WebhookRow};
 use crate::actions::webhooks::{self, DeliveryWithAttempts, DestinationForWebhook, Details};
 use crate::models::{DeliveryStatus, Source, Webhook};
 
@@ -79,6 +79,12 @@ pub async fn index(me: Actor, Query(query): Query<WebhookQuery>) -> laravel::Res
     }
 
     let page = search::list(&me, &filters, before, limit).await?;
+
+    Ok(Json(list(page).await?))
+}
+
+/// A page of webhooks as API clients and agents see it, each with its source's name.
+pub async fn list(page: WebhookPage) -> laravel::Result<WebhookList> {
     let sources = Source::query().get().await?;
     let name = |id: i64| SourceName {
         id,
@@ -89,7 +95,7 @@ pub async fn index(me: Actor, Query(query): Query<WebhookQuery>) -> laravel::Res
             .unwrap_or_default(),
     };
 
-    Ok(Json(WebhookList {
+    Ok(WebhookList {
         webhooks: page
             .webhooks
             .into_iter()
@@ -112,7 +118,7 @@ pub async fn index(me: Actor, Query(query): Query<WebhookQuery>) -> laravel::Res
             })
             .collect(),
         next_before: page.next_before,
-    }))
+    })
 }
 
 /// `?body=full` for the whole body. It's text from whoever sent the webhook, so it's short by default.
@@ -182,14 +188,19 @@ pub async fn show(
         Some(_) => invalid!(body => "Use full for the whole body, or leave it out for the first 4 KB."),
     };
 
+    Ok(Json(details(&me, webhook, full).await?))
+}
+
+/// One webhook as API clients and agents see it: credentials hidden, and the body short unless `full`.
+pub async fn details(me: &Actor, webhook: Webhook, full: bool) -> laravel::Result<WebhookDetails> {
     let Details {
         webhook,
         source,
         destinations,
         deliveries,
-    } = webhooks::show(&me, webhook).await?;
+    } = webhooks::show(me, webhook).await?;
 
-    Ok(Json(WebhookDetails {
+    Ok(WebhookDetails {
         id: webhook.id,
         source: SourceName {
             id: source.id,
@@ -243,7 +254,7 @@ pub async fn show(
                 },
             )
             .collect(),
-    }))
+    })
 }
 
 /// A query parameter that must be a whole number of at least `min`, when given.

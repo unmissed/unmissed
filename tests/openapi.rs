@@ -16,6 +16,9 @@ const OUTSIDE_THE_ROUTER: [(&str, &str); 1] = [("GET", "/up")];
 /// Framework routes the app doesn't use. A new one fails the test until it's listed here or in the spec.
 const FRAMEWORK_ROUTES: [&str; 1] = ["/_workflow/resume"];
 
+/// Speaks MCP's JSON-RPC rather than REST, so its tools describe it instead.
+const NOT_REST: [&str; 1] = ["/mcp"];
+
 #[laravel::test]
 async fn every_public_route_is_in_the_spec_and_nothing_else_is(app: Application) {
     let routes: BTreeSet<(String, String)> = app
@@ -121,6 +124,7 @@ fn spec() -> Spec {
 /// Routes for anything but the web UI.
 fn is_public(route: &RouteInfo) -> bool {
     !FRAMEWORK_ROUTES.contains(&route.uri.as_str())
+        && !NOT_REST.contains(&route.uri.as_str())
         && !route.uri.ends_with("{fallback}")
         && !route
             .middleware

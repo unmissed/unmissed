@@ -160,6 +160,9 @@ pub struct AuditEntry {
     /// The token or OAuth client, with its name as it was then.
     pub via_id: Option<i64>,
     pub via_name: Option<String>,
+    /// Whether it came through the MCP server, as an agent's tool call.
+    #[default]
+    pub over_mcp: bool,
     pub action: AuditAction,
     pub subject_id: Option<i64>,
     pub subject_name: Option<String>,
@@ -342,11 +345,12 @@ impl AuditEntry {
             None => return "A command on the server".to_owned(),
         };
 
+        let over = if self.over_mcp { " over MCP" } else { "" };
         match (self.via, &self.via_name) {
             (AuditVia::Session | AuditVia::Console, _) => who,
-            (_, Some(name)) => format!("{who}, via {name},"),
-            (AuditVia::ApiToken, None) => format!("{who}, via a CLI token,"),
-            (AuditVia::OauthClient, None) => format!("{who}, via a connected app,"),
+            (_, Some(name)) => format!("{who}, via {name}{over},"),
+            (AuditVia::ApiToken, None) => format!("{who}, via a CLI token{over},"),
+            (AuditVia::OauthClient, None) => format!("{who}, via a connected app{over},"),
         }
     }
 

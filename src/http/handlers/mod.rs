@@ -6,6 +6,7 @@ pub mod destinations;
 pub mod ingest;
 pub mod invites;
 pub mod joins;
+pub mod mcp;
 pub mod metrics;
 pub mod oauth;
 pub mod password;
