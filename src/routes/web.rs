@@ -39,7 +39,7 @@ pub fn routes(route: &mut Router) {
         resource!(sources);
         resource!(sources::destinations::{store, update, destroy});
         resource!(sources::connections::{store});
-        resource!(destinations::{index, show});
+        resource!(destinations::{index, show, destroy});
         resource!(sources::replays::{store});
         resource!(alerts::{index, store, destroy});
         route.get("/team", team::index);

@@ -358,6 +358,16 @@ export default function Show({
                 </div>
                 <div className="min-w-0">
                     <div className={labelClass}>Forwards to</div>
+                    {destinations.length === 0 && (
+                        <p className="mt-2 text-sm text-ink-muted">
+                            No destinations, so new webhooks go nowhere.{' '}
+                            {admin && (
+                                <Link href={`/sources/${source.id}/edit`} className={linkClass}>
+                                    Add one
+                                </Link>
+                            )}
+                        </p>
+                    )}
                     <ul className="mt-2 space-y-2">
                         {destinations.map((destination) => (
                             <li key={destination.id} className="min-w-0">

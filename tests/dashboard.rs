@@ -218,7 +218,7 @@ async fn creating_a_source_adds_its_first_destination(app: Application) -> larav
 }
 
 #[laravel::test]
-async fn destinations_can_be_added_edited_and_removed(app: Application) -> laravel::Result<()> {
+async fn destinations_can_be_added_edited_and_disconnected(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let source = Source::factory()
         .forwarding_to("https://app.test/webhooks")
@@ -260,7 +260,8 @@ async fn destinations_can_be_added_edited_and_removed(app: Application) -> larav
         .acting_as(&user)
         .await
         .assert_redirect();
-    app.assert_database_count("destinations", 1).await;
+    assert!(source.destinations().await?.is_empty());
+    app.assert_database_count("destinations", 2).await;
 
     Ok(())
 }

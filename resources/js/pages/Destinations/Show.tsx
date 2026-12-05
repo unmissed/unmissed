@@ -1,5 +1,6 @@
-import { Link, usePage, usePoll } from '@inertiajs/react';
+import { Link, router, usePage, usePoll } from '@inertiajs/react';
 import { cn } from 'cn';
+import ConfirmDialog from '@/components/ConfirmDialog';
 import {
     buttonClass,
     Card,
@@ -125,6 +126,26 @@ export default function Show({ destination, deliveries, older, paged }: Props) {
                 </div>
                 <div className="min-w-0">
                     <div className={labelClass}>Gets webhooks from</div>
+                    {destination.sources.length === 0 && (
+                        <>
+                            <p className="mt-2 text-sm text-ink-muted">
+                                No source sends here. Connect it from a source's settings to use it again.
+                            </p>
+                            {admin && (
+                                <div className="mt-4">
+                                    <ConfirmDialog
+                                        destructive
+                                        title="Delete this destination?"
+                                        description={`${destination.url} and its delivery history are deleted.`}
+                                        action="Delete destination"
+                                        onConfirm={(visit) => router.delete(`/destinations/${destination.id}`, visit)}
+                                    >
+                                        Delete destination
+                                    </ConfirmDialog>
+                                </div>
+                            )}
+                        </>
+                    )}
                     <ul className="mt-2 space-y-2">
                         {destination.sources.map((source) => (
                             <li key={source.id}>

@@ -79,6 +79,10 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
             >
                 {webhook.rejection && !admin ? (
                     <p className="text-sm text-ink-muted">Ask an admin to forward it.</p>
+                ) : destinations.length === 0 ? (
+                    deliveries.length === 0 && (
+                        <p className="text-sm text-ink-muted">{source.name} has no destinations to send it to.</p>
+                    )
                 ) : sentOnlyToDisconnected ? null : (
                     <Form action={`/webhooks/${webhook.id}/resends`} method="post">
                         {({ processing }) => (

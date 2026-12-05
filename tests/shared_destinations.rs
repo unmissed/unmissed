@@ -149,22 +149,116 @@ async fn disconnecting_keeps_a_destination_other_sources_use(app: Application) -
 }
 
 #[laravel::test]
-async fn disconnecting_the_last_source_removes_the_destination(app: Application) -> laravel::Result<()> {
+async fn a_disconnected_destination_keeps_its_history(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let source = Source::factory()
-        .forwarding_to("https://app.test/webhooks")
-        .create()
-        .await?;
+    let source = create!(Source::factory() { name: "Stripe" }).await?;
+    source.add_destination("https://app.test/webhooks").await?;
     let extra = source.add_destination("https://extra.test/webhooks").await?;
+    let webhook = receive(&source, "{}").await?;
+    let mut sent = Delivery::query()
+        .filter(Delivery::webhook_id.eq(webhook.id) & Delivery::destination_id.eq(extra.id))
+        .first_or_fail()
+        .await?;
+    update!(sent {
+        status: DeliveryStatus::Delivered
+    })
+    .await?;
 
     app.delete(format!("/sources/{}/destinations/{}", source.id, extra.id))
         .acting_as(&user)
         .follow_redirects()
         .await
         .assert_inertia()
-        .flash("toast", "Destination removed.");
+        .flash(
+            "toast",
+            "Destination disconnected. Webhooks from Stripe stop going there.",
+        );
 
-    assert!(Destination::find(extra.id).await?.is_none());
+    assert!(Destination::find(extra.id).await?.is_some());
+    assert_eq!(deliveries_to(&extra).await?, 1);
+
+    app.post(format!("/sources/{}/connections", source.id))
+        .acting_as(&user)
+        .form([("destination_id", extra.id.to_string())])
+        .await
+        .assert_redirect();
+    assert_eq!(source.destinations().await?.len(), 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_source_can_be_left_with_no_destinations(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    let destination = source.destinations().await?.remove(0);
+
+    app.delete(format!("/sources/{}/destinations/{}", source.id, destination.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+
+    assert!(source.destinations().await?.is_empty());
+    let webhook = receive(&source, "{}").await?;
+    assert!(
+        !Delivery::query()
+            .filter(Delivery::webhook_id.eq(webhook.id))
+            .exists()
+            .await?
+    );
+    app.post(format!("/webhooks/{}/resends", webhook.id))
+        .acting_as(&user)
+        .await
+        .assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_a_destination_no_source_uses_can_be_deleted(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let member = User::factory().member().create().await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    let used = source.destinations().await?.remove(0);
+    let unused = source.add_destination("https://old.test/webhooks").await?;
+    receive(&source, "{}").await?;
+    Connection::query()
+        .filter(Connection::destination_id.eq(unused.id))
+        .first_or_fail()
+        .await?
+        .delete()
+        .await?;
+
+    app.delete(format!("/destinations/{}", used.id))
+        .acting_as(&admin)
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash(
+            "toast",
+            "A source still sends here. Disconnect it from that source's settings first.",
+        );
+    app.delete(format!("/destinations/{}", unused.id))
+        .acting_as(&member)
+        .await
+        .assert_forbidden();
+    assert!(Destination::find(used.id).await?.is_some());
+    assert!(Destination::find(unused.id).await?.is_some());
+
+    app.delete(format!("/destinations/{}", unused.id))
+        .acting_as(&admin)
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash("toast", "Destination deleted.");
+    assert!(Destination::find(unused.id).await?.is_none());
+    assert_eq!(deliveries_to(&unused).await?, 0);
 
     Ok(())
 }
@@ -201,7 +295,7 @@ async fn a_destination_is_only_changed_through_a_source_that_sends_there(app: Ap
 }
 
 #[laravel::test]
-async fn deleting_a_source_keeps_destinations_other_sources_use(app: Application) -> laravel::Result<()> {
+async fn deleting_a_source_keeps_its_destinations(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let (stripe, github, shared) = sharing("https://app.test/webhooks").await?;
     let own = stripe.add_destination("https://stripe-only.test/webhooks").await?;
@@ -213,7 +307,7 @@ async fn deleting_a_source_keeps_destinations_other_sources_use(app: Application
         .assert_redirect();
 
     assert!(Destination::find(shared.id).await?.is_some());
-    assert!(Destination::find(own.id).await?.is_none());
+    assert!(Destination::find(own.id).await?.is_some());
     assert_eq!(github.destinations().await?.len(), 1);
     assert_eq!(deliveries_to(&shared).await?, 1);
 

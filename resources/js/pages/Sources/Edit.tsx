@@ -58,6 +58,11 @@ export default function Edit({
                     description="Every webhook is sent to each of these, and each one is retried on its own."
                 >
                     <Card className="p-6">
+                        {destinations.length === 0 && (
+                            <p className="text-sm text-ink-muted">
+                                No destinations. New webhooks are saved but go nowhere until you add or connect one.
+                            </p>
+                        )}
                         <div className="space-y-5">
                             {/* Keyed on the saved settings, so when another source's page changed them the inputs show the new values. */}
                             {destinations.map((destination) => (
@@ -65,7 +70,7 @@ export default function Edit({
                                     key={`${destination.id}:${destination.url}:${destination.rate_limit}:${destination.rate_limit_per}`}
                                     source={source}
                                     destination={destination}
-                                    removable={destinations.length > 1}
+                                    last={destinations.length === 1}
                                 />
                             ))}
                         </div>
@@ -129,11 +134,11 @@ Edit.layout = ({ source }: { source: Source }) => ({ title: `Edit ${source.name}
 function DestinationRow({
     source,
     destination,
-    removable,
+    last,
 }: {
     source: Source;
     destination: ConnectedDestination;
-    removable: boolean;
+    last: boolean;
 }) {
     const bag = `destination-${destination.id}`;
     const url = useRef<HTMLInputElement>(null);
@@ -170,26 +175,28 @@ function DestinationRow({
                                 Save
                             </Button>
                         )}
-                        {removable && (
-                            <ConfirmDialog
-                                destructive
-                                title={shared ? 'Disconnect this destination?' : 'Remove this destination?'}
-                                description={
-                                    shared
-                                        ? `Webhooks from ${source.name} stop going to ${destination.url}, including any still waiting. ${others} keeps sending there.`
-                                        : `Webhooks stop going to ${destination.url}, and its delivery history is deleted.`
-                                }
-                                action={shared ? 'Disconnect' : 'Remove destination'}
-                                onConfirm={(visit) =>
-                                    router.delete(`/sources/${source.id}/destinations/${destination.id}`, {
-                                        ...visit,
-                                        preserveScroll: true,
-                                    })
-                                }
-                            >
-                                {shared ? 'Disconnect' : 'Remove'}
-                            </ConfirmDialog>
-                        )}
+                        <ConfirmDialog
+                            destructive
+                            title="Disconnect this destination?"
+                            description={[
+                                `Webhooks from ${source.name} stop going to ${destination.url}, including any still waiting.`,
+                                shared
+                                    ? `${others} ${destination.shared_with.length === 1 ? 'keeps' : 'keep'} sending there.`
+                                    : 'It stays under Destinations with its history, so you can connect it again.',
+                                last && `${source.name} then has no destinations, so new webhooks go nowhere.`,
+                            ]
+                                .filter(Boolean)
+                                .join(' ')}
+                            action="Disconnect"
+                            onConfirm={(visit) =>
+                                router.delete(`/sources/${source.id}/destinations/${destination.id}`, {
+                                    ...visit,
+                                    preserveScroll: true,
+                                })
+                            }
+                        >
+                            Disconnect
+                        </ConfirmDialog>
                     </div>
                     <LocalhostHint input={url} />
                     {errors.url && <FieldError id={`${bag}-error`}>{errors.url}</FieldError>}
@@ -223,7 +230,7 @@ function ConnectForm({ source, others }: { source: Source; others: DestinationCh
             {({ errors, processing }) => (
                 <>
                     <label className="text-sm font-semibold text-ink" htmlFor="connect-destination-id">
-                        Or send to a destination another source uses
+                        Or send to an existing destination
                     </label>
                     <div className="mt-1.5 flex flex-wrap gap-2">
                         <select

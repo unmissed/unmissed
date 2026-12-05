@@ -610,25 +610,8 @@ pub async fn update(mut source: Source, Valid(form): Valid<SourceForm>) -> larav
 pub async fn destroy(Authenticated(me): Authenticated<User>, source: Source) -> laravel::Result<Redirect> {
     me.authorize(TeamPolicy::manage, ()).await?;
 
-    // Destinations only this source sent to go with it. Ones other sources use stay.
-    db::transaction(async |_| {
-        // Locked first, so a connect from another source either lands before this looks or waits and fails.
-        db::query!(
-            "SELECT d.id FROM destinations d JOIN connections c ON c.destination_id = d.id
-             WHERE c.source_id = {source.id} ORDER BY d.id FOR UPDATE OF d"
-        )
-        .statement()
-        .await?;
-        db::query!(
-            "DELETE FROM destinations d
-             WHERE EXISTS (SELECT 1 FROM connections c WHERE c.destination_id = d.id AND c.source_id = {source.id})
-               AND NOT EXISTS (SELECT 1 FROM connections c WHERE c.destination_id = d.id AND c.source_id <> {source.id})"
-        )
-        .statement()
-        .await?;
-        source.delete().await
-    })
-    .await?;
+    // Its destinations stay, with their history, for other sources or to connect again.
+    source.delete().await?;
 
     inertia::flash("toast", "Source deleted.")?;
 

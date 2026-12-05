@@ -95,7 +95,7 @@ export default function Index({ destinations }: { destinations: DestinationHealt
                 <Card className="mt-6 flex flex-col items-center px-6 py-16 text-center">
                     <h2 className="text-lg font-bold text-ink">No destinations yet</h2>
                     <p className="mt-2 max-w-md text-sm text-pretty text-ink-muted">
-                        Each source sends to at least one. Add a source to add your first destination.
+                        Add one from a source's settings to start sending webhooks.
                     </p>
                     <Link href="/sources" className={cn(buttonClass('secondary'), 'mt-6')}>
                         Go to sources

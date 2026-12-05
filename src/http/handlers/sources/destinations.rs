@@ -178,14 +178,8 @@ pub async fn update(
     Ok(redirect!(sources::edit, &source))
 }
 
-enum Disconnected {
-    LastOne,
-    StillUsed,
-    Removed,
-}
-
-/// Stops this source's webhooks going to the destination. A destination no source sends to any
-/// more is deleted with its history, as there's nothing left to send it.
+/// Stops this source's webhooks going to the destination. The destination stays, with its history,
+/// even when no source sends there any more, so it can be connected again.
 pub async fn destroy(
     Authenticated(me): Authenticated<User>,
     source: Source,
@@ -193,22 +187,10 @@ pub async fn destroy(
 ) -> laravel::Result<Redirect> {
     me.authorize(TeamPolicy::manage, ()).await?;
 
-    let outcome = db::transaction(async |_| {
-        // Locking the destination waits out a resend or connect in flight, and holds off new ones until this is done.
+    db::transaction(async |_| {
+        // Locking the destination waits out a resend in flight, and holds off new ones until this is done.
         let destination = locked(&destination).await?;
         let connection = connection(&source, &destination).await?;
-
-        // Two disconnects from one source take turns here, so they can't both remove its last two destinations.
-        db::query!("SELECT id FROM sources WHERE id = {source.id} FOR NO KEY UPDATE")
-            .statement()
-            .await?;
-        let remaining = Connection::query()
-            .filter(Connection::source_id.eq(source.id))
-            .count()
-            .await?;
-        if remaining <= 1 {
-            return Ok(Disconnected::LastOne);
-        }
 
         db::query!(
             "DELETE FROM deliveries d USING webhooks w
@@ -217,32 +199,17 @@ pub async fn destroy(
         )
         .statement()
         .await?;
-        connection.delete().await?;
-
-        let still_used = Connection::query()
-            .filter(Connection::destination_id.eq(destination.id))
-            .exists()
-            .await?;
-        if still_used {
-            return Ok(Disconnected::StillUsed);
-        }
-
-        destination.delete().await?;
-        Ok(Disconnected::Removed)
+        connection.delete().await
     })
     .await?;
 
-    let toast = match outcome {
-        Disconnected::LastOne => {
-            "A source needs at least one destination. Add another before removing this one.".to_owned()
-        }
-        Disconnected::StillUsed => format!(
+    inertia::flash(
+        "toast",
+        format!(
             "Destination disconnected. Webhooks from {} stop going there.",
             source.name
         ),
-        Disconnected::Removed => "Destination removed.".to_owned(),
-    };
-    inertia::flash("toast", toast)?;
+    )?;
 
     Ok(redirect!(sources::edit, &source))
 }
