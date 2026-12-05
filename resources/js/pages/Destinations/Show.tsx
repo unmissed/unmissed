@@ -12,7 +12,6 @@ import {
     StatusBadge,
     eyebrowLinkClass,
 } from '@/components/ui';
-import AppLayout from '@/layouts/AppLayout';
 import { dateTime, timeAgo } from '@/lib/format';
 import type { DestinationDelivery, DestinationHealth } from '@/types';
 
@@ -70,7 +69,7 @@ export default function Show({ destination, deliveries, older, paged }: Props) {
     const admin = usePage().props.auth.user?.role === 'admin';
 
     return (
-        <AppLayout title={host(destination.url)}>
+        <>
             <PageHeader
                 eyebrow={
                     <Link href="/destinations" className={eyebrowLinkClass}>
@@ -275,6 +274,8 @@ export default function Show({ destination, deliveries, older, paged }: Props) {
                     )}
                 </div>
             )}
-        </AppLayout>
+        </>
     );
 }
+
+Show.layout = ({ destination }: Props) => ({ title: host(destination.url) });

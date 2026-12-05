@@ -2,7 +2,6 @@ import { Link } from '@inertiajs/react';
 import { CaretRightIcon } from '@phosphor-icons/react/dist/ssr/CaretRight';
 import { cn } from 'cn';
 import { buttonClass, Card, Chip, PageHeader } from '@/components/ui';
-import AppLayout from '@/layouts/AppLayout';
 import { dateTime, listOf, timeAgo } from '@/lib/format';
 import type { DestinationHealth } from '@/types';
 
@@ -80,7 +79,7 @@ export default function Index({ destinations }: { destinations: DestinationHealt
     const down = destinations.filter((destination) => destination.down_since).length;
 
     return (
-        <AppLayout title="Destinations">
+        <>
             <PageHeader
                 title="Destinations"
                 description={
@@ -110,6 +109,8 @@ export default function Index({ destinations }: { destinations: DestinationHealt
                         ))}
                 </ul>
             )}
-        </AppLayout>
+        </>
     );
 }
+
+Index.layout = { title: 'Destinations' };
