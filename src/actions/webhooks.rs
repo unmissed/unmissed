@@ -129,8 +129,15 @@ pub async fn resend_targets(webhook: &Webhook, connections: &[Connection]) -> la
     latest.dedup_by_key(|delivery| delivery.destination_id);
 
     if !latest.is_empty() {
+        let connected = |delivery: &&&Delivery| {
+            connections
+                .iter()
+                .any(|connection| connection.destination_id == delivery.destination_id)
+        };
+        // A destination since disconnected can't be resent to, so it doesn't stop the rest getting it again.
         let unfinished = latest
             .iter()
+            .filter(connected)
             .any(|delivery| delivery.status != DeliveryStatus::Delivered);
 
         return Ok(connections
@@ -170,8 +177,9 @@ pub async fn resend(webhook: &Webhook, destination_ids: &[i64]) -> laravel::Resu
                 .await?;
         }
 
-        // Held until the deliveries are saved, so retention waits for this or has already won.
-        if db::query!("SELECT id FROM webhooks WHERE id = {webhook.id} FOR KEY SHARE")
+        // Held until the deliveries are saved, so retention waits for this or has already won. Another
+        // resend of this webhook waits too, then finds what this queued rather than queueing it twice.
+        if db::query!("SELECT id FROM webhooks WHERE id = {webhook.id} FOR NO KEY UPDATE")
             .scalar::<i64>()
             .await?
             .is_none()

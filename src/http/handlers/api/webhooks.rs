@@ -195,7 +195,7 @@ pub async fn show(
             id: source.id,
             name: source.name,
         },
-        headers: agent_safe::headers(webhook.header_pairs()),
+        headers: agent_safe::headers(webhook.header_pairs(), source.signature_header.as_deref()),
         body: agent_safe::body(&webhook.body, full),
         method: webhook.method,
         event_type: webhook.event_type,

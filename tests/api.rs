@@ -1,6 +1,7 @@
 use app::actions::{deliveries, webhooks};
 use app::models::{
-    ApiToken, AuditAction, AuditEntry, AuditVia, Delivery, DeliveryStatus, Destination, Source, User, Webhook,
+    ApiToken, AuditAction, AuditEntry, AuditVia, Delivery, DeliveryStatus, Destination, SignatureScheme, Source, User,
+    Webhook,
 };
 use laravel::http::client;
 use laravel::model::{create, update};
@@ -358,11 +359,13 @@ async fn a_bulk_resend_through_the_api_needs_a_status(app: Application) -> larav
             "errors.status.0",
             "Choose a status, like failed, before resending webhooks.",
         );
-    app.post("/api/v1/resends?status=failed&dry_run=maybe")
-        .token(&token)
-        .await
-        .assert_status(422)
-        .assert_json_path("errors.dry_run.0", "Use true or false.");
+    for dry_run in ["maybe", ""] {
+        app.post(format!("/api/v1/resends?status=failed&dry_run={dry_run}"))
+            .token(&token)
+            .await
+            .assert_status(422)
+            .assert_json_path("errors.dry_run.0", "Use true or false.");
+    }
 
     Ok(())
 }
@@ -387,6 +390,7 @@ async fn a_dry_run_counts_without_sending(app: Application) -> laravel::Result<(
             "resent": 0,
             "capped": false,
             "limit": 1000,
+            "next_before": null,
             "message": "2 webhooks match. A resend sends each to the destinations that didn't get it.",
         }));
     app.assert_database_count("deliveries", 4).await;
@@ -437,6 +441,63 @@ async fn a_dry_run_counts_without_sending(app: Application) -> laravel::Result<(
 }
 
 #[laravel::test]
+async fn a_bulk_resend_to_one_destination_goes_only_there(app: Application) -> laravel::Result<()> {
+    let _http = fake_apps();
+    let user = User::factory().member().create().await?;
+    let token = token_for(&user).await?;
+    let (source, failing, working) = two_destinations().await?;
+    receive(&source, b"{}").await?;
+    deliveries::work(10, 1).await?;
+    let url = format!("/api/v1/resends?destination={}&status=delivered&since=1h", working.id);
+
+    app.post(format!("{url}&dry_run=true"))
+        .token(&token)
+        .await
+        .assert_json_path("message", "1 webhook matches. A resend sends it to this destination.");
+    app.post(url)
+        .token(&token)
+        .await
+        .assert_status(202)
+        .assert_json_path("resent", 1);
+
+    let sent = |destination: &Destination| {
+        Delivery::query()
+            .filter(Delivery::destination_id.eq(destination.id))
+            .count()
+    };
+    assert_eq!(sent(&working).await?, 2, "the picked destination gets it again");
+    assert_eq!(sent(&failing).await?, 1, "the other is left alone");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_sources_own_signature_header_is_hidden(app: Application) -> laravel::Result<()> {
+    let user = User::factory().member().create().await?;
+    let token = token_for(&user).await?;
+    let mut source = Source::factory().create().await?;
+    update!(source {
+        signature_scheme: Some(SignatureScheme::Hmac),
+        signature_header: Some("X-Verify".to_owned()),
+    })
+    .await?;
+    let webhook = webhooks::receive(
+        &source,
+        "POST",
+        vec![("x-verify".to_owned(), "abc123".to_owned())],
+        b"{}".to_vec(),
+    )
+    .await?;
+
+    app.get(format!("/api/v1/webhooks/{}", webhook.id))
+        .token(&token)
+        .await
+        .assert_json_path("headers", json!([["x-verify", "hidden"]]));
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_capped_bulk_resend_says_how_many_matched(app: Application) -> laravel::Result<()> {
     let user = User::factory().member().create().await?;
     let token = token_for(&user).await?;
@@ -460,16 +521,34 @@ async fn a_capped_bulk_resend_says_how_many_matched(app: Application) -> laravel
         .assert_json_path("capped", true)
         .assert_json_path("message", "Matched 1,204 webhooks. A resend sends the newest 1,000.");
 
+    let newest: i64 = laravel::db::query!("SELECT max(id) FROM webhooks")
+        .scalar()
+        .await?
+        .expect("webhooks");
+    let next_before = newest - 999;
     app.post(format!("/api/v1/resends?status=skipped&source={source_id}"))
         .token(&token)
         .await
         .assert_status(202)
         .assert_json_path("resent", 1000)
+        .assert_json_path("next_before", next_before)
         .assert_json_path(
             "message",
-            "Matched 1,204 webhooks, resent 1,000. Capped at 1,000, the newest first. Narrow the filters, like with until, to resend the rest.",
+            format!(
+                "Matched 1,204 webhooks, resent 1,000, the newest first. To resend the rest, send this again with before={next_before}."
+            ),
         );
     app.assert_database_count("deliveries", 1000).await;
+
+    app.post(format!(
+        "/api/v1/resends?status=skipped&source={source_id}&before={next_before}"
+    ))
+    .token(&token)
+    .await
+    .assert_status(202)
+    .assert_json_path("next_before", json!(null))
+    .assert_json_path("message", "Matched 204 webhooks, resent 204.");
+    app.assert_database_count("deliveries", 1204).await;
 
     Ok(())
 }

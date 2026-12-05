@@ -68,12 +68,13 @@ pub fn body(bytes: &[u8], full: bool) -> Body {
     }
 }
 
-/// The headers in order, with any that look like credentials or signatures hidden.
-pub fn headers(headers: Vec<(String, String)>) -> Vec<(String, String)> {
+/// The headers in order, with any that look like credentials or signatures hidden, and the one the
+/// source checks its signature in, whatever it's called.
+pub fn headers(headers: Vec<(String, String)>, signature_header: Option<&str>) -> Vec<(String, String)> {
     headers
         .into_iter()
         .map(|(name, value)| {
-            if is_sensitive(&name) {
+            if is_sensitive(&name) || signature_header.is_some_and(|header| header.eq_ignore_ascii_case(&name)) {
                 (name, HIDDEN.to_owned())
             } else {
                 (name, value)

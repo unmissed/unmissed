@@ -170,6 +170,11 @@ paths:
                 `unmissed listen` uses it to send live webhooks to the app on your laptop. The source's
                 other destinations still get theirs.
 
+                The stream sends each webhook as it was received, with every header and the whole body,
+                so your app can check its signature. To read a webhook, use
+                [Show a webhook](#tag/Webhooks/operation/getWebhook), which hides credentials and keeps
+                the body short.
+
                 The stream has three kinds of event:
 
                 - `ready` comes first. Its data is the id the stream starts after, as text: `after` when
@@ -414,7 +419,9 @@ paths:
             summary: Resend webhooks in bulk
             description: |
                 Sends every webhook matching the filters again: the newest 1,000 at most, oldest first.
-                Each goes where [Resend a webhook](#tag/Resends/operation/resendWebhook) would send it.
+                Each goes where [Resend a webhook](#tag/Resends/operation/resendWebhook) would send it, or
+                only to `destination` when you pick one. When more match, the response's `next_before`
+                resends the rest.
 
                 `status` is required, so a request missing its filters can't resend everything. Pass
                 `dry_run=true` first to see how many match without sending anything.
@@ -428,7 +435,13 @@ paths:
                 - apiToken: []
             parameters:
                 - $ref: '#/components/parameters/SourceFilter'
-                - $ref: '#/components/parameters/DestinationFilter'
+                - name: destination
+                  in: query
+                  required: false
+                  description: Only webhooks sent to this destination, matched by how they went there. The resend goes to this destination only.
+                  schema:
+                      type: integer
+                      format: int64
                 - name: status
                   in: query
                   required: true
@@ -438,6 +451,13 @@ paths:
                 - $ref: '#/components/parameters/SearchFilter'
                 - $ref: '#/components/parameters/Since'
                 - $ref: '#/components/parameters/Until'
+                - name: before
+                  in: query
+                  required: false
+                  description: Only webhooks older than this id. Pass a capped resend's `next_before` to resend the rest.
+                  schema:
+                      type: integer
+                      format: int64
                 - name: dry_run
                   in: query
                   required: false
@@ -458,6 +478,7 @@ paths:
                                 resent: 0
                                 capped: false
                                 limit: 1000
+                                next_before: null
                                 message: 12 webhooks match. A resend sends each to the destinations that didn't get it.
                 '202':
                     description: The resends are queued.
@@ -471,7 +492,8 @@ paths:
                                 resent: 1000
                                 capped: true
                                 limit: 1000
-                                message: Matched 1,204 webhooks, resent 1,000. Capped at 1,000, the newest first. Narrow the filters, like with until, to resend the rest.
+                                next_before: 8812
+                                message: Matched 1,204 webhooks, resent 1,000, the newest first. To resend the rest, send this again with before=8812.
                 '401':
                     $ref: '#/components/responses/Unauthenticated'
                 '403':
@@ -1267,7 +1289,7 @@ components:
                 sample_webhook_id:
                     type: integer
                     format: int64
-                    description: The newest of them, to open with [Show a webhook](#tag/Webhooks/operation/getWebhook).
+                    description: A recent one, to open with [Show a webhook](#tag/Webhooks/operation/getWebhook).
                 sample_response:
                     type: [string, 'null']
                     description: What the app answered for that one, up to its first 2,000 characters.
@@ -1290,7 +1312,7 @@ components:
             additionalProperties: false
         BulkResend:
             type: object
-            required: [dry_run, matched, resent, capped, limit, message]
+            required: [dry_run, matched, resent, capped, limit, next_before, message]
             properties:
                 dry_run:
                     type: boolean
@@ -1306,6 +1328,10 @@ components:
                 limit:
                     type: integer
                     description: The most webhooks one resend sends, 1,000.
+                next_before:
+                    type: [integer, 'null']
+                    format: int64
+                    description: When capped, pass as `before` to resend the rest. Otherwise `null`.
                 message:
                     type: string
                     description: What happened, in a sentence.

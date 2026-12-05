@@ -26,7 +26,7 @@ pub struct FailureGroup {
     pub count: i64,
     pub retrying: i64,
     pub gave_up: i64,
-    /// The newest of them, to look at in full.
+    /// A recent one, to open with Show a webhook.
     pub sample_webhook_id: i64,
     /// What the app answered for that one, as Unmissed keeps it: the first 2,000 characters.
     pub sample_response: Option<String>,

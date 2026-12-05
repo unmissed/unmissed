@@ -97,12 +97,15 @@ pub struct BulkResend {
     /// Whether more matched than one resend sends. Only the newest are sent.
     pub capped: bool,
     pub limit: i64,
+    /// When capped, pass as `before` to resend the rest.
+    pub next_before: Option<i64>,
     pub message: String,
 }
 
-/// Sends every webhook matching the filters again, up to [`MAX_BULK`] of the newest, oldest first.
-/// A dry run only counts them.
-pub async fn bulk(actor: &Actor, filters: &Filters, dry_run: bool) -> laravel::Result<BulkResend> {
+/// Sends every webhook matching the filters again, up to [`MAX_BULK`] of the newest older than
+/// `before`, oldest first. With a destination picked, they go to that destination alone. A dry run
+/// only counts them.
+pub async fn bulk(actor: &Actor, filters: &Filters, before: Option<i64>, dry_run: bool) -> laravel::Result<BulkResend> {
     actor.authorize(TeamPolicy::resend, ()).await?;
     // An agent says what it's resending, so a request missing its filter can't resend everything.
     if actor.is_agent() && filters.status.is_none() {
@@ -119,14 +122,21 @@ pub async fn bulk(actor: &Actor, filters: &Filters, dry_run: bool) -> laravel::R
     let picking = Picking::Resending {
         admin: actor.role() == Role::Admin,
     };
-    let mut picked = search::matching(filters, i64::MAX, MAX_BULK + 1, picking).await?;
+    let before = before.unwrap_or(i64::MAX);
+    let mut picked = search::matching(filters, before, MAX_BULK + 1, picking).await?;
     let capped = picked.len() as i64 > MAX_BULK;
     picked.truncate(MAX_BULK as usize);
     let matched = if capped {
-        search::matching(filters, i64::MAX, MAX_COUNTED, picking).await?.len() as u64
+        search::matching(filters, before, MAX_COUNTED, picking).await?.len() as u64
     } else {
         picked.len() as u64
     };
+    let next_before = if capped {
+        picked.last().map(|webhook| webhook.id)
+    } else {
+        None
+    };
+    let to_one = filters.destination_id.is_some();
 
     if dry_run {
         return Ok(BulkResend {
@@ -135,17 +145,26 @@ pub async fn bulk(actor: &Actor, filters: &Filters, dry_run: bool) -> laravel::R
             resent: 0,
             capped,
             limit: MAX_BULK,
-            message: dry_run_message(matched, capped),
+            next_before,
+            message: dry_run_message(matched, capped, to_one),
         });
     }
 
     // Queued oldest first, so apps see them roughly in order.
     let mut ids: Vec<i64> = picked.iter().map(|webhook| webhook.id).collect();
     ids.sort_unstable();
+    // Picked as delivered everywhere, so resending means sending to every destination again. The
+    // rest were picked for what didn't arrive, and stay that way if a retry lands in the meantime.
+    let mut everywhere: Vec<i64> = picked
+        .iter()
+        .filter(|webhook| webhook.outcome == EventStatus::Delivered)
+        .map(|webhook| webhook.id)
+        .collect();
+    everywhere.sort_unstable();
 
     // One transaction, so the log's count is what actually went out.
     let resent = db::transaction(async |_| {
-        let resent = queue(&ids).await?;
+        let resent = queue(&ids, &everywhere, filters.destination_id).await?;
         if resent.is_empty() {
             return Ok(resent);
         }
@@ -184,7 +203,8 @@ pub async fn bulk(actor: &Actor, filters: &Filters, dry_run: bool) -> laravel::R
         resent,
         capped,
         limit: MAX_BULK,
-        message: message(matched, resent, capped),
+        next_before,
+        message: message(matched, resent, next_before),
     })
 }
 
@@ -200,16 +220,16 @@ async fn audited_filters(filters: &Filters) -> laravel::Result<serde_json::Value
     Ok(audited)
 }
 
-/// Queues each webhook where a resend of it goes, in a few statements rather than one per
-/// webhook. Returns the webhooks queued to at least one destination.
-async fn queue(ids: &[i64]) -> laravel::Result<Vec<i64>> {
+/// Queues each webhook where a resend of it goes, or to `only` when a destination is picked, in a
+/// few statements rather than one per webhook. Returns the webhooks queued to at least one destination.
+async fn queue(ids: &[i64], everywhere: &[i64], only: Option<i64>) -> laravel::Result<Vec<i64>> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
 
     // Destinations first and in id order, as a source delete locks them, so the two can't deadlock.
     // A disconnect locks the destination too, so it either clears what this queues or this sees it gone.
-    db::query!(
+    let locked = db::query!(
         "SELECT id FROM destinations
          WHERE id IN (
              SELECT c.destination_id FROM connections c
@@ -219,18 +239,36 @@ async fn queue(ids: &[i64]) -> laravel::Result<Vec<i64>> {
          ORDER BY id
          FOR KEY SHARE"
     )
-    .statement()
+    .select_as::<i64>()
     .await?;
-    // Held until the deliveries are saved, so retention waits for this or has already won.
-    let present = db::query!("SELECT id FROM webhooks WHERE id IN ({...ids}) ORDER BY id FOR KEY SHARE")
+    // Held until the deliveries are saved, so retention waits for this or has already won. Another
+    // resend of the same webhooks waits too, then finds what this queued rather than queueing it twice.
+    let present = db::query!("SELECT id FROM webhooks WHERE id IN ({...ids}) ORDER BY id FOR NO KEY UPDATE")
         .select_as::<i64>()
         .await?;
     if present.is_empty() {
         return Ok(Vec::new());
     }
 
-    let mut targets = sent_before(&present).await?;
-    targets.extend(never_sent(&present).await?);
+    let mut targets = match only {
+        Some(destination_id) => db::query!(
+            "SELECT w.id AS webhook_id, c.destination_id FROM webhooks w
+             JOIN connections c ON c.source_id = w.source_id AND c.destination_id = {destination_id}
+             WHERE w.id IN ({...present})"
+        )
+        .select_as::<Pair>()
+        .await?
+        .into_iter()
+        .map(|pair| (pair.webhook_id, pair.destination_id))
+        .collect(),
+        None => {
+            let mut targets = sent_before(&present, everywhere).await?;
+            targets.extend(never_sent(&present).await?);
+            targets
+        }
+    };
+    // A destination connected since the lock above isn't locked, so a disconnect could miss what this queues.
+    targets.retain(|(_, destination_id)| locked.binary_search(destination_id).is_ok());
     targets.sort_unstable();
     targets.dedup();
 
@@ -282,29 +320,44 @@ struct Pair {
     destination_id: i64,
 }
 
-/// For webhooks sent before, as [`webhooks::resend_targets`] decides it, in one query.
-async fn sent_before(ids: &[i64]) -> laravel::Result<Vec<(i64, i64)>> {
-    let pairs = db::query!(
-        "WITH latest AS (
-             SELECT DISTINCT ON (webhook_id, destination_id) webhook_id, destination_id, status
-             FROM deliveries
-             WHERE webhook_id IN ({...ids})
-             ORDER BY webhook_id, destination_id, id DESC
-         )
-         SELECT l.webhook_id, l.destination_id
-         FROM latest l
-         JOIN webhooks w ON w.id = l.webhook_id
-         JOIN connections c ON c.source_id = w.source_id AND c.destination_id = l.destination_id
-         WHERE l.status <> 'delivered'
-            OR NOT EXISTS (SELECT 1 FROM latest u WHERE u.webhook_id = l.webhook_id AND u.status <> 'delivered')"
+#[derive(db::FromRow)]
+struct Latest {
+    webhook_id: i64,
+    destination_id: i64,
+    delivered: bool,
+}
+
+/// For webhooks sent before, as [`webhooks::resend_targets`] decides it: the connected destinations
+/// that didn't get it. Those in `everywhere` that every destination got go to all of them again.
+async fn sent_before(ids: &[i64], everywhere: &[i64]) -> laravel::Result<Vec<(i64, i64)>> {
+    let latest = db::query!(
+        "SELECT DISTINCT ON (d.webhook_id, d.destination_id) d.webhook_id, d.destination_id,
+                d.status = 'delivered' AS delivered
+         FROM deliveries d
+         JOIN webhooks w ON w.id = d.webhook_id
+         JOIN connections c ON c.source_id = w.source_id AND c.destination_id = d.destination_id
+         WHERE d.webhook_id IN ({...ids})
+         ORDER BY d.webhook_id, d.destination_id, d.id DESC"
     )
-    .select_as::<Pair>()
+    .select_as::<Latest>()
     .await?;
 
-    Ok(pairs
-        .into_iter()
-        .map(|pair| (pair.webhook_id, pair.destination_id))
-        .collect())
+    let mut targets = Vec::new();
+    for webhook in latest.chunk_by(|a, b| a.webhook_id == b.webhook_id) {
+        let webhook_id = webhook[0].webhook_id;
+        let unfinished = webhook.iter().any(|delivery| !delivery.delivered);
+        if !unfinished && everywhere.binary_search(&webhook_id).is_err() {
+            continue;
+        }
+        targets.extend(
+            webhook
+                .iter()
+                .filter(|delivery| !unfinished || !delivery.delivered)
+                .map(|delivery| (webhook_id, delivery.destination_id)),
+        );
+    }
+
+    Ok(targets)
 }
 
 #[derive(db::FromRow)]
@@ -398,10 +451,15 @@ fn matched_words(matched: u64) -> String {
     }
 }
 
-fn dry_run_message(matched: u64, capped: bool) -> String {
+fn dry_run_message(matched: u64, capped: bool, to_one: bool) -> String {
     match (matched, capped) {
         (0, _) => "Nothing matches these filters.".to_owned(),
+        (1, _) if to_one => "1 webhook matches. A resend sends it to this destination.".to_owned(),
         (1, _) => "1 webhook matches. A resend sends it to the destinations that didn't get it.".to_owned(),
+        (_, false) if to_one => format!(
+            "{} match. A resend sends each to this destination.",
+            webhooks_count(matched)
+        ),
         (_, false) => format!(
             "{} match. A resend sends each to the destinations that didn't get it.",
             webhooks_count(matched)
@@ -414,18 +472,20 @@ fn dry_run_message(matched: u64, capped: bool) -> String {
     }
 }
 
-fn message(matched: u64, resent: u64, capped: bool) -> String {
-    let mut message = match resent {
-        0 if matched == 0 => "Nothing matches these filters.".to_owned(),
-        0 => "Nothing to resend: none of these match a destination.".to_owned(),
-        _ => format!("Matched {}, resent {}.", matched_words(matched), thousands(resent)),
-    };
-    if capped {
-        message.push_str(&format!(
-            " Capped at {}, the newest first. Narrow the filters, like with until, to resend the rest.",
+fn message(matched: u64, resent: u64, next_before: Option<i64>) -> String {
+    match (resent, next_before) {
+        (_, Some(before)) if resent == 0 => format!(
+            "Matched {}, resent 0: none of the newest {} match a destination. To check the rest, send this again with before={before}.",
+            matched_words(matched),
             thousands(MAX_BULK as u64)
-        ));
+        ),
+        (_, Some(before)) => format!(
+            "Matched {}, resent {}, the newest first. To resend the rest, send this again with before={before}.",
+            matched_words(matched),
+            thousands(resent)
+        ),
+        (0, None) if matched == 0 => "Nothing matches these filters.".to_owned(),
+        (0, None) => "Nothing to resend: none of these match a destination.".to_owned(),
+        (_, None) => format!("Matched {}, resent {}.", matched_words(matched), thousands(resent)),
     }
-
-    message
 }

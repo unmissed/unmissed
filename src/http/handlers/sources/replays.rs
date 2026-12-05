@@ -22,7 +22,7 @@ pub async fn matching(me: &Actor, filters: &Filters) -> laravel::Result<Option<u
 }
 
 pub async fn store(me: Actor, source: Source, Query(filters): Query<EventFilters>) -> laravel::Result<Redirect> {
-    let resent = resends::bulk(&me, &filters.on(&source), false).await?;
+    let resent = resends::bulk(&me, &filters.on(&source), None, false).await?;
 
     let toast = match resent.resent {
         0 => "Nothing to resend: none of these match a destination.".to_owned(),

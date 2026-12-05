@@ -82,7 +82,7 @@ async fn admins_and_members_resend_and_viewers_dont(_app: Application) -> larave
 
     for actor in actors().await? {
         let one = resends::one(&actor, &webhook, None).await;
-        let bulk = resends::bulk(&actor, &failed(), false).await;
+        let bulk = resends::bulk(&actor, &failed(), None, false).await;
 
         match actor.role() {
             Role::Viewer => {
@@ -117,7 +117,7 @@ async fn only_admins_forward_rejected_webhooks(_app: Application) -> laravel::Re
     };
 
     for actor in actors().await? {
-        let bulk = resends::bulk(&actor, &rejected, true).await;
+        let bulk = resends::bulk(&actor, &rejected, None, true).await;
         let one = resends::one(&actor, &forged, None).await;
 
         if actor.role() == Role::Admin {
@@ -135,7 +135,7 @@ async fn only_admins_forward_rejected_webhooks(_app: Application) -> laravel::Re
         since: Some(Moment::parse("1h").expect("a span")),
         ..Filters::default()
     };
-    assert_eq!(resends::bulk(&member, &since, true).await?.matched, 0);
+    assert_eq!(resends::bulk(&member, &since, None, true).await?.matched, 0);
 
     Ok(())
 }
@@ -170,6 +170,32 @@ async fn a_failed_webhook_is_resent_only_where_it_failed(app: Application) -> la
 }
 
 #[laravel::test]
+async fn a_destination_since_disconnected_doesnt_stop_a_resend(app: Application) -> laravel::Result<()> {
+    let _http = fake_apps();
+    let user = User::factory().member().create().await?;
+    let (source, webhook) = half_failed().await?;
+    let app_test = source.destinations().await?.remove(0);
+    let app_test_id = app_test.id;
+    laravel::db::query!("DELETE FROM connections WHERE destination_id = {app_test_id}")
+        .statement()
+        .await?;
+
+    // other.test has it and app.test is gone, so it goes to other.test again.
+    app.post(format!("/webhooks/{}/resends", webhook.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+    app.assert_database_count("deliveries", 3).await;
+    app.assert_database_missing(
+        "deliveries",
+        json!({ "destination_id": app_test.id, "status": "pending" }),
+    )
+    .await;
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn an_agent_names_a_status_before_resending_in_bulk(_app: Application) -> laravel::Result<()> {
     let user = User::factory().member().create().await?;
     let agent = Actor::new(
@@ -184,9 +210,12 @@ async fn an_agent_names_a_status_before_resending_in_bulk(_app: Application) -> 
         ..Filters::default()
     };
 
-    assert_eq!(status(&resends::bulk(&agent, &since, true).await.unwrap_err()), 422);
+    assert_eq!(
+        status(&resends::bulk(&agent, &since, None, true).await.unwrap_err()),
+        422
+    );
     // Someone in the app picks any filter, as the source page always has.
-    resends::bulk(&Actor::session(user), &since, true).await?;
+    resends::bulk(&Actor::session(user), &since, None, true).await?;
 
     Ok(())
 }
@@ -215,7 +244,7 @@ async fn actions_log_who_acted_and_how(_app: Application) -> laravel::Result<()>
         source_id: Some(source.id),
         ..failed()
     };
-    resends::bulk(&agent, &on_source, false).await?;
+    resends::bulk(&agent, &on_source, None, false).await?;
 
     let entries = AuditEntry::query().order_by(AuditEntry::id).get().await?;
     assert_eq!(entries.len(), 2);
