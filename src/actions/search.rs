@@ -250,8 +250,8 @@ pub async fn list(actor: &Actor, filters: &Filters, before: Option<i64>, limit: 
 }
 
 /// Which webhooks a search is for: looking at them, or sending them again. A bulk resend leaves out
-/// rejected and duplicate webhooks unless that status is picked on purpose, and rejected ones
-/// unless an admin is resending.
+/// rejected and duplicate webhooks unless that status is picked on purpose, rejected ones unless an
+/// admin is resending, and, with a destination picked, those whose source no longer sends there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Picking {
     Looking,
@@ -322,6 +322,8 @@ pub async fn matching(
          WHERE ({status}::text IS NULL OR outcome = {status})
            AND (NOT {replaying} OR {status}::text IS NOT NULL OR outcome NOT IN ('rejected', 'duplicate'))
            AND (NOT {replaying} OR {admin} OR rejection IS NULL)
+           AND (NOT {replaying} OR {destination_id}::bigint IS NULL
+                OR EXISTS (SELECT 1 FROM connections c WHERE c.source_id = events.source_id AND c.destination_id = {destination_id}))
          ORDER BY id DESC
          LIMIT {limit}"
     )

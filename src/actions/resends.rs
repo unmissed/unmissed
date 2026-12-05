@@ -251,15 +251,25 @@ async fn queue(ids: &[i64], everywhere: &[i64], only: Option<i64>) -> laravel::R
     }
 
     let mut targets = match only {
+        // As with every destination: one that got it in the meantime only gets it again when it was
+        // picked as delivered.
         Some(destination_id) => db::query!(
-            "SELECT w.id AS webhook_id, c.destination_id FROM webhooks w
+            "SELECT w.id AS webhook_id, c.destination_id, COALESCE(latest.status = 'delivered', false) AS delivered
+             FROM webhooks w
              JOIN connections c ON c.source_id = w.source_id AND c.destination_id = {destination_id}
+             LEFT JOIN LATERAL (
+                 SELECT status FROM deliveries d
+                 WHERE d.webhook_id = w.id AND d.destination_id = {destination_id}
+                 ORDER BY d.id DESC
+                 LIMIT 1
+             ) latest ON true
              WHERE w.id IN ({...present})"
         )
-        .select_as::<Pair>()
+        .select_as::<Latest>()
         .await?
         .into_iter()
-        .map(|pair| (pair.webhook_id, pair.destination_id))
+        .filter(|latest| !latest.delivered || everywhere.binary_search(&latest.webhook_id).is_ok())
+        .map(|latest| (latest.webhook_id, latest.destination_id))
         .collect(),
         None => {
             let mut targets = sent_before(&present, everywhere).await?;
@@ -310,12 +320,6 @@ async fn queue(ids: &[i64], everywhere: &[i64], only: Option<i64>) -> laravel::R
 }
 
 struct Target {
-    webhook_id: i64,
-    destination_id: i64,
-}
-
-#[derive(db::FromRow)]
-struct Pair {
     webhook_id: i64,
     destination_id: i64,
 }

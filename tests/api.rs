@@ -359,12 +359,27 @@ async fn a_bulk_resend_through_the_api_needs_a_status(app: Application) -> larav
             "errors.status.0",
             "Choose a status, like failed, before resending webhooks.",
         );
-    for dry_run in ["maybe", ""] {
-        app.post(format!("/api/v1/resends?status=failed&dry_run={dry_run}"))
+    for (query, field, error) in [
+        ("dry_run=maybe", "dry_run", "Use true or false."),
+        ("dry_run=", "dry_run", "Use true or false."),
+        ("dry_run[]=true", "dry_run", "Send dry_run once."),
+        ("dry_run=false&dry_run=true", "dry_run", "Send dry_run once."),
+        (
+            "destination=",
+            "destination",
+            "Use a destination's id, or leave destination out.",
+        ),
+        (
+            "before=",
+            "before",
+            "Use a capped resend's next_before, or leave before out.",
+        ),
+    ] {
+        app.post(format!("/api/v1/resends?status=failed&{query}"))
             .token(&token)
             .await
             .assert_status(422)
-            .assert_json_path("errors.dry_run.0", "Use true or false.");
+            .assert_json_path(&format!("errors.{field}.0"), error);
     }
 
     Ok(())
@@ -467,6 +482,18 @@ async fn a_bulk_resend_to_one_destination_goes_only_there(app: Application) -> l
     };
     assert_eq!(sent(&working).await?, 2, "the picked destination gets it again");
     assert_eq!(sent(&failing).await?, 1, "the other is left alone");
+
+    // Once the source stops sending there, there's nothing to resend to it.
+    let working_id = working.id;
+    laravel::db::query!("DELETE FROM connections WHERE destination_id = {working_id}")
+        .statement()
+        .await?;
+    app.post(format!(
+        "/api/v1/resends?destination={working_id}&status=pending&since=1h&dry_run=true"
+    ))
+    .token(&token)
+    .await
+    .assert_json_path("matched", 0);
 
     Ok(())
 }
