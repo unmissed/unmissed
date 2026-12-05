@@ -153,14 +153,28 @@ async fn a_disconnected_destination_keeps_its_history(app: Application) -> larav
     let user = User::factory().create().await?;
     let source = create!(Source::factory() { name: "Stripe" }).await?;
     source.add_destination("https://app.test/webhooks").await?;
-    let extra = source.add_destination("https://extra.test/webhooks").await?;
-    let webhook = receive(&source, "{}").await?;
-    let mut sent = Delivery::query()
-        .filter(Delivery::webhook_id.eq(webhook.id) & Delivery::destination_id.eq(extra.id))
-        .first_or_fail()
-        .await?;
+    let mut extra = source.add_destination("https://extra.test/webhooks").await?;
+    let to_extra = async |body: &str| -> laravel::Result<Delivery> {
+        let webhook = receive(&source, body).await?;
+        Delivery::query()
+            .filter(Delivery::webhook_id.eq(webhook.id) & Delivery::destination_id.eq(extra.id))
+            .first_or_fail()
+            .await
+    };
+    let mut sent = to_extra("{}").await?;
     update!(sent {
         status: DeliveryStatus::Delivered
+    })
+    .await?;
+    let mut tried = to_extra("{}").await?;
+    update!(tried {
+        status: DeliveryStatus::Retrying,
+        attempts_count: 2
+    })
+    .await?;
+    let untried = to_extra("{}").await?;
+    update!(extra {
+        alerted_at: Some(laravel::now().timestamp())
     })
     .await?;
 
@@ -174,8 +188,11 @@ async fn a_disconnected_destination_keeps_its_history(app: Application) -> larav
             "Destination disconnected. Webhooks from Stripe stop going there.",
         );
 
-    assert!(Destination::find(extra.id).await?.is_some());
-    assert_eq!(deliveries_to(&extra).await?, 1);
+    let extra = Destination::find_or_fail(extra.id).await?;
+    assert!(extra.alerted_at.is_none());
+    assert_eq!(deliveries_to(&extra).await?, 2);
+    assert_eq!(Delivery::find_or_fail(tried.id).await?.status, DeliveryStatus::Failed);
+    assert!(Delivery::find(untried.id).await?.is_none());
 
     app.post(format!("/sources/{}/connections", source.id))
         .acting_as(&user)

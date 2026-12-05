@@ -192,14 +192,33 @@ pub async fn destroy(
         let destination = locked(&destination).await?;
         let connection = connection(&source, &destination).await?;
 
+        let now = laravel::now().timestamp();
+        // Ones already tried keep their attempts, as failed. Ones never tried have nothing to keep.
         db::query!(
             "DELETE FROM deliveries d USING webhooks w
-             WHERE w.id = d.webhook_id AND w.source_id = {source.id}
-               AND d.destination_id = {destination.id} AND d.status IN ('pending', 'retrying')"
+             WHERE w.id = d.webhook_id AND w.source_id = {source.id} AND d.destination_id = {destination.id}
+               AND d.status IN ('pending', 'retrying') AND d.attempts_count = 0"
         )
         .statement()
         .await?;
-        connection.delete().await
+        db::query!(
+            "UPDATE deliveries d SET status = 'failed', locked_until = NULL,
+                    last_error = 'Stopped when this destination was disconnected.', updated_at = {now}
+             FROM webhooks w
+             WHERE w.id = d.webhook_id AND w.source_id = {source.id} AND d.destination_id = {destination.id}
+               AND d.status IN ('pending', 'retrying')"
+        )
+        .statement()
+        .await?;
+        connection.delete().await?;
+
+        // Nothing can be held for it now, so it isn't down for anyone.
+        db::query!(
+            "UPDATE destinations SET alerted_at = NULL
+             WHERE id = {destination.id} AND NOT EXISTS (SELECT 1 FROM connections WHERE destination_id = {destination.id})"
+        )
+        .statement()
+        .await
     })
     .await?;
 

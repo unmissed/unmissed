@@ -442,7 +442,7 @@ export default function Show({
                                 </Link>
                             )}
                             <Deferred data="matching" fallback={<span aria-hidden className="w-0" />}>
-                                {matching && (admin || filters.status !== 'rejected') ? (
+                                {matching && destinations.length > 0 && (admin || filters.status !== 'rejected') ? (
                                     <span className="sm:ml-auto">
                                         <ResendMatching
                                             source={source}

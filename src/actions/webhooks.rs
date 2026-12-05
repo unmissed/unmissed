@@ -75,7 +75,19 @@ pub async fn receive(
             return Ok(webhook);
         }
 
-        for destination_id in &targets {
+        // A disconnect locks the destination first, so a source that just left it doesn't queue to it,
+        // and one deleted since the connections were read isn't a missing key that loses the webhook.
+        for &destination_id in &targets {
+            db::query!("SELECT id FROM destinations WHERE id = {destination_id} FOR KEY SHARE")
+                .statement()
+                .await?;
+        }
+        let connected: Vec<i64> = Connection::query()
+            .filter(Connection::source_id.eq(source.id))
+            .pluck(Connection::destination_id)
+            .await?;
+
+        for destination_id in targets.iter().filter(|id| connected.contains(id)) {
             create!(Delivery {
                 webhook_id: webhook.id,
                 destination_id: *destination_id,
