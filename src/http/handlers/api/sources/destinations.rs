@@ -1,11 +1,9 @@
 use laravel::prelude::*;
-use laravel::validation::Sometimes;
 use serde::Serialize;
 
 use crate::actions::actor::Actor;
-use crate::actions::connections::{self, ConnectionInput, FilterInput};
-use crate::actions::destinations::connection;
-use crate::models::{Connection, Destination, FilterOn, Source, TeamPolicy};
+use crate::actions::connections::{self, ConnectionInput, FilterChanges};
+use crate::models::{Connection, Destination, FilterOn, Source};
 
 /// A source sending to a destination, with which of its webhooks go there.
 #[derive(Serialize)]
@@ -27,17 +25,6 @@ impl From<Connection> for ConnectionView {
             filter_values: connection.filter_values,
         }
     }
-}
-
-/// The filter settings a `PATCH` sends. Each one left out keeps its value.
-#[laravel::input]
-#[validate(authorize(TeamPolicy::manage))]
-pub struct FilterChanges {
-    #[validate(invalid = "Choose the body or a header.")]
-    pub filter_on: Sometimes<Option<FilterOn>>,
-    pub filter_field: Sometimes<Option<String>>,
-    /// `null` sends every webhook.
-    pub filter_values: Sometimes<Option<String>>,
 }
 
 #[derive(Serialize)]
@@ -67,18 +54,7 @@ pub async fn update(
     destination: Destination,
     Valid(changes): Valid<FilterChanges>,
 ) -> laravel::Result<Json<ConnectionView>> {
-    let mut input = FilterInput::from(&connection(&source, &destination).await?);
-    if let Sometimes::Present(on) = changes.filter_on {
-        input.filter_on = on;
-    }
-    if let Sometimes::Present(field) = changes.filter_field {
-        input.filter_field = field;
-    }
-    if let Sometimes::Present(values) = changes.filter_values {
-        input.filter_values = values;
-    }
-
-    let connection = connections::update(&me, &source, &destination, input).await?;
+    let connection = connections::update(&me, &source, &destination, changes).await?;
 
     Ok(Json(connection.into()))
 }

@@ -611,6 +611,8 @@ async fn the_api_is_rate_limited_per_person(app: Application) -> laravel::Result
     let other = User::factory().member().create().await?;
     let token = token_for(&user).await?;
     let other_token = token_for(&other).await?;
+    // The limit refills as time passes, so a slow run would never reach it.
+    app.freeze_time();
 
     for _ in 0..10 {
         app.post("/api/v1/resends?status=failed&dry_run=true")

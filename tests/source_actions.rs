@@ -1,9 +1,10 @@
 use app::actions::actor::{Actor, Via};
-use app::actions::connections::{self, ConnectionInput, FilterInput};
+use app::actions::connections::{self, ConnectionInput, FilterChanges};
 use app::actions::destinations::{self, Deletion, DestinationInput};
-use app::actions::sources::{self, SourceInput};
+use app::actions::sources::{self, SourceChanges, SourceInput};
 use app::models::{AuditAction, AuditEntry, AuditVia, Connection, Destination, Role, Source, User};
 use laravel::testing::prelude::*;
+use laravel::validation::Sometimes;
 
 fn status(error: &laravel::Error) -> u16 {
     error.status().as_u16()
@@ -44,6 +45,27 @@ fn connection_to(destination: &Destination) -> ConnectionInput {
         filter_on: None,
         filter_field: None,
         filter_values: None,
+    }
+}
+
+fn send_everything() -> FilterChanges {
+    FilterChanges {
+        filter_on: Sometimes::Missing,
+        filter_field: Sometimes::Missing,
+        filter_values: Sometimes::Present(None),
+    }
+}
+
+fn no_changes() -> SourceChanges {
+    SourceChanges {
+        name: Sometimes::Missing,
+        signature_scheme: Sometimes::Missing,
+        signing_secret: Sometimes::Missing,
+        signature_header: Sometimes::Missing,
+        dedupe_by: Sometimes::Missing,
+        dedupe_on: Sometimes::Missing,
+        dedupe_field: Sometimes::Missing,
+        retention_days: Sometimes::Missing,
     }
 }
 
@@ -118,14 +140,9 @@ async fn only_admins_change_sources_and_destinations(_app: Application) -> larav
                 .err(),
             destinations::delete(&actor, &spare).await.err(),
             connections::connect(&actor, &source, connection_to(&spare)).await.err(),
-            connections::update(
-                &actor,
-                &source,
-                &connected,
-                FilterInput::from(&Connection::query().first().await?.unwrap()),
-            )
-            .await
-            .err(),
+            connections::update(&actor, &source, &connected, send_everything())
+                .await
+                .err(),
             connections::disconnect(&actor, &source, &connected).await.err(),
         ];
 
@@ -162,16 +179,8 @@ async fn an_admin_does_everything_and_each_change_is_logged(_app: Application) -
     filtered.filter_field = Some("type".to_owned());
     filtered.filter_values = Some("invoice.*".to_owned());
     connections::connect(&admin, &source, filtered).await?;
-    let mut everything = FilterInput::from(
-        &Connection::query()
-            .filter(Connection::destination_id.eq(second.id))
-            .first()
-            .await?
-            .unwrap(),
-    );
-    everything.filter_values = None;
-    let connection = connections::update(&admin, &source, &second, everything).await?;
-    assert_eq!(connection.filter_values, None);
+    let connection = connections::update(&admin, &source, &second, send_everything()).await?;
+    assert_eq!((connection.filter_field, connection.filter_values), (None, None));
 
     let mut slower = DestinationInput::from(&second);
     slower.rate_limit = Some(5);
@@ -259,6 +268,64 @@ async fn actions_check_their_own_input(_app: Application) -> laravel::Result<()>
     let error = destinations::create(&admin, filtered, None).await.unwrap_err();
     assert_eq!(status(&error), 422);
     assert_eq!(Destination::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_change_keeps_what_was_saved_since_the_source_was_read(_app: Application) -> laravel::Result<()> {
+    let admin = as_role(Role::Admin).await?;
+    let stale = Source::factory().create().await?;
+
+    // Someone turns on signature checks after this request read the source...
+    let mut signed = SourceInput::from(&stale);
+    signed.signature_scheme = Some(app::models::SignatureScheme::Stripe);
+    signed.signing_secret = Some("whsec_abc".to_owned());
+    sources::update(&admin, &stale, signed).await?;
+
+    // ...so a rename through the stale copy leaves them on.
+    let renamed = SourceChanges {
+        name: Sometimes::Present("Renamed".to_owned()),
+        ..no_changes()
+    };
+    let saved = sources::change(&admin, &stale, renamed).await?;
+    assert_eq!(saved.name, "Renamed");
+    assert_eq!(saved.signature_scheme, Some(app::models::SignatureScheme::Stripe));
+    assert_eq!(saved.secret().readable().as_deref(), Some("whsec_abc"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_source_is_deleted_once(_app: Application) -> laravel::Result<()> {
+    let admin = as_role(Role::Admin).await?;
+    let source = Source::factory().create().await?;
+
+    sources::delete(&admin, source.clone()).await?;
+    let again = sources::delete(&admin, source)
+        .await
+        .err()
+        .expect("a second delete fails");
+
+    assert_eq!(status(&again), 404);
+    assert_eq!(AuditEntry::query().count().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_secret_needs_a_sender(_app: Application) -> laravel::Result<()> {
+    let admin = as_role(Role::Admin).await?;
+    let source = Source::factory().create().await?;
+
+    let secret_only = SourceChanges {
+        signing_secret: Sometimes::Present(Some("whsec_abc".to_owned())),
+        ..no_changes()
+    };
+    let error = sources::change(&admin, &source, secret_only).await.unwrap_err();
+
+    assert_eq!(status(&error), 422);
+    assert!(Source::find(source.id).await?.unwrap().signing_secret.is_none());
 
     Ok(())
 }

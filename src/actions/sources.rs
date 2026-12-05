@@ -4,7 +4,7 @@
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::validation::{Validate, invalid};
+use laravel::validation::{Sometimes, Validate, invalid};
 use serde_json::json;
 
 use crate::actions::actor::Actor;
@@ -17,6 +17,7 @@ use crate::models::{
 
 #[laravel::input(fills = Source)]
 #[validate(authorize(TeamPolicy::manage))]
+#[derive(Clone)]
 pub struct SourceInput {
     #[validate(
         required.message("Enter a name."),
@@ -99,6 +100,9 @@ impl SourceInput {
     /// Senders' secrets often start with `whsec_`, so pasting just that is an easy slip. A Supabase
     /// secret is made up on the spot, so there's no reason to leave it for later.
     fn check_secret(&self, saved: Option<&Source>) -> laravel::Result<()> {
+        if self.signing_secret.is_some() && self.signature_scheme.is_none() {
+            invalid!(signing_secret => "Choose a sender too. Without one, there's no signature to check.");
+        }
         let keeps_supabase_secret = !self.clear_signing_secret
             && saved.is_some_and(|source| {
                 source.signature_scheme == Some(SignatureScheme::Supabase) && source.signing_secret.is_some()
@@ -140,6 +144,62 @@ impl SourceInput {
                 .filter(|source| source.signature_scheme == Some(scheme))
                 .and_then(|source| source.signing_secret.clone())),
         }
+    }
+}
+
+/// Only the settings to change, as a `PATCH` sends them. Each one left out keeps its saved value.
+#[laravel::input]
+#[validate(authorize(TeamPolicy::manage))]
+#[derive(Clone)]
+pub struct SourceChanges {
+    #[validate(required.message("Enter a name."))]
+    pub name: Sometimes<String>,
+    #[validate(invalid = "Choose a sender from the list.")]
+    pub signature_scheme: Sometimes<Option<SignatureScheme>>,
+    /// `null` removes the saved secret.
+    pub signing_secret: Sometimes<Option<String>>,
+    pub signature_header: Sometimes<Option<String>>,
+    #[validate(invalid = "Choose how to drop copies.")]
+    pub dedupe_by: Sometimes<Option<DedupeBy>>,
+    #[validate(invalid = "Choose the body or a header.")]
+    pub dedupe_on: Sometimes<Option<FilterOn>>,
+    pub dedupe_field: Sometimes<Option<String>>,
+    #[validate(invalid = "Enter a number of days, like 30.")]
+    pub retention_days: Sometimes<Option<i32>>,
+}
+
+impl SourceChanges {
+    /// Every setting: the ones sent, and the rest as `source` has them.
+    fn over(&self, source: &Source) -> SourceInput {
+        let mut input = SourceInput::from(source);
+        input.clear_signing_secret = self.signing_secret.is_null();
+
+        if let Sometimes::Present(name) = &self.name {
+            input.name = name.clone();
+        }
+        if let Sometimes::Present(scheme) = self.signature_scheme {
+            input.signature_scheme = scheme;
+        }
+        if let Sometimes::Present(secret) = &self.signing_secret {
+            input.signing_secret = secret.clone();
+        }
+        if let Sometimes::Present(header) = &self.signature_header {
+            input.signature_header = header.clone();
+        }
+        if let Sometimes::Present(by) = self.dedupe_by {
+            input.dedupe_by = by;
+        }
+        if let Sometimes::Present(on) = self.dedupe_on {
+            input.dedupe_on = on;
+        }
+        if let Sometimes::Present(field) = &self.dedupe_field {
+            input.dedupe_field = field.clone();
+        }
+        if let Sometimes::Present(days) = self.retention_days {
+            input.retention_days = days;
+        }
+
+        input
     }
 }
 
@@ -255,22 +315,34 @@ pub async fn create(actor: &Actor, input: SourceInput) -> laravel::Result<Source
     .await
 }
 
-/// Saves every setting in `input`. To change only some, start from [`SourceInput::from`].
+/// Saves every setting in `input`, as the app's form sends them.
 pub async fn update(actor: &Actor, source: &Source, input: SourceInput) -> laravel::Result<Source> {
+    save(actor, source, |_| input.clone()).await
+}
+
+/// Saves only the settings `changes` sends. The rest keep what's saved when this lands, even if
+/// someone changed them a moment ago.
+pub async fn change(actor: &Actor, source: &Source, changes: SourceChanges) -> laravel::Result<Source> {
+    save(actor, source, |saved| changes.over(saved)).await
+}
+
+async fn save(actor: &Actor, source: &Source, edit: impl Fn(&Source) -> SourceInput) -> laravel::Result<Source> {
     actor.authorize(TeamPolicy::manage, ()).await?;
-    input.validate().await?;
-    input.check_name(Some(source.id)).await?;
-    input.check_secret(Some(source))?;
 
     db::transaction(async |_| {
-        // Read it again under a lock, so the log says what this save changed, not an earlier one.
-        // Not FOR UPDATE, which would wait on every webhook being received for it.
-        db::query!("SELECT id FROM sources WHERE id = {source.id} FOR NO KEY UPDATE")
-            .statement()
+        // Read it again under a lock, so the save builds on, and the log compares with, what's
+        // saved now. Not FOR UPDATE, which would wait on every webhook being received for it.
+        let locked = db::query!("SELECT id FROM sources WHERE id = {source.id} FOR NO KEY UPDATE")
+            .scalar::<i64>()
             .await?;
-        let Some(mut saved) = Source::find(source.id).await? else {
+        let Some(mut saved) = Source::find(source.id).await?.filter(|_| locked.is_some()) else {
             laravel::abort!(404);
         };
+        let input = edit(&saved);
+        input.validate().await?;
+        input.check_name(Some(saved.id)).await?;
+        input.check_secret(Some(&saved))?;
+
         let before = saved.clone();
         let signing_secret = input.sealed_secret(Some(&saved))?;
         update!(saved {
@@ -303,10 +375,14 @@ pub async fn delete(actor: &Actor, source: Source) -> laravel::Result<Deleted> {
     actor.authorize(TeamPolicy::manage, ()).await?;
 
     db::transaction(async |_| {
-        // Holds off webhooks arriving for it meanwhile, so the count is what's deleted.
-        db::query!("SELECT id FROM sources WHERE id = {source.id} FOR UPDATE")
-            .statement()
+        // Holds off webhooks arriving for it meanwhile, so the count is what's deleted. Someone
+        // may have deleted it first.
+        let locked = db::query!("SELECT id FROM sources WHERE id = {source.id} FOR UPDATE")
+            .scalar::<i64>()
             .await?;
+        if locked.is_none() {
+            laravel::abort!(404);
+        }
         let webhooks = db::query!("SELECT COUNT(*) FROM webhooks WHERE source_id = {source.id}")
             .scalar::<i64>()
             .await?

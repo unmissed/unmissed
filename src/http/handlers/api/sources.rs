@@ -1,6 +1,5 @@
 use laravel::prelude::*;
 use laravel::time::Timestamp;
-use laravel::validation::Sometimes;
 use serde::Serialize;
 
 pub mod destinations;
@@ -8,8 +7,8 @@ pub mod stream;
 
 use crate::actions::actor::Actor;
 use crate::actions::agent_safe;
-use crate::actions::sources::{self, Details, SourceInput};
-use crate::models::{Connection, DedupeBy, Destination, FilterOn, SignatureScheme, Source, TeamPolicy};
+use crate::actions::sources::{self, Details, SourceChanges, SourceInput};
+use crate::models::{Connection, DedupeBy, Destination, FilterOn, SignatureScheme, Source};
 
 /// A source as the API shows it. Its signing secret is never returned, only whether one is set.
 #[derive(Serialize)]
@@ -88,60 +87,6 @@ impl From<Details> for SourceView {
     }
 }
 
-/// The settings a `PATCH` sends. Each one left out keeps its value.
-#[laravel::input]
-#[validate(authorize(TeamPolicy::manage))]
-pub struct SourceChanges {
-    #[validate(required.message("Enter a name."))]
-    pub name: Sometimes<String>,
-    #[validate(invalid = "Choose a sender from the list.")]
-    pub signature_scheme: Sometimes<Option<SignatureScheme>>,
-    /// `null` removes the saved secret.
-    pub signing_secret: Sometimes<Option<String>>,
-    pub signature_header: Sometimes<Option<String>>,
-    #[validate(invalid = "Choose how to drop copies.")]
-    pub dedupe_by: Sometimes<Option<DedupeBy>>,
-    #[validate(invalid = "Choose the body or a header.")]
-    pub dedupe_on: Sometimes<Option<FilterOn>>,
-    pub dedupe_field: Sometimes<Option<String>>,
-    #[validate(invalid = "Enter a number of days, like 30.")]
-    pub retention_days: Sometimes<Option<i32>>,
-}
-
-impl SourceChanges {
-    fn over(self, source: &Source) -> SourceInput {
-        let mut input = SourceInput::from(source);
-        input.clear_signing_secret = self.signing_secret.is_null();
-
-        if let Sometimes::Present(name) = self.name {
-            input.name = name;
-        }
-        if let Sometimes::Present(scheme) = self.signature_scheme {
-            input.signature_scheme = scheme;
-        }
-        if let Sometimes::Present(secret) = self.signing_secret {
-            input.signing_secret = secret;
-        }
-        if let Sometimes::Present(header) = self.signature_header {
-            input.signature_header = header;
-        }
-        if let Sometimes::Present(by) = self.dedupe_by {
-            input.dedupe_by = by;
-        }
-        if let Sometimes::Present(on) = self.dedupe_on {
-            input.dedupe_on = on;
-        }
-        if let Sometimes::Present(field) = self.dedupe_field {
-            input.dedupe_field = field;
-        }
-        if let Sometimes::Present(days) = self.retention_days {
-            input.retention_days = days;
-        }
-
-        input
-    }
-}
-
 #[derive(Serialize)]
 pub struct DeletedSource {
     pub deleted: DeletedSourceCounts,
@@ -184,8 +129,7 @@ pub async fn update(
     source: Source,
     Valid(changes): Valid<SourceChanges>,
 ) -> laravel::Result<Json<SourceView>> {
-    let input = changes.over(&source);
-    let source = sources::update(&me, &source, input).await?;
+    let source = sources::change(&me, &source, changes).await?;
 
     Ok(Json(sources::show(&me, source).await?.into()))
 }

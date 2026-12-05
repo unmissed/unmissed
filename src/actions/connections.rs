@@ -4,7 +4,7 @@
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::validation::{Validate, invalid};
+use laravel::validation::{Sometimes, Validate, invalid};
 use serde_json::json;
 
 use crate::actions::actor::Actor;
@@ -32,28 +32,48 @@ pub struct ConnectionInput {
     pub filter_values: Option<String>,
 }
 
-/// Which of a source's webhooks a destination gets, as a form or request sends it.
+/// A filter as a `PATCH` sends it. Each setting left out keeps its saved value.
 #[laravel::input]
 #[validate(authorize(TeamPolicy::manage))]
-pub struct FilterInput {
+#[derive(Clone)]
+pub struct FilterChanges {
     #[validate(invalid = "Choose the body or a header.")]
-    pub filter_on: Option<FilterOn>,
+    pub filter_on: Sometimes<Option<FilterOn>>,
+    #[validate(max_length(200).message("Keep this under :max characters."))]
+    pub filter_field: Sometimes<Option<String>>,
+    /// `null` sends every webhook.
+    #[validate(max_length(2000).message("Keep this under :max characters."))]
+    pub filter_values: Sometimes<Option<String>>,
+}
+
+/// A connection's whole filter, checked as one.
+#[derive(Validate)]
+struct FilterInput {
+    filter_on: Option<FilterOn>,
     #[validate(
         required_with(filter_values).message("Enter the field to match on, like type."),
         max_length(200).message("Keep this under :max characters.")
     )]
-    pub filter_field: Option<String>,
+    filter_field: Option<String>,
     #[validate(max_length(2000).message("Keep this under :max characters."))]
-    pub filter_values: Option<String>,
+    filter_values: Option<String>,
 }
 
-impl FilterInput {
-    /// The filter a connection has now, to change part of it.
-    pub fn from(connection: &Connection) -> Self {
-        Self {
-            filter_on: connection.filter_on,
-            filter_field: connection.filter_field.clone(),
-            filter_values: connection.filter_values.clone(),
+impl FilterChanges {
+    /// The whole filter: the settings sent, and the rest as `connection` has them.
+    fn over(&self, connection: &Connection) -> FilterInput {
+        let sent = |field: &Sometimes<Option<String>>, saved: &Option<String>| match field {
+            Sometimes::Present(value) => value.clone(),
+            Sometimes::Missing => saved.clone(),
+        };
+
+        FilterInput {
+            filter_on: match self.filter_on {
+                Sometimes::Present(on) => on,
+                Sometimes::Missing => connection.filter_on,
+            },
+            filter_field: sent(&self.filter_field, &connection.filter_field),
+            filter_values: sent(&self.filter_values, &connection.filter_values),
         }
     }
 }
@@ -108,8 +128,9 @@ pub async fn connect(actor: &Actor, source: &Source, input: ConnectionInput) -> 
     let filter = Filter::new(input.filter_on, input.filter_field, input.filter_values)?;
 
     db::transaction(async |_| {
-        // Holds off a destination delete meanwhile.
-        let exists = db::query!("SELECT id FROM destinations WHERE id = {input.destination_id} FOR KEY SHARE")
+        // Holds off a destination delete meanwhile, and queues a second connect of the same pair
+        // behind this one, so it finds this connection rather than failing on the unique index.
+        let exists = db::query!("SELECT id FROM destinations WHERE id = {input.destination_id} FOR NO KEY UPDATE")
             .scalar::<i64>()
             .await?
             .is_some();
@@ -149,20 +170,24 @@ pub async fn connect(actor: &Actor, source: &Source, input: ConnectionInput) -> 
     .await
 }
 
-/// Changes which of this source's webhooks a destination gets.
+/// Changes which of this source's webhooks a destination gets. Settings left out keep what's
+/// saved when this lands.
 pub async fn update(
     actor: &Actor,
     source: &Source,
     destination: &Destination,
-    input: FilterInput,
+    changes: FilterChanges,
 ) -> laravel::Result<Connection> {
     actor.authorize(TeamPolicy::manage, ()).await?;
-    input.validate().await?;
-    let filter = Filter::new(input.filter_on, input.filter_field, input.filter_values)?;
+    changes.validate().await?;
 
     db::transaction(async |_| {
         let destination = locked(destination).await?;
         let mut connection = connection(source, &destination).await?;
+        let input = changes.over(&connection);
+        input.validate().await?;
+        let filter = Filter::new(input.filter_on, input.filter_field, input.filter_values)?;
+
         let before = connection.clone();
         refilter(&mut connection, &filter).await?;
 

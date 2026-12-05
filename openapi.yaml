@@ -250,7 +250,11 @@ paths:
                 `signing_secret` is write-only. Send a new one to replace it, or `null` to remove it.
                 Left out, the saved secret stays while the signature check stays the same. Picking
                 another sender without a secret leaves the check waiting for one, so webhooks get
-                through unchecked until you send it.
+                through unchecked until you send it. A secret needs a sender: send one without a
+                `signature_scheme` and you get a `422`.
+
+                A `supabase` source always needs a secret, so `null` is refused. Send a new one, or set
+                `signature_scheme` to `null` to turn the check off.
 
                 Only admins can change sources.
             tags: [Sources]
