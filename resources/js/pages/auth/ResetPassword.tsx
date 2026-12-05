@@ -11,7 +11,10 @@ export default function ResetPassword({ email }: { email: string | null }) {
                 title="This reset link no longer works"
                 subtitle="It was used, replaced by a newer one or is over an hour old."
             >
-                <Link href="/forgot-password" className="text-sm font-semibold text-kingfisher-deep hover:underline">
+                <Link
+                    href="/forgot-password"
+                    className="rounded-sm text-sm font-semibold text-kingfisher-deep underline-offset-2 hover:underline"
+                >
                     Get a new link
                 </Link>
             </AuthLayout>

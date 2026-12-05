@@ -12,7 +12,10 @@ export default function Join({ email, role }: { email: string | null; role: Role
                 title="This invite link no longer works"
                 subtitle="It was used, cancelled or is over 7 days old. Ask a teammate for a new one."
             >
-                <Link href="/login" className="text-sm font-semibold text-kingfisher-deep hover:underline">
+                <Link
+                    href="/login"
+                    className="rounded-sm text-sm font-semibold text-kingfisher-deep underline-offset-2 hover:underline"
+                >
                     Sign in instead
                 </Link>
             </AuthLayout>

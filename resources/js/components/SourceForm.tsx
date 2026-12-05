@@ -2,7 +2,7 @@ import { Form } from '@inertiajs/react';
 import { cn } from 'cn';
 import { useRef, useState } from 'react';
 import { LocalhostHint } from '@/components/LocalhostHint';
-import { Button, Field } from '@/components/ui';
+import { Button, Field, FieldError } from '@/components/ui';
 import type { FilterOn, SignatureScheme, Source } from '@/types';
 
 const schemes: { value: SignatureScheme; label: string; secretHint: string }[] = [
@@ -63,11 +63,9 @@ const eventIds: Partial<Record<SignatureScheme, { on: FilterOn; field: string }>
     standard_webhooks: { on: 'header', field: 'webhook-id' },
 };
 
-const controlClass =
-    'rounded-lg border border-ink/20 bg-white px-3 py-2 text-sm text-ink shadow-xs outline-none focus:border-kingfisher focus:ring-2 focus:ring-kingfisher/25';
+const controlClass = 'control';
 
-const selectClass =
-    'mt-1.5 block w-full rounded-lg border border-ink/20 bg-white px-3 py-2 text-sm text-ink shadow-xs outline-none focus:border-kingfisher focus:ring-2 focus:ring-kingfisher/25';
+const selectClass = 'mt-1.5 control control-select w-full';
 
 export default function SourceForm({
     source,
@@ -118,6 +116,7 @@ export default function SourceForm({
                                 name="forward_url"
                                 type="url"
                                 placeholder="https://your-app.com/webhooks/stripe"
+                                className="font-mono text-[13px]"
                                 required
                                 hint="Your app's webhook endpoint. Every webhook is sent here until your app accepts it. You can add more destinations later."
                                 error={errors.forward_url}
@@ -132,7 +131,9 @@ export default function SourceForm({
                             name="signature_scheme"
                             value={scheme}
                             onChange={(event) => setScheme(event.target.value as SignatureScheme | '')}
-                            className="mt-1.5 block w-full rounded-lg border border-ink/20 bg-white px-3 py-2 text-sm text-ink shadow-xs outline-none focus:border-kingfisher focus:ring-2 focus:ring-kingfisher/25"
+                            aria-invalid={errors.signature_scheme ? true : undefined}
+                            aria-describedby={errors.signature_scheme ? 'source-signature_scheme-error' : undefined}
+                            className="mt-1.5 control control-select w-full"
                         >
                             <option value="">Off: accept every webhook</option>
                             {schemes.map((option) => (
@@ -141,14 +142,12 @@ export default function SourceForm({
                                 </option>
                             ))}
                         </select>
-                        <span className="mt-1.5 block text-xs text-ink/60">
+                        <span className="mt-1.5 block text-[13px] leading-5 text-ink-subtle">
                             Turn this on to block fake webhooks. Ones that fail are kept so you can see them, but aren't
                             sent to your app automatically.
                         </span>
                         {errors.signature_scheme && (
-                            <span className="mt-1.5 block text-xs font-medium text-red-700">
-                                {errors.signature_scheme}
-                            </span>
+                            <FieldError id="source-signature_scheme-error">{errors.signature_scheme}</FieldError>
                         )}
                     </label>
 
@@ -188,7 +187,7 @@ export default function SourceForm({
                             <option value="id">Drop copies with the same event ID</option>
                             <option value="content">Drop exact copies (same body)</option>
                         </select>
-                        <span className="mt-1.5 block text-xs text-ink/60">
+                        <span className="mt-1.5 block text-[13px] leading-5 text-ink-subtle">
                             Senders sometimes send the same webhook twice. Copies seen within 7 days are kept here but
                             not sent to your app again.
                         </span>
@@ -200,7 +199,7 @@ export default function SourceForm({
                                 name="dedupe_on"
                                 defaultValue={source?.dedupe_on ?? idLocation.on}
                                 aria-label="Event ID is in"
-                                className="rounded-lg border border-ink/20 bg-white px-2 py-2 text-sm text-ink"
+                                className="control control-select"
                             >
                                 <option value="body">JSON body field</option>
                                 <option value="header">Header</option>
@@ -209,17 +208,17 @@ export default function SourceForm({
                                 name="dedupe_field"
                                 defaultValue={source?.dedupe_field ?? idLocation.field}
                                 aria-label="Event ID field"
+                                aria-invalid={errors.dedupe_field ? true : undefined}
+                                aria-describedby={errors.dedupe_field ? 'source-dedupe_field-error' : undefined}
                                 placeholder="event_id"
                                 required
-                                className="block min-w-0 flex-1 rounded-lg border border-ink/20 bg-white px-3 py-2 font-mono text-[13px] text-ink"
+                                className="control min-w-0 flex-1 font-mono text-[13px]"
                             />
-                            <span className="block w-full text-xs text-ink/60">
+                            <span className="block w-full text-[13px] leading-5 text-ink-subtle">
                                 Use an ID that's unique to each event, not to an order or customer.
                             </span>
                             {errors.dedupe_field && (
-                                <span className="block w-full text-xs font-medium text-red-700">
-                                    {errors.dedupe_field}
-                                </span>
+                                <FieldError id="source-dedupe_field-error">{errors.dedupe_field}</FieldError>
                             )}
                         </div>
                     )}
@@ -232,7 +231,7 @@ export default function SourceForm({
                                 value={retention}
                                 onChange={(event) => setRetention(event.target.value)}
                                 aria-label="Keep webhooks"
-                                className={cn(controlClass, 'block min-w-0 flex-1')}
+                                className={cn(controlClass, 'control-select min-w-0 flex-1')}
                             >
                                 <option value="">Forever</option>
                                 {RETENTION_DAYS.map((days) => (
@@ -251,23 +250,23 @@ export default function SourceForm({
                                     max={3650}
                                     required
                                     aria-label="Days to keep webhooks"
-                                    className={cn(controlClass, 'block w-28')}
+                                    aria-invalid={errors.retention_days ? true : undefined}
+                                    aria-describedby={errors.retention_days ? 'source-retention_days-error' : undefined}
+                                    className={cn(controlClass, 'w-28')}
                                 />
                             )}
                         </div>
-                        <span className="mt-1.5 block text-xs text-ink/60">
+                        <span className="mt-1.5 block text-[13px] leading-5 text-ink-subtle">
                             Older webhooks are deleted to keep your database small. Ones still being retried are always
                             kept.
                         </span>
                         {errors.retention_days && (
-                            <span className="mt-1.5 block text-xs font-medium text-red-700">
-                                {errors.retention_days}
-                            </span>
+                            <FieldError id="source-retention_days-error">{errors.retention_days}</FieldError>
                         )}
                     </label>
 
                     <Button type="submit" disabled={processing}>
-                        {submitLabel}
+                        {processing ? 'Saving…' : submitLabel}
                     </Button>
                 </>
             )}

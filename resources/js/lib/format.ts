@@ -26,14 +26,56 @@ export function bytes(size: number): string {
     return `${(size / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/**
+ * Indents JSON for reading by changing only the whitespace between tokens, so big numbers and repeated keys show
+ * exactly as they were sent. Returns the body untouched when it isn't JSON.
+ */
 export function prettyBody(body: string, contentType: string | null): string {
     if (!contentType?.includes('json')) {
         return body;
     }
 
     try {
-        return JSON.stringify(JSON.parse(body), null, 2);
+        JSON.parse(body);
     } catch {
         return body;
     }
+
+    let out = '';
+    let depth = 0;
+    let inString = false;
+    const newline = () => `\n${'  '.repeat(depth)}`;
+
+    for (let i = 0; i < body.length; i++) {
+        const char = body[i];
+
+        if (inString) {
+            out += char;
+            if (char === '\\') out += body[++i];
+            else if (char === '"') inString = false;
+        } else if (char === '"') {
+            inString = true;
+            out += char;
+        } else if (char === '{' || char === '[') {
+            const rest = body.slice(i + 1).trimStart();
+            if (rest[0] === '}' || rest[0] === ']') {
+                out += char + rest[0];
+                i = body.length - rest.length;
+            } else {
+                depth++;
+                out += char + newline();
+            }
+        } else if (char === '}' || char === ']') {
+            depth--;
+            out += newline() + char;
+        } else if (char === ',') {
+            out += char + newline();
+        } else if (char === ':') {
+            out += ': ';
+        } else if (!/\s/.test(char)) {
+            out += char;
+        }
+    }
+
+    return out;
 }

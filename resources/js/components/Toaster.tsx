@@ -16,7 +16,7 @@ export default function Toaster() {
         <Toast.Provider timeout={SHOW_FOR_MS} limit={1}>
             <FlashToasts />
             <Toast.Portal>
-                <Toast.Viewport className="fixed right-4 bottom-4 left-4 z-50 sm:left-auto sm:w-sm">
+                <Toast.Viewport className="on-ink fixed right-4 bottom-4 left-4 z-50 sm:left-auto sm:w-sm">
                     <ToastList />
                 </Toast.Viewport>
             </Toast.Portal>
@@ -68,13 +68,13 @@ function ToastList() {
         <Toast.Root
             key={toast.id}
             toast={toast}
-            className="absolute right-0 bottom-0 flex w-full items-center gap-3 rounded-xl bg-ink py-2 pr-2 pl-4 text-sm font-medium text-paper shadow-xl transition-[translate,opacity] duration-200 data-ending-style:opacity-0 data-limited:hidden data-starting-style:translate-y-2 data-starting-style:opacity-0"
+            className="absolute right-0 bottom-0 flex w-full items-center gap-3 rounded-xl bg-ink py-2 pr-2 pl-4 text-sm font-medium text-paper shadow-xl ring-1 ring-paper/20 transition-[translate,opacity] duration-200 ease-out data-ending-style:translate-y-1.5 data-ending-style:opacity-0 data-ending-style:duration-150 data-limited:hidden data-starting-style:translate-y-2 data-starting-style:opacity-0"
         >
             <span aria-hidden className="size-2 shrink-0 rounded-full bg-amber" />
             <Toast.Description className="min-w-0 flex-1 py-1 wrap-anywhere" />
             <Toast.Close
                 aria-label="Dismiss"
-                className="grid size-8 shrink-0 place-items-center rounded-md text-paper/60 hover:bg-white/10 hover:text-paper focus-visible:outline-2 focus-visible:outline-paper"
+                className="grid size-8 shrink-0 place-items-center rounded-md text-paper/75 transition-colors duration-150 hover:bg-white/10 hover:text-paper pointer-coarse:size-11"
             >
                 <XIcon weight="bold" aria-hidden className="size-4" />
             </Toast.Close>
