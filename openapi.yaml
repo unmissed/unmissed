@@ -157,17 +157,14 @@ paths:
                 - `webhook` is one webhook. Its `id` field is the webhook's id, and its data is a
                   `StreamedWebhook` as JSON (see the schema below). Webhooks come oldest first, including
                   ones Unmissed rejected or marked as duplicates.
-                - `ping` comes about every 15 seconds while there's nothing new to send, so a client can
-                  tell a quiet source from a dead connection. Ignore its data, which is a single line
-                  break.
+                - `ping` comes about every 15 seconds, so a client can tell a quiet source from a dead
+                  connection. Ignore its data, which is a single line break.
 
                 The server may also send comment lines (starting with `:`) to keep the connection open.
 
                 The stream never sends a final event. The server closes it when the token is revoked or its
                 owner becomes a viewer, when the server restarts or when something goes wrong, so treat any
-                close as a dropped connection and reconnect. Either is noticed within about 15 seconds once
-                there's nothing new to send. While the stream is still catching up on older webhooks, it keeps
-                sending them.
+                close as a dropped connection and reconnect. Either is noticed within about 15 seconds.
 
                 To pick up after a dropped connection, pass the highest webhook id you've received as
                 `after`, or the `ready` id if you haven't received any. The stream then first sends the
@@ -462,7 +459,7 @@ components:
                     example:
                         message: Viewers can only look. Ask an admin to make you a member.
         Unauthenticated:
-            description: The bearer token is missing, unknown or revoked.
+            description: The bearer token is missing, unknown or revoked. Tokens are revoked when their owner becomes a viewer.
             content:
                 application/json:
                     schema:

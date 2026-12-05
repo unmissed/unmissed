@@ -135,7 +135,7 @@ impl Api {
 
         match response.status() {
             StatusCode::UNAUTHORIZED => Err(Failure::permanent(
-                "That token doesn't work. Create a new one on the CLI page.",
+                "That token doesn't work. Create a new one on the CLI page. If you can't see that page, ask an admin to make you a member.",
             )),
             StatusCode::FORBIDDEN => Err(Failure::permanent(refusal(response))),
             StatusCode::NOT_FOUND => Err(Failure::permanent(format!(

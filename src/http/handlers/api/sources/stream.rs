@@ -11,8 +11,8 @@ use crate::models::{ApiToken, Role, Source, TeamPolicy, User, Webhook};
 
 // Bodies can be up to 25 MB each, so a catch-up never holds more than a few in memory...
 const BATCH: u64 = 10;
-/// How many idle polls between checks that the client and its token are still there.
-const CHECK_EVERY: u32 = 15;
+/// How often, in seconds, the stream checks that the client and its token are still there.
+const CHECK_EVERY: i64 = 15;
 /// How long a skipped id is watched for a webhook whose insert commits late.
 const LATE_SECONDS: i64 = 30;
 const MAX_GAPS: usize = 500;
@@ -245,7 +245,7 @@ pub async fn show(
 
     Ok(EventStream::channel(async move |sender| {
         sender.send(Event::new("ready", cursor.after.to_string())).await?;
-        let mut idle = 0;
+        let mut check_at = laravel::now().timestamp().plus(CHECK_EVERY.seconds());
 
         loop {
             let (webhooks, more) = cursor.next(source_id).await?;
@@ -256,18 +256,19 @@ pub async fn show(
                 sender.send(Event::new("webhook", data).id(id)).await?;
             }
 
-            if !more {
-                idle += 1;
-
-                // A revoked token, or one whose owner is now a viewer, stops getting webhooks, and a
-                // ping notices a client that left, so a quiet source isn't polled for nobody...
-                if idle % CHECK_EVERY == 0 {
-                    if !still_listening(&token_hash).await? {
-                        return Ok(());
-                    }
-                    sender.send(Event::new("ping", "")).await?;
+            // A revoked token, or one whose owner is now a viewer, stops getting webhooks even while
+            // a backlog is sending, and a ping notices a client that left, so a quiet source isn't
+            // polled for nobody...
+            let now = laravel::now().timestamp();
+            if now >= check_at {
+                if !still_listening(&token_hash).await? {
+                    return Ok(());
                 }
+                sender.send(Event::new("ping", "")).await?;
+                check_at = now.plus(CHECK_EVERY.seconds());
+            }
 
+            if !more {
                 task::sleep(1.seconds()).await;
             }
         }

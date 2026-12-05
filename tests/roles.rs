@@ -700,13 +700,21 @@ async fn a_listening_cli_stops_when_its_owner_becomes_a_viewer(app: Application)
     let member = User::factory().member().create().await?;
     let (source, _) = source().await?;
     let token = token_for(&app, &member).await?;
-    set_role(&member, Role::Viewer).await?;
 
-    let stream = app.get(format!("/api/sources/{}/stream", source.id)).token(&token);
-    let response = tokio::time::timeout(Duration::from_millis(500), stream)
-        .await
-        .expect("a viewer's stream is refused at once");
-    response.assert_forbidden();
+    let stream = tokio::time::timeout(
+        Duration::from_secs(5),
+        app.get(format!("/api/sources/{}/stream", source.id)).token(&token),
+    );
+    let demote = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        set_role(&member, Role::Viewer).await?;
+        app.travel(16.seconds());
+        Ok::<_, laravel::Error>(())
+    };
+    let (stream, demoted) = tokio::join!(stream, demote);
+    demoted?;
+
+    stream.expect("the stream ends once its owner is a viewer").assert_ok();
 
     Ok(())
 }

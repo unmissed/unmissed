@@ -49,6 +49,8 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
     const role = usePage().props.auth.user?.role;
     const admin = role === 'admin';
     const viewer = role === 'viewer';
+    // Only admins forward a webhook that failed its signature check, even once it's been forwarded.
+    const canSend = !viewer && (admin || !webhook.rejection);
     const pretty = body && webhook.content_type?.includes('json') ? prettyBody(body, webhook.content_type) : null;
 
     usePoll(3000, { only: ['deliveries'] });
@@ -122,9 +124,9 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                                 <div className="font-semibold text-red-700">Rejected: {webhook.rejection}</div>
                                 {!latest && (
                                     <p className="mt-1 text-ink-muted">
-                                        {viewer
-                                            ? "It wasn't sent to your app."
-                                            : "It wasn't sent to your app. If you trust it, forward it anyway."}
+                                        {canSend
+                                            ? "It wasn't sent to your app. If you trust it, forward it anyway."
+                                            : "It wasn't sent to your app."}
                                     </p>
                                 )}
                             </Card>
@@ -159,7 +161,7 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                                             : "Not sent here: it doesn't match this destination's filter."}
                                     </div>
                                 </div>
-                                {!viewer && (
+                                {canSend && (
                                     <Form action={`/webhooks/${webhook.id}/resends`} method="post">
                                         {({ processing }) => (
                                             <>
@@ -202,7 +204,7 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                                         </div>
                                     </div>
                                     <div className="flex shrink-0 items-center gap-2">
-                                        {!viewer &&
+                                        {canSend &&
                                             multiple &&
                                             latestPerDestination.includes(delivery) &&
                                             destinations.some(
@@ -233,7 +235,7 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                                         <StatusBadge status={delivery.status} />
                                     </div>
                                 </div>
-                                <DeliverySummary delivery={delivery} />
+                                <DeliverySummary delivery={delivery} canSend={canSend} />
                                 {delivery.attempts.length > 0 && (
                                     <ol className="divide-y divide-ink/8">
                                         {delivery.attempts.map((attempt) => (
@@ -307,7 +309,7 @@ function Stat({ label, value, title, mono }: { label: string; value: string; tit
     );
 }
 
-function DeliverySummary({ delivery }: { delivery: Delivery }) {
+function DeliverySummary({ delivery, canSend }: { delivery: Delivery; canSend: boolean }) {
     const last = delivery.attempts[0];
     const cause = !last
         ? "Your app didn't accept it."
@@ -324,7 +326,7 @@ function DeliverySummary({ delivery }: { delivery: Delivery }) {
         delivered: delivery.delivered_at
             ? `Your app accepted it ${timeAgo(delivery.delivered_at)}.`
             : 'Your app accepted it.',
-        failed: `${cause} Unmissed stopped trying after 3 days. Resend once your app is fixed.`,
+        failed: `${cause} Unmissed stopped trying after 3 days. ${canSend ? 'Resend once your app is fixed.' : 'Ask an admin to resend it once your app is fixed.'}`,
     }[delivery.status];
 
     return (
