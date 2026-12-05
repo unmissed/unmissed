@@ -10,6 +10,11 @@ pub const MISMATCH: &str = "The signature doesn't match. Check the signing secre
 pub const STALE: &str = "The signature's timestamp is more than 5 minutes off.";
 pub const UNREADABLE: &str =
     "The signing secret can't be read with this server's key. Enter it again on the source's page.";
+pub const SECRET_HEADER_MISSING: &str =
+    "The secret header is missing. Add it to the webhook's HTTP headers in Supabase.";
+pub const SECRET_HEADER_MISMATCH: &str =
+    "The secret header doesn't match. Enter the secret from Supabase again on the source's page.";
+pub const CAL_COM_NO_SECRET: &str = "Cal.com sent this without a secret. Set a secret on the webhook in Cal.com and enter the same one on the source's page.";
 
 const TOLERANCE_SECONDS: i64 = 5 * 60;
 
@@ -34,7 +39,25 @@ pub fn verify(source: &Source, headers: Headers, body: &[u8]) -> Result<(), &'st
         SignatureScheme::Github => github(secret, headers, body),
         SignatureScheme::Shopify => shopify(secret, headers, body),
         SignatureScheme::Slack => slack(secret, headers, body, now),
-        SignatureScheme::StandardWebhooks => standard_webhooks(secret, headers, body, now),
+        SignatureScheme::StandardWebhooks
+        | SignatureScheme::Clerk
+        | SignatureScheme::Resend
+        | SignatureScheme::DodoPayments => standard_webhooks(&base64_key(secret)?, headers, body, now),
+        // Polar secrets made before September 2026 sign with the secret's text as is, newer ones as Standard Webhooks.
+        SignatureScheme::Polar => match standard_webhooks(secret.as_bytes(), headers, body, now) {
+            Err(MISMATCH) => standard_webhooks(&base64_key(secret)?, headers, body, now),
+            checked => checked,
+        },
+        SignatureScheme::Supabase => {
+            let name = source.signature_header.as_deref().unwrap_or_default();
+
+            secret_header(secret, header(headers, name))
+        }
+        SignatureScheme::LemonSqueezy => hex_of_body(secret, header(headers, "x-signature"), body),
+        SignatureScheme::CalCom => match header(headers, "x-cal-signature-256") {
+            Some("no-secret-provided") => Err(CAL_COM_NO_SECRET),
+            value => hex_of_body(secret, value, body),
+        },
         SignatureScheme::Hmac => {
             let name = source.signature_header.as_deref().unwrap_or_default();
 
@@ -85,6 +108,28 @@ fn stripe(secret: &str, headers: Headers, body: &[u8], now: i64) -> Result<(), &
     fresh(timestamp, now)
 }
 
+fn hex_of_body(secret: &str, value: Option<&str>, body: &[u8]) -> Result<(), &'static str> {
+    let signature = value.ok_or(MISSING)?;
+
+    matches_hex(&mac(secret.as_bytes(), &[body]), signature)
+        .then_some(())
+        .ok_or(MISMATCH)
+}
+
+// Supabase database webhooks aren't signed, so the sender repeats a secret in a header of the person's choosing.
+fn secret_header(secret: &str, value: Option<&str>) -> Result<(), &'static str> {
+    let value = value.ok_or(SECRET_HEADER_MISSING)?;
+
+    same_secret(secret, value).then_some(()).ok_or(SECRET_HEADER_MISMATCH)
+}
+
+/// Comparing digests takes the same time however much of the value matches, and hides its length.
+pub fn same_secret(secret: &str, value: &str) -> bool {
+    mac(b"secret-header", &[value.as_bytes()])
+        .verify_slice(&mac(b"secret-header", &[secret.as_bytes()]).finalize().into_bytes())
+        .is_ok()
+}
+
 fn github(secret: &str, headers: Headers, body: &[u8]) -> Result<(), &'static str> {
     let value = header(headers, "x-hub-signature-256").ok_or(MISSING)?;
     let signature = value.strip_prefix("sha256=").ok_or(MISMATCH)?;
@@ -115,20 +160,24 @@ fn slack(secret: &str, headers: Headers, body: &[u8], now: i64) -> Result<(), &'
     fresh(timestamp, now)
 }
 
+/// Standard Webhooks secrets are base64, often after a `whsec_` prefix.
+fn base64_key(secret: &str) -> Result<Vec<u8>, &'static str> {
+    BASE64
+        .decode(secret.strip_prefix("whsec_").unwrap_or(secret))
+        .ok()
+        .filter(|key| !key.is_empty())
+        .ok_or(MISMATCH)
+}
+
 // Standard Webhooks is the scheme Svix, Clerk, Resend and others use; Svix sends its own header prefix...
-fn standard_webhooks(secret: &str, headers: Headers, body: &[u8], now: i64) -> Result<(), &'static str> {
+fn standard_webhooks(key: &[u8], headers: Headers, body: &[u8], now: i64) -> Result<(), &'static str> {
     let named =
         |name: &str| header(headers, &format!("webhook-{name}")).or_else(|| header(headers, &format!("svix-{name}")));
     let id = named("id").ok_or(MISSING)?;
     let timestamp = named("timestamp").ok_or(MISSING)?;
     let value = named("signature").ok_or(MISSING)?;
 
-    let key = BASE64
-        .decode(secret.strip_prefix("whsec_").unwrap_or(secret))
-        .ok()
-        .filter(|key| !key.is_empty())
-        .ok_or(MISMATCH)?;
-    let mac = mac(&key, &[id.as_bytes(), b".", timestamp.as_bytes(), b".", body]);
+    let mac = mac(key, &[id.as_bytes(), b".", timestamp.as_bytes(), b".", body]);
 
     if !value
         .split_whitespace()

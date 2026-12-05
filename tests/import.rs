@@ -388,3 +388,45 @@ async fn a_dry_run_hides_secrets_in_destination_urls(app: Application) -> larave
 
     Ok(())
 }
+
+#[laravel::test]
+async fn named_senders_keep_their_own_signature_check(_app: Application) -> laravel::Result<()> {
+    let url = json!({ "url": "https://app.test/hooks" });
+
+    for (kind, scheme) in [
+        ("POLAR", SignatureScheme::Polar),
+        ("CLERK", SignatureScheme::Clerk),
+        ("RESEND", SignatureScheme::Resend),
+        ("DODO_PAYMENTS", SignatureScheme::DodoPayments),
+        ("LEMON_SQUEEZY", SignatureScheme::LemonSqueezy),
+        ("CAL_COM", SignatureScheme::CalCom),
+        ("SVIX", SignatureScheme::StandardWebhooks),
+    ] {
+        let plan = &hookdeck::plan(&[connection(
+            json!([]),
+            url.clone(),
+            json!({ "auth_type": kind, "auth": { "webhook_secret_key": "whsec_c2VjcmV0" } }),
+        )])[0];
+
+        assert_eq!(plan.signature_scheme, Some(scheme), "{kind}");
+        assert_eq!(plan.signing_secret.as_deref(), Some("whsec_c2VjcmV0"), "{kind}");
+        assert_eq!(plan.signature_header, None, "{kind}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_supabase_header_check_is_imported(_app: Application) -> laravel::Result<()> {
+    let plan = &hookdeck::plan(&[connection(
+        json!([]),
+        json!({ "url": "https://app.test/hooks" }),
+        json!({ "auth_type": "SUPABASE", "auth": { "header_key": "x-webhook-secret", "api_key": "a-long-random-value" } }),
+    )])[0];
+
+    assert_eq!(plan.signature_scheme, Some(SignatureScheme::Supabase));
+    assert_eq!(plan.signature_header.as_deref(), Some("x-webhook-secret"));
+    assert_eq!(plan.signing_secret.as_deref(), Some("a-long-random-value"));
+
+    Ok(())
+}

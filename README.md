@@ -20,7 +20,7 @@ Unmissed receives webhooks from the services you use, keeps each one, and makes 
 - **Your app goes down, your webhooks wait.** Every payment and order is still there when it's back.
 - **Shipped a bug? Replay.** Once the fix is live, resend the webhooks it touched in one click.
 - **One webhook, every app that needs it.** Send each webhook to several places, each retried on its own.
-- **Fake webhooks get blocked.** Signatures from Stripe, GitHub, Shopify, Slack, Clerk and more are checked before anything reaches your app.
+- **Fake webhooks get blocked.** Webhooks from Stripe, GitHub, Shopify, Slack, Polar, Supabase, Clerk, Resend, Dodo Payments, Lemon Squeezy, Cal.com and more are checked before anything reaches your app.
 - **Know before your customers do.** Get an email, Slack or Discord message when an app stops accepting webhooks, and another when it's back.
 - **No per-event bill.** Free to self-host.
 

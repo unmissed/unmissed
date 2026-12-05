@@ -236,14 +236,26 @@ fn source_plan(source: &HookdeckSource) -> SourcePlan {
     let kind = source.kind.as_deref().unwrap_or("WEBHOOK");
     let auth_type = source.config["auth_type"].as_str().unwrap_or(kind);
     let auth = &source.config["auth"];
-    let secret = auth["webhook_secret_key"].as_str().filter(|secret| !secret.is_empty());
+    let secret_key = if auth_type == "SUPABASE" {
+        "api_key"
+    } else {
+        "webhook_secret_key"
+    };
+    let secret = auth[secret_key].as_str().filter(|secret| !secret.is_empty());
 
     let scheme = match auth_type {
         "STRIPE" => Some(SignatureScheme::Stripe),
         "GITHUB" => Some(SignatureScheme::Github),
         "SHOPIFY" => Some(SignatureScheme::Shopify),
         "SLACK" => Some(SignatureScheme::Slack),
-        "STANDARD_WEBHOOKS" | "SVIX" | "CLERK" | "RESEND" => Some(SignatureScheme::StandardWebhooks),
+        "POLAR" => Some(SignatureScheme::Polar),
+        "CLERK" => Some(SignatureScheme::Clerk),
+        "RESEND" => Some(SignatureScheme::Resend),
+        "DODO_PAYMENTS" => Some(SignatureScheme::DodoPayments),
+        "LEMON_SQUEEZY" => Some(SignatureScheme::LemonSqueezy),
+        "CAL_COM" => Some(SignatureScheme::CalCom),
+        "SUPABASE" if auth["header_key"].is_string() => Some(SignatureScheme::Supabase),
+        "STANDARD_WEBHOOKS" | "SVIX" => Some(SignatureScheme::StandardWebhooks),
         "HMAC"
             if auth["algorithm"].as_str().unwrap_or("sha256") == "sha256"
                 && matches!(auth["encoding"].as_str().unwrap_or("base64"), "base64" | "hex") =>
@@ -267,7 +279,7 @@ fn source_plan(source: &HookdeckSource) -> SourcePlan {
             plan.signature_header = auth["header_key"]
                 .as_str()
                 .map(str::to_owned)
-                .filter(|_| scheme == SignatureScheme::Hmac);
+                .filter(|_| matches!(scheme, SignatureScheme::Hmac | SignatureScheme::Supabase));
 
             if secret.is_none() {
                 plan.notes.push(

@@ -188,6 +188,13 @@ const suggestedFilters: Partial<Record<SignatureScheme, { on: FilterOn; field: s
     github: { on: 'header', field: 'x-github-event', example: 'push' },
     shopify: { on: 'header', field: 'x-shopify-topic', example: 'orders/*' },
     slack: { on: 'body', field: 'event.type', example: 'message' },
+    polar: { on: 'body', field: 'type', example: 'order.*' },
+    supabase: { on: 'body', field: 'table', example: 'orders' },
+    clerk: { on: 'body', field: 'type', example: 'user.*' },
+    resend: { on: 'body', field: 'type', example: 'email.*' },
+    dodo_payments: { on: 'body', field: 'type', example: 'payment.*' },
+    lemon_squeezy: { on: 'header', field: 'x-event-name', example: 'order_*' },
+    cal_com: { on: 'body', field: 'triggerEvent', example: 'BOOKING_*' },
     standard_webhooks: { on: 'body', field: 'type', example: 'user.created' },
 };
 

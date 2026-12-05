@@ -52,7 +52,18 @@ impl<'a> Event<'a> {
         };
 
         let event_type = match scheme {
-            Some(SignatureScheme::Stripe | SignatureScheme::StandardWebhooks) => body_text("type"),
+            Some(
+                SignatureScheme::Stripe
+                | SignatureScheme::Polar
+                | SignatureScheme::Clerk
+                | SignatureScheme::Resend
+                | SignatureScheme::DodoPayments
+                | SignatureScheme::StandardWebhooks,
+            ) => body_text("type"),
+            // Like `orders.INSERT`: the table, then the change.
+            Some(SignatureScheme::Supabase) => Some(format!("{}.{}", body_text("table")?, body_text("type")?)),
+            Some(SignatureScheme::LemonSqueezy) => self.header("x-event-name").map(str::to_owned),
+            Some(SignatureScheme::CalCom) => body_text("triggerEvent"),
             Some(SignatureScheme::Github) => {
                 let event = self
                     .header("x-github-event")
@@ -221,6 +232,61 @@ mod tests {
         assert_eq!(
             event_type(Some(SignatureScheme::Github), &[], r#"{"action":"opened"}"#),
             None
+        );
+    }
+
+    #[test]
+    fn named_standard_webhooks_senders_read_the_body_type() {
+        for (scheme, kind) in [
+            (SignatureScheme::Polar, "order.paid"),
+            (SignatureScheme::Clerk, "user.created"),
+            (SignatureScheme::Resend, "email.delivered"),
+            (SignatureScheme::DodoPayments, "payment.succeeded"),
+        ] {
+            let body = format!(r#"{{"type":"{kind}","data":{{}}}}"#);
+
+            assert_eq!(event_type(Some(scheme), &[], &body).as_deref(), Some(kind));
+        }
+    }
+
+    #[test]
+    fn supabase_names_the_table_and_the_change() {
+        let body = r#"{"type":"INSERT","table":"orders","schema":"public","record":{"id":1},"old_record":null}"#;
+
+        assert_eq!(
+            event_type(Some(SignatureScheme::Supabase), &[], body).as_deref(),
+            Some("orders.INSERT")
+        );
+        assert_eq!(
+            event_type(Some(SignatureScheme::Supabase), &[], r#"{"type":"INSERT"}"#),
+            None
+        );
+    }
+
+    #[test]
+    fn lemon_squeezy_reads_the_event_name_header() {
+        let body = r#"{"meta":{"event_name":"order_created"},"data":{"type":"orders"}}"#;
+
+        assert_eq!(
+            event_type(
+                Some(SignatureScheme::LemonSqueezy),
+                &[("X-Event-Name", "order_created")],
+                body
+            )
+            .as_deref(),
+            Some("order_created")
+        );
+        assert_eq!(event_type(Some(SignatureScheme::LemonSqueezy), &[], body), None);
+    }
+
+    #[test]
+    fn cal_com_reads_the_trigger_event() {
+        let body =
+            r#"{"triggerEvent":"BOOKING_CREATED","createdAt":"2026-12-05T12:00:00Z","payload":{"type":"30min"}}"#;
+
+        assert_eq!(
+            event_type(Some(SignatureScheme::CalCom), &[], body).as_deref(),
+            Some("BOOKING_CREATED")
         );
     }
 
