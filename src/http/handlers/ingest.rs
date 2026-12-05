@@ -9,6 +9,9 @@ use laravel::http::header;
 pub async fn store(source: Source, request: Request) -> laravel::Result<Response> {
     let body = request.content().cloned().unwrap_or_default();
     let original_content_type = request.extension::<OriginalContentType>();
+    if let Some(content_type) = original_content_type {
+        content_type.check(&body)?;
+    }
 
     let headers = request
         .headers()

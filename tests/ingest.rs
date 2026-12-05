@@ -269,11 +269,26 @@ async fn malformed_json_is_refused(app: Application) -> laravel::Result<()> {
         .await
         .assert_status(400);
 
-    app.post(format!("/in/{}", source.token))
-        .header("content-type", "application/vnd.api+json")
+    let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+    let bodies: [&[u8]; 4] = [
+        b"not json",
+        br#"{"name":"\uD800"}"#,
+        b"{\"name\":\"\xff\"}",
+        deep.as_bytes(),
+    ];
+    for body in bodies {
+        app.post(format!("/in/{}", source.token))
+            .header("content-type", "application/vnd.api+json")
+            .body(body.to_vec())
+            .await
+            .assert_status(400);
+    }
+
+    app.post("/in/not-a-real-token")
+        .header("content-type", "application/json")
         .body("not json")
         .await
-        .assert_status(400);
+        .assert_not_found();
 
     app.assert_database_empty("webhooks").await;
 
