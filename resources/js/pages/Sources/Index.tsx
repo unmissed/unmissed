@@ -1,7 +1,7 @@
 import { Link, usePage } from '@inertiajs/react';
 import { CaretRightIcon } from '@phosphor-icons/react/dist/ssr/CaretRight';
 import { cn } from 'cn';
-import { buttonClass, Card, Chip, CopyButton, CopyField, PageHeader, type Tone, useCopy } from '@/components/ui';
+import { buttonClass, Card, Chip, CopyButton, PageHeader, type Tone, useCopy } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { dateTime, timeAgo } from '@/lib/format';
 import type { SourceHealth, SourceSummary } from '@/types';
@@ -123,9 +123,9 @@ function SourceCard({ source }: { source: SourceSummary }) {
                     </span>
                 </div>
                 {state === 'failed' && (
-                    <div className="relative z-10 mt-3">
-                        <CopyField value={source.receiving_url} label={`Copy receiving URL for ${source.name}`} />
-                    </div>
+                    <p className="relative z-10 mt-3 rounded-lg bg-paper/60 px-3 py-2 font-mono text-[13px] break-all text-ink ring-1 ring-ink/15 select-all">
+                        {source.receiving_url}
+                    </p>
                 )}
             </Card>
         </li>

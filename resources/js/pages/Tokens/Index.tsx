@@ -103,13 +103,14 @@ export default function Index({ tokens, source, server }: Props) {
                                             aria-label="Token name"
                                             placeholder="My laptop"
                                             aria-invalid={errors.name ? true : undefined}
+                                            aria-describedby={errors.name ? 'token-name-error' : undefined}
                                             className="control min-w-0 flex-1"
                                         />
                                         <Button type="submit" disabled={processing}>
                                             Create token
                                         </Button>
                                     </div>
-                                    {errors.name && <FieldError>{errors.name}</FieldError>}
+                                    {errors.name && <FieldError id={'token-name-error'}>{errors.name}</FieldError>}
                                 </>
                             )}
                         </Form>

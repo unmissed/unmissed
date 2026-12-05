@@ -131,6 +131,8 @@ export default function SourceForm({
                             name="signature_scheme"
                             value={scheme}
                             onChange={(event) => setScheme(event.target.value as SignatureScheme | '')}
+                            aria-invalid={errors.signature_scheme ? true : undefined}
+                            aria-describedby={errors.signature_scheme ? 'source-signature_scheme-error' : undefined}
                             className="mt-1.5 control control-select w-full"
                         >
                             <option value="">Off: accept every webhook</option>
@@ -144,7 +146,9 @@ export default function SourceForm({
                             Turn this on to block fake webhooks. Ones that fail are kept so you can see them, but aren't
                             sent to your app automatically.
                         </span>
-                        {errors.signature_scheme && <FieldError>{errors.signature_scheme}</FieldError>}
+                        {errors.signature_scheme && (
+                            <FieldError id="source-signature_scheme-error">{errors.signature_scheme}</FieldError>
+                        )}
                     </label>
 
                     {selected && (
@@ -204,6 +208,8 @@ export default function SourceForm({
                                 name="dedupe_field"
                                 defaultValue={source?.dedupe_field ?? idLocation.field}
                                 aria-label="Event ID field"
+                                aria-invalid={errors.dedupe_field ? true : undefined}
+                                aria-describedby={errors.dedupe_field ? 'source-dedupe_field-error' : undefined}
                                 placeholder="event_id"
                                 required
                                 className="control min-w-0 flex-1 font-mono text-[13px]"
@@ -211,7 +217,9 @@ export default function SourceForm({
                             <span className="block w-full text-[13px] leading-5 text-ink-subtle">
                                 Use an ID that's unique to each event, not to an order or customer.
                             </span>
-                            {errors.dedupe_field && <FieldError>{errors.dedupe_field}</FieldError>}
+                            {errors.dedupe_field && (
+                                <FieldError id="source-dedupe_field-error">{errors.dedupe_field}</FieldError>
+                            )}
                         </div>
                     )}
 
@@ -242,6 +250,8 @@ export default function SourceForm({
                                     max={3650}
                                     required
                                     aria-label="Days to keep webhooks"
+                                    aria-invalid={errors.retention_days ? true : undefined}
+                                    aria-describedby={errors.retention_days ? 'source-retention_days-error' : undefined}
                                     className={cn(controlClass, 'w-28')}
                                 />
                             )}
@@ -250,7 +260,9 @@ export default function SourceForm({
                             Older webhooks are deleted to keep your database small. Ones still being retried are always
                             kept.
                         </span>
-                        {errors.retention_days && <FieldError>{errors.retention_days}</FieldError>}
+                        {errors.retention_days && (
+                            <FieldError id="source-retention_days-error">{errors.retention_days}</FieldError>
+                        )}
                     </label>
 
                     <Button type="submit" disabled={processing}>

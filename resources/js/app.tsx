@@ -23,8 +23,12 @@ void createInertiaApp({
 
 // A failed submit puts the keyboard on the first field that needs fixing.
 if (typeof document !== 'undefined') {
+    let submitted: HTMLFormElement | null = null;
+
+    document.addEventListener('submit', (event) => (submitted = event.target as HTMLFormElement), true);
     router.on('error', () => {
-        setTimeout(() => document.querySelector<HTMLElement>('form [aria-invalid="true"]')?.focus(), 50);
+        const form = submitted;
+        setTimeout(() => form?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(), 50);
     });
 }
 

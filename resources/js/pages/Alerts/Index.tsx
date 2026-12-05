@@ -4,7 +4,7 @@ import { useState } from 'react';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { Button, Card, Chip, Dot, FieldError, PageHeader, Section } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
-import { dateTime } from '@/lib/format';
+import { dateTime, timeAgo } from '@/lib/format';
 import type { Alert, AlertKind, Outage } from '@/types';
 
 interface Props {
@@ -105,13 +105,16 @@ export default function Index({ alerts, outages, email_ready }: Props) {
                                             required
                                             placeholder={placeholders[kind]}
                                             aria-invalid={errors.target ? true : undefined}
+                                            aria-describedby={errors.target ? 'alert-target-error' : undefined}
                                             className="control min-w-0 flex-1 basis-56 font-mono text-[13px]"
                                         />
                                         <Button type="submit" disabled={processing}>
                                             Add
                                         </Button>
                                     </div>
-                                    {errors.target && <FieldError>{errors.target}</FieldError>}
+                                    {errors.target && (
+                                        <FieldError id={'alert-target-error'}>{errors.target}</FieldError>
+                                    )}
                                     <p className="mt-2 text-[13px] leading-5 text-ink-subtle">
                                         {kind === 'email'
                                             ? email_ready
@@ -129,7 +132,32 @@ export default function Index({ alerts, outages, email_ready }: Props) {
     );
 }
 
-function RightNow({ outages }: { outages: Outage[] }) {
+/** One row per app: several destinations on the same host are the same outage to whoever fixes it. */
+function byApp(outages: Outage[]): Outage[] {
+    const apps = new Map<string, Outage>();
+
+    for (const outage of outages) {
+        const key = `${outage.source_id} ${outage.host}`;
+        const seen = apps.get(key);
+
+        apps.set(
+            key,
+            seen
+                ? {
+                      ...seen,
+                      waiting: seen.waiting + outage.waiting,
+                      since: seen.since < outage.since ? seen.since : outage.since,
+                  }
+                : outage,
+        );
+    }
+
+    return [...apps.values()];
+}
+
+function RightNow({ outages: all }: { outages: Outage[] }) {
+    const outages = byApp(all);
+
     if (outages.length === 0) {
         return (
             <Card className="flex items-center gap-3 px-6 py-5 text-sm text-ink">
@@ -143,7 +171,7 @@ function RightNow({ outages }: { outages: Outage[] }) {
         <Card className="overflow-hidden ring-red-600/30">
             <ul className="divide-y divide-ink/8">
                 {outages.map((outage) => (
-                    <li key={`${outage.source_id}-${outage.host}-${outage.since}`}>
+                    <li key={`${outage.source_id}-${outage.host}`}>
                         <Link
                             href={`/sources/${outage.source_id}`}
                             className="group flex items-start gap-3 px-6 py-4 text-sm -outline-offset-2 transition-colors duration-150 hover:bg-paper/60"
@@ -156,7 +184,9 @@ function RightNow({ outages }: { outages: Outage[] }) {
                                         {outage.host}
                                     </span>
                                 </span>
-                                <span className="mt-0.5 block text-ink-muted">{outageLine(outage)}</span>
+                                <span className="mt-0.5 block text-ink-muted" title={dateTime(outage.since)}>
+                                    {outageLine(outage)}
+                                </span>
                             </span>
                             <CaretRightIcon
                                 weight="bold"
@@ -172,8 +202,8 @@ function RightNow({ outages }: { outages: Outage[] }) {
 }
 
 function outageLine({ since, waiting }: Outage): string {
-    const webhooks = waiting === 1 ? '1 webhook' : `${waiting} webhooks`;
-    const are = waiting === 1 ? 'is' : 'are';
+    // One webhook can be waiting at two endpoints on the same host, so these are deliveries.
+    const deliveries = waiting === 1 ? '1 delivery' : `${waiting.toLocaleString()} deliveries`;
 
-    return `Down since ${dateTime(since)}. ${webhooks} ${are} waiting.`;
+    return `Went down ${timeAgo(since)} · ${deliveries} waiting`;
 }

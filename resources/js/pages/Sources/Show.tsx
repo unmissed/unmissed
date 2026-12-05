@@ -5,7 +5,17 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { retentionLabel, senderName } from '@/components/SourceForm';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import CodeBlock from '@/components/CodeBlock';
-import { buttonClass, Card, Chip, CopyField, labelClass, linkClass, PageHeader, StatusBadge } from '@/components/ui';
+import {
+    buttonClass,
+    Card,
+    Chip,
+    CopyField,
+    labelClass,
+    linkClass,
+    PageHeader,
+    StatusBadge,
+    eyebrowLinkClass,
+} from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { bytes, dateTime, timeAgo } from '@/lib/format';
 import type { Destination, EventFilters, EventRow, Source } from '@/types';
@@ -69,17 +79,16 @@ function ResendMatching({
         filters.since && sinceLabels[filters.since],
     ].filter(Boolean);
 
+    // Each webhook only goes to the destinations whose filters it matches, so the count is a ceiling.
+    const upTo = count === 1 ? '' : 'up to ';
+
     return (
         <ConfirmDialog
-            title={`Resend ${webhooks}?`}
-            description={`${
-                capped
-                    ? `Queues the newest ${count.toLocaleString()} matching webhooks`
-                    : count === 1
-                      ? 'Queues the matching webhook'
-                      : `Queues all ${count.toLocaleString()} matching webhooks`
-            } for your app again. Filters: ${applied.join(', ')}.`}
-            action={`Resend ${webhooks}`}
+            title={`Resend ${upTo}${webhooks}?`}
+            description={`${capped ? `Only the newest ${count.toLocaleString()} matching webhooks are checked. ` : ''}${
+                count === 1 ? 'It goes' : 'Each one goes'
+            } to the destinations it was sent to before or, if it was never sent, to those whose filters it matches. Filters: ${applied.join(', ')}.`}
+            action={`Resend ${upTo}${webhooks}`}
             disabled={disabled}
             onConfirm={(visit) =>
                 router.post(`/sources/${source.id}/replays${query(filters)}`, undefined, {
@@ -135,27 +144,47 @@ function query(filters: EventFilters, before?: number) {
 function FilterBar({
     source,
     filters,
-    onBusy,
+    q,
+    setQ,
+    onVisit,
+    failed,
+    setFailed,
     children,
 }: {
     source: Source;
     filters: EventFilters;
-    onBusy: (busy: boolean) => void;
+    q: string;
+    setQ: (q: string) => void;
+    onVisit: (change: 1 | -1) => void;
+    failed: boolean;
+    setFailed: (failed: boolean) => void;
     children?: ReactNode;
 }) {
-    const [q, setQ] = useState(filters.q ?? '');
     const first = useRef(true);
     const pending = useRef<ReturnType<typeof setTimeout>>(undefined);
 
+    const attempted = useRef<Partial<EventFilters>>({});
+
     const apply = (next: Partial<EventFilters>) => {
         clearTimeout(pending.current);
+        attempted.current = next;
+        let settled = false;
 
         router.get(`/sources/${source.id}${query({ ...filters, q: q.trim() || null, ...next })}`, undefined, {
             preserveState: true,
             preserveScroll: true,
             replace: true,
-            onStart: () => onBusy(true),
-            onFinish: () => onBusy(false),
+            onStart: () => {
+                onVisit(1);
+                setFailed(false);
+            },
+            // A newer search replacing this one isn't a failure.
+            onCancel: () => (settled = true),
+            onSuccess: () => (settled = true),
+            onFinish: () => {
+                onVisit(-1);
+                if (!settled) setFailed(true);
+            },
         });
     };
 
@@ -165,8 +194,6 @@ function FilterBar({
             return;
         }
 
-        // Stale from the first keystroke, so nothing acts on results the search is about to replace.
-        onBusy(true);
         pending.current = setTimeout(() => apply({}), 350);
 
         return () => clearTimeout(pending.current);
@@ -217,6 +244,21 @@ function FilterBar({
                 <option value="7d">Last 7 days</option>
                 <option value="30d">Last 30 days</option>
             </select>
+            {failed && (
+                <p
+                    role="alert"
+                    className="col-span-2 flex flex-wrap items-center gap-x-3 text-sm text-red-700 sm:basis-full"
+                >
+                    Couldn’t update webhooks.
+                    <button
+                        type="button"
+                        onClick={() => apply(attempted.current)}
+                        className={cn(linkClass, 'pointer-coarse:-my-3 pointer-coarse:py-3')}
+                    >
+                        Retry
+                    </button>
+                </p>
+            )}
             {children}
         </div>
     );
@@ -234,13 +276,18 @@ function EventStatus({ event }: { event: EventRow }) {
     );
 }
 
-function EventName({ event }: { event: EventRow }) {
+function EventName({ event, truncate = false }: { event: EventRow; truncate?: boolean }) {
+    const name = event.event_type ?? (event.method === 'POST' ? 'Webhook' : event.method);
+
     return (
-        <span className="font-mono text-[13px]">
-            <span className="font-medium text-ink group-hover:text-kingfisher-deep">
-                {event.event_type ?? (event.method === 'POST' ? 'Webhook' : event.method)}
+        <span className={cn('font-mono text-[13px]', truncate && 'flex min-w-0 items-baseline gap-1.5')}>
+            <span
+                className={cn('font-medium text-ink group-hover:text-kingfisher-deep', truncate && 'min-w-0 truncate')}
+                title={truncate ? name : undefined}
+            >
+                {name}
             </span>{' '}
-            <span className="text-ink-subtle tabular-nums">#{event.id}</span>
+            <span className="shrink-0 text-ink-subtle tabular-nums">#{event.id}</span>
         </span>
     );
 }
@@ -278,16 +325,17 @@ export default function Show({
     // A function, because usePoll keeps plain options from mount and filters change without remounting.
     usePoll(3000, () => ({ only: filtered ? ['events', 'older', 'matching'] : ['events', 'older'] }));
     const admin = usePage().props.auth.user?.role === 'admin';
-    const [busy, setBusy] = useState(false);
+    const [q, setQ] = useState(filters.q ?? '');
+    const [visits, setVisits] = useState(0);
+    const [failed, setFailed] = useState(false);
+    // Stale from the first keystroke until the newest search has loaded, so nothing acts on results about to change.
+    const busy = visits > 0 || (q.trim() || null) !== (filters.q?.trim() || null);
 
     return (
         <AppLayout title={source.name}>
             <PageHeader
                 eyebrow={
-                    <Link
-                        href="/sources"
-                        className="rounded-sm hover:text-ink pointer-coarse:-my-3 pointer-coarse:inline-block pointer-coarse:py-3"
-                    >
+                    <Link href="/sources" className={eyebrowLinkClass}>
                         Sources
                     </Link>
                 }
@@ -345,7 +393,15 @@ export default function Show({
             <h2 className="mt-10 text-lg font-bold text-ink">Webhooks</h2>
 
             {(filtered || events.length > 0 || paged) && (
-                <FilterBar source={source} filters={filters} onBusy={setBusy}>
+                <FilterBar
+                    source={source}
+                    filters={filters}
+                    q={q}
+                    setQ={setQ}
+                    onVisit={(change) => setVisits((count) => Math.max(0, count + change))}
+                    failed={failed}
+                    setFailed={setFailed}
+                >
                     {filtered && (
                         <div className="col-span-2 flex flex-wrap items-center gap-x-4 gap-y-2 sm:basis-full">
                             <Deferred
@@ -353,15 +409,20 @@ export default function Show({
                                 fallback={<span className="text-sm text-ink-subtle">Counting…</span>}
                             >
                                 <span className="text-sm text-ink-muted tabular-nums" role="status">
-                                    {busy
-                                        ? 'Updating webhooks…'
-                                        : (matching ?? 0) > MAX_REPLAY
-                                          ? `${MAX_REPLAY.toLocaleString()}+ matching`
-                                          : `${(matching ?? 0).toLocaleString()} matching`}
+                                    {failed
+                                        ? 'Showing earlier results'
+                                        : busy
+                                          ? 'Updating webhooks…'
+                                          : (matching ?? 0) > MAX_REPLAY
+                                            ? `${MAX_REPLAY.toLocaleString()}+ matching`
+                                            : `${(matching ?? 0).toLocaleString()} matching`}
                                 </span>
                             </Deferred>
                             {events.length > 0 && (
-                                <Link href={`/sources/${source.id}`} className={cn(linkClass, 'text-sm')}>
+                                <Link
+                                    href={`/sources/${source.id}`}
+                                    className={cn(linkClass, 'text-sm pointer-coarse:-my-3 pointer-coarse:py-3')}
+                                >
                                     Clear filters
                                 </Link>
                             )}
@@ -383,7 +444,7 @@ export default function Show({
             )}
 
             <div
-                aria-busy={busy || undefined}
+                aria-busy={(busy && !failed) || undefined}
                 className="transition-opacity duration-200 ease-out aria-busy:opacity-50 aria-busy:delay-150"
             >
                 {events.length === 0 && filtered ? (
@@ -474,10 +535,10 @@ export default function Show({
                                         <td className="max-w-0 px-5 py-3 md:w-2/5">
                                             <Link
                                                 href={`/webhooks/${event.id}`}
-                                                className="block truncate outline-hidden after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-kingfisher-deep focus-visible:after:ring-inset"
+                                                className="flex min-w-0 outline-hidden after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-kingfisher-deep focus-visible:after:ring-inset"
                                                 aria-label={`Webhook ${event.id}${event.event_type ? `, ${event.event_type}` : ''}`}
                                             >
-                                                <EventName event={event} />
+                                                <EventName event={event} truncate />
                                             </Link>
                                         </td>
                                         <td className="px-5 py-3">

@@ -1,10 +1,10 @@
 import { Form, Link, router } from '@inertiajs/react';
 import { PlusIcon } from '@phosphor-icons/react/dist/ssr/Plus';
-import { type Ref, useRef, useState } from 'react';
+import { type Ref, useId, useRef, useState } from 'react';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { LocalhostHint } from '@/components/LocalhostHint';
 import SourceForm from '@/components/SourceForm';
-import { Button, Card, CopyField, FieldError, PageHeader, Section } from '@/components/ui';
+import { Button, Card, CopyField, FieldError, PageHeader, Section, eyebrowLinkClass } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import type { Destination, FilterOn, SignatureScheme, Source } from '@/types';
 
@@ -27,10 +27,7 @@ export default function Edit({
         <AppLayout title={`Edit ${source.name}`}>
             <PageHeader
                 eyebrow={
-                    <Link
-                        href={`/sources/${source.id}`}
-                        className="rounded-sm hover:text-ink pointer-coarse:-my-3 pointer-coarse:inline-block pointer-coarse:py-3"
-                    >
+                    <Link href={`/sources/${source.id}`} className={eyebrowLinkClass}>
                         {source.name}
                     </Link>
                 }
@@ -88,13 +85,14 @@ export default function Edit({
                                             id="new-destination-url"
                                             placeholder="https://analytics.example.com/hooks"
                                             aria-invalid={errors.url ? true : undefined}
+                                            aria-describedby={errors.url ? 'new-destination-error' : undefined}
                                         />
                                         <Button type="submit" disabled={processing}>
                                             Add
                                         </Button>
                                     </div>
                                     <LocalhostHint input={newUrl} />
-                                    {errors.url && <FieldError>{errors.url}</FieldError>}
+                                    {errors.url && <FieldError id="new-destination-error">{errors.url}</FieldError>}
                                     <FilterFields scheme={source.signature_scheme} errors={errors} />
                                     <RateFields key={destinations.length} errors={errors} />
                                 </>
@@ -151,6 +149,7 @@ function DestinationRow({
                             defaultValue={destination.url}
                             aria-label={`Destination ${destination.url}`}
                             aria-invalid={errors.url ? true : undefined}
+                            aria-describedby={errors.url ? `${bag}-error` : undefined}
                         />
                         {isDirty && (
                             <Button type="submit" variant="secondary" disabled={processing}>
@@ -172,7 +171,7 @@ function DestinationRow({
                         )}
                     </div>
                     <LocalhostHint input={url} />
-                    {errors.url && <FieldError>{errors.url}</FieldError>}
+                    {errors.url && <FieldError id={`${bag}-error`}>{errors.url}</FieldError>}
                     <FilterFields destination={destination} scheme={scheme} errors={errors} />
                     <RateFields destination={destination} errors={errors} />
                 </>
@@ -204,6 +203,7 @@ function FilterFields({
     const suggestion = (scheme && suggestedFilters[scheme]) || { on: 'body', field: 'type', example: 'invoice.*' };
     const hasFilter = Boolean(destination?.filter_field);
     const [open, setOpen] = useState(hasFilter || Boolean(errors.filter_field || errors.filter_values));
+    const id = useId();
 
     if (!open) {
         return (
@@ -231,19 +231,23 @@ function FilterFields({
                     defaultValue={destination?.filter_field ?? (hasFilter ? '' : suggestion.field)}
                     placeholder={suggestion.field}
                     aria-label="Field"
+                    aria-invalid={errors.filter_field ? true : undefined}
+                    aria-describedby={errors.filter_field ? `${id}-filter_field` : undefined}
                     className="control min-w-0 flex-1 font-mono text-[13px]"
                 />
             </div>
-            {errors.filter_field && <FieldError>{errors.filter_field}</FieldError>}
+            {errors.filter_field && <FieldError id={`${id}-filter_field`}>{errors.filter_field}</FieldError>}
             <textarea
                 name="filter_values"
                 defaultValue={destination?.filter_values ?? ''}
                 placeholder={suggestion.example}
                 rows={2}
                 aria-label="Matching values"
+                aria-invalid={errors.filter_values ? true : undefined}
+                aria-describedby={errors.filter_values ? `${id}-filter_values` : undefined}
                 className="control w-full font-mono text-[13px]"
             />
-            {errors.filter_values && <FieldError>{errors.filter_values}</FieldError>}
+            {errors.filter_values && <FieldError id={`${id}-filter_values`}>{errors.filter_values}</FieldError>}
             {!hasFilter && (
                 <button
                     type="button"
@@ -273,6 +277,8 @@ function RateFields({
     const [limit, setLimit] = useState(String(destination?.rate_limit ?? ''));
     const webhooks = limit.trim() === '1' ? 'webhook' : 'webhooks';
 
+    const id = useId();
+
     if (!open) {
         return (
             <button type="button" onClick={() => setOpen(true)} className={disclosureClass}>
@@ -295,6 +301,8 @@ function RateFields({
                     onChange={(event) => setLimit(event.target.value)}
                     placeholder="10"
                     aria-label="Most webhooks"
+                    aria-invalid={errors.rate_limit ? true : undefined}
+                    aria-describedby={errors.rate_limit ? `${id}-rate_limit` : undefined}
                     className="control w-24"
                 />
                 <select
@@ -307,7 +315,7 @@ function RateFields({
                     <option value="minute">{webhooks} per minute</option>
                 </select>
             </div>
-            {errors.rate_limit && <FieldError>{errors.rate_limit}</FieldError>}
+            {errors.rate_limit && <FieldError id={`${id}-rate_limit`}>{errors.rate_limit}</FieldError>}
             {!hasLimit && (
                 <button
                     type="button"
@@ -334,6 +342,7 @@ function UrlInput(props: {
     placeholder?: string;
     'aria-label'?: string;
     'aria-invalid'?: true;
+    'aria-describedby'?: string;
 }) {
     return (
         <input

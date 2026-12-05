@@ -8,15 +8,7 @@ export default function Login() {
             <Form action="/login" method="post" className="space-y-4" resetOnError={['password']}>
                 {({ errors, processing }) => (
                     <>
-                        <Field
-                            label="Email"
-                            name="email"
-                            type="email"
-                            autoComplete="email"
-                            required
-                            autoFocus
-                            error={errors.email}
-                        />
+                        <Field label="Email" name="email" type="email" autoComplete="email" required autoFocus />
                         <Field
                             label="Password"
                             name="password"
@@ -24,7 +16,8 @@ export default function Login() {
                             maxLength={72}
                             autoComplete="current-password"
                             required
-                            error={errors.password}
+                            // Wrong credentials land here: the password was cleared, so that's where typing starts again.
+                            error={errors.password ?? errors.email}
                         />
                         <div className="flex items-center justify-between gap-4">
                             <label className="flex items-center gap-2 text-sm text-ink-muted">

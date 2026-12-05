@@ -39,6 +39,9 @@ export function Button({
 
 export const linkClass = 'rounded-sm font-semibold text-kingfisher-deep underline-offset-2 hover:underline';
 
+export const eyebrowLinkClass =
+    'relative inline-block max-w-full truncate rounded-sm align-bottom hover:text-ink pointer-coarse:-my-3 pointer-coarse:min-w-11 pointer-coarse:py-3';
+
 export const labelClass = 'text-xs font-semibold tracking-wide text-ink-subtle uppercase';
 
 export function Card({ children, className }: { children: ReactNode; className?: string }) {
@@ -51,7 +54,11 @@ export function Card({ children, className }: { children: ReactNode; className?:
 
 export function FieldError({ id, children }: { id?: string; children: ReactNode }) {
     return (
-        <span id={id} className="mt-1.5 flex items-start gap-1.5 text-[13px] leading-5 font-medium text-red-700">
+        <span
+            id={id}
+            role="alert"
+            className="mt-1.5 flex items-start gap-1.5 text-[13px] leading-5 font-medium text-red-700"
+        >
             <WarningCircleIcon weight="fill" aria-hidden className="mt-[3px] size-3.5 shrink-0" />
             {children}
         </span>
@@ -211,9 +218,12 @@ export function CopyButton({
                     aria-hidden
                     className={cn(
                         'absolute inset-0 size-3.5 transition-[opacity,scale] duration-150 ease-out',
-                        copied && 'scale-50 opacity-0',
+                        (copied || state === 'failed') && 'scale-50 opacity-0',
                     )}
                 />
+                {state === 'failed' && (
+                    <WarningCircleIcon weight="fill" aria-hidden className="absolute inset-0 size-3.5" />
+                )}
                 <CheckIcon
                     weight="bold"
                     aria-hidden
@@ -270,7 +280,7 @@ export function PageHeader({
     return (
         <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="min-w-0">
-                {eyebrow && <div className="mb-1 truncate text-sm text-ink-subtle">{eyebrow}</div>}
+                {eyebrow && <div className="mb-1 flex min-w-0 text-sm text-ink-subtle">{eyebrow}</div>}
                 <h1 tabIndex={-1} className="text-2xl font-bold tracking-tight wrap-anywhere text-ink outline-hidden">
                     {title}
                 </h1>

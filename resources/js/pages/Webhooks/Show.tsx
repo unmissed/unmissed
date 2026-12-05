@@ -4,7 +4,7 @@ import { cn } from 'cn';
 import type { ReactNode } from 'react';
 import { LocalhostAttemptHint } from '@/components/LocalhostHint';
 import CodeBlock from '@/components/CodeBlock';
-import { Button, Card, Chip, labelClass, linkClass, PageHeader, StatusBadge } from '@/components/ui';
+import { Button, Card, Chip, labelClass, linkClass, PageHeader, StatusBadge, eyebrowLinkClass } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { bytes, dateTime, prettyBody, timeAgo } from '@/lib/format';
 import mark from '../../../images/unmissed-mark-on-light.svg';
@@ -52,18 +52,16 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
         <AppLayout title={webhook.event_type ? `${webhook.event_type} #${webhook.id}` : `Webhook #${webhook.id}`}>
             <PageHeader
                 eyebrow={
-                    <Link
-                        href={`/sources/${source.id}`}
-                        className="rounded-sm hover:text-ink pointer-coarse:-my-3 pointer-coarse:inline-block pointer-coarse:py-3"
-                    >
+                    <Link href={`/sources/${source.id}`} className={eyebrowLinkClass}>
                         {source.name}
                     </Link>
                 }
                 title={
                     <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
                         {webhook.event_type ? (
-                            <span className="min-w-0 truncate font-mono text-[1.375rem] tracking-tight">
-                                {webhook.event_type} <span className="font-medium text-ink-subtle">#{webhook.id}</span>
+                            <span className="min-w-0 font-mono text-xl/[1.625rem] tracking-tight sm:text-[1.375rem]/7">
+                                {webhook.event_type}{' '}
+                                <span className="font-medium whitespace-nowrap text-ink-subtle">#{webhook.id}</span>
                             </span>
                         ) : (
                             <>Webhook #{webhook.id}</>

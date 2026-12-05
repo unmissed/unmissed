@@ -1,6 +1,6 @@
 import { Link } from '@inertiajs/react';
 import SourceForm from '@/components/SourceForm';
-import { Card, PageHeader, Section } from '@/components/ui';
+import { Card, PageHeader, Section, eyebrowLinkClass } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 
 export default function Create() {
@@ -8,10 +8,7 @@ export default function Create() {
         <AppLayout title="New source">
             <PageHeader
                 eyebrow={
-                    <Link
-                        href="/sources"
-                        className="rounded-sm hover:text-ink pointer-coarse:-my-3 pointer-coarse:inline-block pointer-coarse:py-3"
-                    >
+                    <Link href="/sources" className={eyebrowLinkClass}>
                         Sources
                     </Link>
                 }

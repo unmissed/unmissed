@@ -174,6 +174,7 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                                                 required
                                                 placeholder="teammate@example.com"
                                                 aria-invalid={errors.email ? true : undefined}
+                                                aria-describedby={errors.email ? 'invite-email-error' : undefined}
                                                 className="control min-w-0 flex-1 basis-full sm:basis-56"
                                             />
                                             <select
@@ -189,7 +190,9 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                                                 Invite
                                             </Button>
                                         </div>
-                                        {errors.email && <FieldError>{errors.email}</FieldError>}
+                                        {errors.email && (
+                                            <FieldError id={'invite-email-error'}>{errors.email}</FieldError>
+                                        )}
                                     </>
                                 )}
                             </Form>
