@@ -25,11 +25,13 @@ const WRITE_BATCH: usize = 5000;
 /// Sends one webhook again: to `destination_id` alone, or where [`webhooks::resend_targets`] says.
 /// Returns the destinations it was queued for, or `None` when there's nowhere to send it.
 pub async fn one(actor: &Actor, webhook: &Webhook, destination_id: Option<i64>) -> laravel::Result<Option<Vec<i64>>> {
-    actor.authorize(TeamPolicy::resend, ()).await?;
     // Forwarding a webhook that failed its signature check overrides the source's settings, and
-    // anyone who can see the receiving URL could have sent it.
+    // anyone who can see the receiving URL could have sent it. One check, so a read-only app is
+    // asked for full access only when that would let its person do it.
     if webhook.rejection.is_some() {
         actor.authorize(TeamPolicy::manage, ()).await?;
+    } else {
+        actor.authorize(TeamPolicy::resend, ()).await?;
     }
 
     let source = Source::find_or_fail(webhook.source_id).await?;
@@ -106,7 +108,12 @@ pub struct BulkResend {
 /// `before`, oldest first. With a destination picked, they go to that destination alone. A dry run
 /// only counts them.
 pub async fn bulk(actor: &Actor, filters: &Filters, before: Option<i64>, dry_run: bool) -> laravel::Result<BulkResend> {
-    actor.authorize(TeamPolicy::resend, ()).await?;
+    // Only admins forward webhooks that failed their signature check, as with a single resend.
+    if filters.status == Some(EventStatus::Rejected) {
+        actor.authorize(TeamPolicy::manage, ()).await?;
+    } else {
+        actor.authorize(TeamPolicy::resend, ()).await?;
+    }
     // Each person's, whether through the API or an agent, so a broad filter can't be repeated quickly...
     rate_limit::attempt(&format!("bulk-resends:{}", actor.id), Limit::per_minute(10)).await??;
     // An agent says what it's resending, so a request missing its filter can't resend everything.
@@ -116,11 +123,6 @@ pub async fn bulk(actor: &Actor, filters: &Filters, before: Option<i64>, dry_run
     if !filters.any() {
         laravel::abort!(422, "Choose a filter before resending webhooks.");
     }
-    // Only admins forward webhooks that failed their signature check, as with a single resend.
-    if filters.status == Some(EventStatus::Rejected) {
-        actor.authorize(TeamPolicy::manage, ()).await?;
-    }
-
     let picking = Picking::Resending {
         admin: actor.role() == Role::Admin,
     };

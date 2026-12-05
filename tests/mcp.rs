@@ -4,7 +4,7 @@ use app::models::{
     ApiToken, AuditAction, AuditEntry, Connection, Delivery, DeliveryStatus, Destination, OauthGrant, OauthToken, Role,
     Scope, SignatureScheme, Source, TokenKind, User, Webhook,
 };
-use laravel::http::{Method, client};
+use laravel::http::client;
 use laravel::model::{create, update};
 use laravel::testing::TestRequest;
 use laravel::testing::prelude::*;
@@ -192,23 +192,26 @@ async fn clients_on_the_2026_07_28_revision_discover_and_list_the_tools(app: App
         assert_eq!(annotations["destructiveHint"], false, "{name}");
         assert_eq!(annotations["idempotentHint"], false, "{name}");
     }
-    for name in [
-        "update_source",
-        "update_destination",
-        "connect_destination",
-        "update_filter",
-    ] {
+    for name in ["update_destination", "connect_destination", "update_filter"] {
         let annotations = tool(name)["annotations"].clone();
         assert_eq!(annotations["readOnlyHint"], false, "{name}");
         assert_eq!(annotations["destructiveHint"], false, "{name}");
         assert_eq!(annotations["idempotentHint"], true, "{name}");
     }
+    // A new address sends held webhooks there, and a shorter retention deletes old ones.
+    assert_eq!(tool("update_destination")["annotations"]["openWorldHint"], true);
+    assert_eq!(tool("update_source")["annotations"]["destructiveHint"], true);
     for name in ["create_source", "create_destination"] {
         let annotations = tool(name)["annotations"].clone();
         assert_eq!(annotations["destructiveHint"], false, "{name}");
         assert_eq!(annotations["idempotentHint"], false, "{name}");
     }
-    for name in ["delete_source", "delete_destination", "disconnect_destination"] {
+    for name in [
+        "delete_source",
+        "delete_destination",
+        "disconnect_destination",
+        "update_source",
+    ] {
         let annotations = tool(name)["annotations"].clone();
         assert_eq!(annotations["readOnlyHint"], false, "{name}");
         assert_eq!(annotations["destructiveHint"], true, "{name}");
@@ -327,32 +330,31 @@ async fn agents_without_a_token_are_pointed_at_the_metadata(app: Application) ->
 }
 
 #[laravel::test]
-async fn browser_apps_call_from_their_own_site_with_a_token(app: Application) -> laravel::Result<()> {
+async fn pages_on_other_sites_cant_call_the_server(app: Application) -> laravel::Result<()> {
     let (_, token) = token_for(Role::Member).await?;
+    let own = url::Url::parse(&laravel::url::to("/"))?.origin().ascii_serialization();
 
-    app.request(Method::OPTIONS, "/mcp")
-        .header("origin", "https://app.example.com")
-        .header("access-control-request-method", "POST")
-        .header(
-            "access-control-request-headers",
-            "authorization, content-type, mcp-protocol-version",
-        )
-        .await
-        .assert_successful()
-        .assert_header("access-control-allow-origin", "*");
     request(&app, &token, "tools/list", json!({}))
-        .header("origin", "https://app.example.com")
+        .header("origin", "https://evil.test")
         .await
-        .assert_ok()
-        .assert_header("access-control-allow-origin", "*");
-    // Without a token, it can read where to get one.
-    app.post("/mcp")
-        .header("origin", "https://app.example.com")
-        .header("content-type", "application/json")
-        .body("{}")
+        .assert_status(403);
+    let mut other_port = url::Url::parse(&own)?;
+    let port = if other_port.port_or_known_default() == Some(8443) {
+        9443
+    } else {
+        8443
+    };
+    other_port.set_port(Some(port)).ok();
+    request(&app, &token, "tools/list", json!({}))
+        .header("origin", other_port.origin().ascii_serialization())
         .await
-        .assert_status(401)
-        .assert_header_contains("access-control-expose-headers", "www-authenticate");
+        .assert_status(403);
+    request(&app, &token, "tools/list", json!({}))
+        .header("origin", own)
+        .await
+        .assert_ok();
+    // Agents like Claude Code send no Origin at all.
+    request(&app, &token, "tools/list", json!({})).await.assert_ok();
 
     Ok(())
 }
@@ -435,7 +437,12 @@ async fn every_role_can_look(app: Application) -> laravel::Result<()> {
         assert_eq!(shown["id"], source.id);
         // Anyone with the receiving URL can send webhooks on to the app...
         assert_eq!(
-            sources.to_string().contains(&source.token) && shown.to_string().contains(&source.token),
+            sources.to_string().contains(&source.token),
+            role != Role::Viewer,
+            "{role:?}"
+        );
+        assert_eq!(
+            shown.to_string().contains(&source.token),
             role != Role::Viewer,
             "{role:?}"
         );
@@ -1058,12 +1065,79 @@ async fn admins_set_up_sources_and_destinations_and_secrets_stay_hidden(app: App
     }));
 
     let message = refused(&app, &token, "show_source", json!({ "source": "Nowhere" })).await;
-    assert_eq!(message, "source: There's no source with that name or id.");
+    assert_eq!(
+        message,
+        "source: There's no source with that name. Find one with list_sources, or send its id as a number."
+    );
+    let message = refused(&app, &token, "show_source", json!({ "source": 999_999 })).await;
+    assert_eq!(
+        message,
+        "source: There's no source #999999. Find one with list_sources."
+    );
     let message = refused(&app, &token, "show_destination", json!({ "destination": 999_999 })).await;
     assert_eq!(
         message,
         "There's no destination #999999. Find one with list_destinations."
     );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_number_is_a_sources_id_and_text_its_name(app: Application) -> laravel::Result<()> {
+    let (_, token) = token_for(Role::Admin).await?;
+    let by_id = Source::factory().create().await?;
+    let mut named = Source::factory().create().await?;
+    update!(named {
+        name: by_id.id.to_string()
+    })
+    .await?;
+
+    let shown = structured(&app, &token, "show_source", json!({ "source": by_id.id.to_string() })).await;
+    assert_eq!(shown["id"], named.id);
+    let shown = structured(&app, &token, "show_source", json!({ "source": by_id.id })).await;
+    assert_eq!(shown["id"], by_id.id);
+
+    structured(&app, &token, "delete_source", json!({ "source": by_id.id.to_string() })).await;
+    assert!(Source::find(by_id.id).await?.is_some());
+    assert!(Source::find(named.id).await?.is_none());
+    let message = refused(&app, &token, "delete_source", json!({ "source": named.id })).await;
+    assert_eq!(
+        message,
+        format!("source: There's no source #{}. Find one with list_sources.", named.id)
+    );
+    assert!(Source::find(by_id.id).await?.is_some());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_read_only_member_isnt_asked_for_access_their_role_lacks(app: Application) -> laravel::Result<()> {
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    let mut signed = source.clone();
+    update!(signed {
+        signature_scheme: Some(SignatureScheme::Stripe),
+        signing_secret: Some(Source::seal("whsec_test")?),
+    })
+    .await?;
+    let webhook = receive(&signed, b"{}").await?;
+    assert!(webhook.rejection.is_some());
+    let (_, token) = app_token(Role::Member, Scope::Read, Resource::Mcp).await?;
+
+    // Full access wouldn't let a member forward it, so it's a plain refusal, not a 403.
+    let message = refused(&app, &token, "resend_webhook", json!({ "id": webhook.id })).await;
+    assert_eq!(message, "Only admins can do that. Ask an admin on your team.");
+    let message = refused(
+        &app,
+        &token,
+        "resend_webhooks",
+        json!({ "status": "rejected", "dry_run": true }),
+    )
+    .await;
+    assert_eq!(message, "Only admins can do that. Ask an admin on your team.");
 
     Ok(())
 }

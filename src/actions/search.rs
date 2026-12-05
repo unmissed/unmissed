@@ -192,11 +192,7 @@ pub async fn find_source(source: &str) -> laravel::Result<Source> {
     };
     let found = match by_id {
         Some(source) => Some(source),
-        None => {
-            db::query!("SELECT * FROM sources WHERE lower(name) = lower({source})")
-                .select_one_as::<Source>()
-                .await?
-        }
+        None => Source::named(source).await?,
     };
 
     match found {

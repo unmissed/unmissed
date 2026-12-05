@@ -74,7 +74,7 @@ pub struct UpdateDestination {
     destination: i64,
     /// A new address, like https://your-app.com/webhooks.
     #[serde(default)]
-    #[schemars(with = "Option<String>")]
+    #[schemars(with = "String")]
     url: Sometimes<String>,
     /// The most webhooks to send it at once, from 1 to 100,000. null for no limit.
     #[serde(default)]
@@ -142,7 +142,7 @@ pub async fn destroy(actor: &Actor, arguments: DeleteDestination) -> Result<Valu
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ConnectDestination {
-    /// The source, by name or id.
+    /// The source: its name, or its id as a number.
     source: SourceRef,
     /// The destination's id.
     destination: i64,
@@ -170,7 +170,7 @@ pub async fn connect(actor: &Actor, arguments: ConnectDestination) -> Result<Val
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateFilter {
-    /// The source, by name or id.
+    /// The source: its name, or its id as a number.
     source: SourceRef,
     /// The destination's id.
     destination: i64,
@@ -204,7 +204,7 @@ pub async fn refilter(actor: &Actor, arguments: UpdateFilter) -> Result<Value, T
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DisconnectDestination {
-    /// The source, by name or id.
+    /// The source: its name, or its id as a number.
     source: SourceRef,
     /// The destination's id.
     destination: i64,

@@ -9,7 +9,7 @@ use laravel::context::{self, Context};
 use laravel::http::header;
 use laravel::prelude::*;
 use laravel::rate_limit::TooManyAttempts;
-use laravel::validation::InvalidInput;
+use laravel::validation::{InvalidInput, invalid};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, ListToolsResult,
     PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
@@ -30,6 +30,7 @@ mod webhooks;
 use crate::actions::actor::Actor;
 use crate::actions::oauth::{self, Resource};
 use crate::http::middleware::OriginalContentType;
+use crate::models::Source;
 
 const INSTRUCTIONS: &str = "Unmissed receives webhooks from sources, like Stripe or GitHub, and \
     sends them on to destinations, your apps. Use these tools to find webhooks, see why deliveries \
@@ -65,12 +66,25 @@ fn service() -> StreamableHttpService<Server, NeverSessionManager> {
         .with_legacy_session_mode(false)
         .with_json_response(true)
         .with_sse_keep_alive(None)
-        // Laravel's TrustHosts already checks the Host, and every call needs a token, so a
-        // rebound DNS name or another site's page gets nowhere without one...
+        // Laravel's TrustHosts already checks the Host...
         .disable_allowed_hosts()
-        .disable_allowed_origins();
+        .with_allowed_origins([app_origin()])
+        .enforce_origin_validation();
 
     StreamableHttpService::new(|| Ok(Server), Arc::new(NeverSessionManager::default()), config)
+}
+
+/// Browsers send an `Origin`, and only pages on the app's own address may call. CLI clients send
+/// none. The port is spelled out, since rmcp lets an origin without one through on any port.
+fn app_origin() -> String {
+    let Ok(url) = url::Url::parse(&laravel::config().app.url) else {
+        return String::new();
+    };
+
+    match (url.host_str(), url.port_or_known_default()) {
+        (Some(host), Some(port)) => format!("{}://{host}:{port}", url.scheme()),
+        _ => String::new(),
+    }
 }
 
 #[derive(Clone)]
@@ -228,7 +242,8 @@ fn trimmed(arguments: Value) -> Value {
     }
 }
 
-/// A source by name, like "Stripe", or by id.
+/// A source by its name, like "Stripe", or by its id as a number. A number is only ever an id
+/// and text only ever a name, so a source named "42" can't be mistaken for source #42.
 #[derive(Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum SourceRef {
@@ -237,15 +252,27 @@ pub enum SourceRef {
 }
 
 impl SourceRef {
-    fn text(self) -> String {
-        match self {
-            Self::Id(id) => id.to_string(),
-            Self::Name(name) => name,
+    async fn find(self) -> laravel::Result<Source> {
+        let found = match &self {
+            Self::Id(id) => Source::find(*id).await?,
+            Self::Name(name) => Source::named(name).await?,
+        };
+
+        match (found, self) {
+            (Some(source), _) => Ok(source),
+            (None, Self::Id(id)) => invalid!(source => format!("There's no source #{id}. Find one with list_sources.")),
+            (None, Self::Name(_)) => {
+                invalid!(source => "There's no source with that name. Find one with list_sources, or send its id as a number.")
+            }
         }
     }
 
-    async fn find(self) -> laravel::Result<crate::models::Source> {
-        crate::actions::search::find_source(&self.text()).await
+    /// The source's id, for the webhook filters.
+    async fn id(source: Option<Self>) -> laravel::Result<Option<String>> {
+        Ok(match source {
+            Some(source) => Some(source.find().await?.id.to_string()),
+            None => None,
+        })
     }
 }
 
@@ -323,11 +350,13 @@ fn tools() -> Vec<Tool> {
              it then with update_source. Only admins can add sources.",
         ),
         tool::<sources::UpdateSource>(
-            Kind::Changes,
+            Kind::ChangesMayDelete,
             "update_source",
             "Change a source",
             "Changes a source's settings. Settings you leave out keep their value. Send \
-             signing_secret null to remove the secret. Only admins can change sources.",
+             signing_secret null to remove the secret. A shorter retention_days deletes older \
+             webhooks, which can't be undone, so check with the person you're helping first. Only \
+             admins can change sources.",
         ),
         tool::<sources::DeleteSource>(
             Kind::Removes,
@@ -360,7 +389,7 @@ fn tools() -> Vec<Tool> {
              until you connect a source with connect_destination. Only admins can add destinations.",
         ),
         tool::<destinations::UpdateDestination>(
-            Kind::Changes,
+            Kind::ChangesMaySend,
             "update_destination",
             "Change a destination",
             "Changes a destination's address or rate limit, for every source sending there. Settings \
@@ -409,6 +438,10 @@ enum Kind {
     Adds,
     /// Calling it again with the same arguments changes nothing more.
     Changes,
+    /// A change that can delete something for good, like old webhooks.
+    ChangesMayDelete,
+    /// A change that can send webhooks to apps, like held ones to a new address.
+    ChangesMaySend,
     /// Deletes or stops something, for good.
     Removes,
 }
@@ -419,6 +452,8 @@ fn tool<T: JsonSchema + 'static>(kind: Kind, name: &'static str, title: &str, de
         Kind::Sends => (false, false, false, true),
         Kind::Adds => (false, false, false, false),
         Kind::Changes => (false, false, true, false),
+        Kind::ChangesMayDelete => (false, true, true, false),
+        Kind::ChangesMaySend => (false, false, true, true),
         Kind::Removes => (false, true, true, false),
     };
     let annotations = ToolAnnotations::with_title(title)

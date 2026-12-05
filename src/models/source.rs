@@ -128,6 +128,13 @@ impl Source {
         str::random(32)
     }
 
+    /// The source with this name, ignoring case, since names are unique regardless of it.
+    pub async fn named(name: &str) -> laravel::Result<Option<Source>> {
+        db::query!("SELECT * FROM sources WHERE lower(name) = lower({name})")
+            .select_one_as::<Source>()
+            .await
+    }
+
     /// Whether another source already has this name, ignoring case.
     pub async fn name_taken(name: &str, except: Option<i64>) -> laravel::Result<bool> {
         let except = except.unwrap_or(0);

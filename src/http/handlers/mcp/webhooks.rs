@@ -38,7 +38,7 @@ impl Status {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ListWebhooks {
-    /// Only this source, by name or id. Leave it out for every source.
+    /// Only this source: its name, or its id as a number. Leave it out for every source.
     source: Option<SourceRef>,
     /// Only webhooks sent to this destination, by id, from list_destinations.
     destination: Option<i64>,
@@ -59,7 +59,7 @@ pub struct ListWebhooks {
 pub async fn index(actor: &Actor, arguments: ListWebhooks) -> Result<Value, ToolError> {
     let limit = page_size(arguments.limit)?;
     let filters = FilterInput {
-        source: arguments.source.map(SourceRef::text),
+        source: SourceRef::id(arguments.source).await?,
         destination: arguments.destination.map(|id| id.to_string()),
         status: arguments.status.map(Status::text),
         q: arguments.q,
@@ -95,7 +95,7 @@ pub async fn show(actor: &Actor, arguments: ShowWebhook) -> Result<Value, ToolEr
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SummarizeFailures {
-    /// Only this source, by name or id.
+    /// Only this source: its name, or its id as a number.
     source: Option<SourceRef>,
     /// Only this destination, by id.
     destination: Option<i64>,
@@ -107,7 +107,7 @@ pub struct SummarizeFailures {
 
 pub async fn failures(actor: &Actor, arguments: SummarizeFailures) -> Result<Value, ToolError> {
     let filters = FilterInput {
-        source: arguments.source.map(SourceRef::text),
+        source: SourceRef::id(arguments.source).await?,
         destination: arguments.destination.map(|id| id.to_string()),
         since: arguments.since,
         until: arguments.until,
@@ -154,7 +154,7 @@ pub struct ResendWebhooks {
     dry_run: bool,
     /// Which webhooks to resend, usually failed.
     status: Status,
-    /// Only this source, by name or id.
+    /// Only this source: its name, or its id as a number.
     source: Option<SourceRef>,
     /// Only to this destination, by id.
     destination: Option<i64>,
@@ -172,7 +172,7 @@ pub async fn bulk_resend(actor: &Actor, arguments: ResendWebhooks) -> Result<Val
     // A filter left blank would be dropped, and the resend would reach further than asked...
     not_blank(&arguments)?;
     let filters = FilterInput {
-        source: arguments.source.map(SourceRef::text),
+        source: SourceRef::id(arguments.source).await?,
         destination: arguments.destination.map(|id| id.to_string()),
         status: Some(arguments.status.text()),
         q: arguments.q,
