@@ -459,13 +459,13 @@ pub async fn store(
         })
         .await?;
 
-        source.add_destination(&url).await?;
+        let destination = source.add_destination(&url).await?;
         audit::record(
             Some(&me),
             Entry::new(AuditAction::SourceCreated)
                 .on(source.id, &source.name)
                 .changes(audit::source_settings(&source))
-                .details(json!({ "destination": audit::url(&url) })),
+                .details(json!({ "destination": audit::url(&url), "destination_id": destination.id })),
         )
         .await?;
 
@@ -608,12 +608,11 @@ pub async fn edit(Authenticated(me): Authenticated<User>, source: Source) -> lar
 
 pub async fn update(
     Authenticated(me): Authenticated<User>,
-    mut source: Source,
+    source: Source,
     Valid(form): Valid<SourceForm>,
 ) -> laravel::Result<Redirect> {
     form.check_name(Some(source.id)).await?;
     form.check_secret(Some(&source))?;
-    let signing_secret = form.sealed_secret(Some(&source))?;
     let toast = match form.awaits_secret() {
         Some(scheme) if source.signature_scheme != Some(scheme) => format!(
             "Source saved. Paste {}'s signing secret to block fake webhooks.",
@@ -631,25 +630,27 @@ pub async fn update(
         db::query!("SELECT id FROM sources WHERE id = {source.id} FOR NO KEY UPDATE")
             .statement()
             .await?;
-        let Some(before) = Source::find(source.id).await? else {
+        let Some(mut saved) = Source::find(source.id).await? else {
             laravel::abort!(404);
         };
-        update!(source {
-            signing_secret: signing_secret.clone(),
+        let before = saved.clone();
+        let signing_secret = form.sealed_secret(Some(&saved))?;
+        update!(saved {
+            signing_secret: signing_secret,
             dedupe_on: form.dedupe_on.filter(|_| form.dedupes_by_id()),
             dedupe_field: form.dedupe_field.clone().filter(|_| form.dedupes_by_id()),
             ..&form
         })
         .await?;
 
-        let changes = audit::source_changes(&before, &source);
+        let changes = audit::source_changes(&before, &saved);
         if changes.is_empty() {
             return Ok(());
         }
         audit::record(
             Some(&me),
             Entry::new(AuditAction::SourceUpdated)
-                .on(source.id, &before.name)
+                .on(saved.id, &before.name)
                 .changes(changes),
         )
         .await

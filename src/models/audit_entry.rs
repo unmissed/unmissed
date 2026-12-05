@@ -141,7 +141,8 @@ pub struct Change {
 }
 
 /// Something a person, or a command on the server, changed. Written only by
-/// [`crate::actions::audit::record`], and never edited or deleted by the app.
+/// [`crate::actions::audit::record`] and never edited. The delivery worker deletes entries older
+/// than [`AuditEntry::KEEP_DAYS`].
 #[model]
 pub struct AuditEntry {
     pub id: i64,
@@ -274,13 +275,13 @@ impl AuditEntry {
         }
         match self.action {
             AuditAction::SourceCreated => {
-                if let Some(url) = self.detail("destination") {
-                    lines.push(format!("Sends to {url}."));
+                if let Some(destination) = self.sent_to() {
+                    lines.push(format!("Sends to {destination}."));
                 }
             }
             AuditAction::WebhookResent | AuditAction::RejectedWebhookForwarded => {
-                if let Some(url) = self.detail("destination") {
-                    lines.push(format!("Only to {url}."));
+                if let Some(destination) = self.sent_to() {
+                    lines.push(format!("Only to {destination}."));
                 }
             }
             AuditAction::WebhooksResent | AuditAction::RejectedWebhooksForwarded => {
@@ -336,6 +337,16 @@ impl AuditEntry {
     fn destination(&self) -> String {
         let url = self.subject_name.as_deref().unwrap_or("somewhere since removed");
         format!("destination #{} ({url})", self.subject())
+    }
+
+    /// The destination named in the details, by number when the entry has it.
+    fn sent_to(&self) -> Option<String> {
+        let url = self.detail("destination")?;
+
+        Some(match self.details["destination_id"].as_i64() {
+            Some(id) => format!("destination #{id} ({url})"),
+            None => url.to_owned(),
+        })
     }
 
     fn detail(&self, key: &str) -> Option<&str> {

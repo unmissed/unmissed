@@ -38,8 +38,8 @@ pub async fn update(
     Valid(form): Valid<UpdatePassword>,
 ) -> laravel::Result<Redirect> {
     db::transaction(async |_| {
-        auth.update_password(&form.password).await?;
         reset_links::revoke(me.id).await?;
+        auth.update_password(&form.password).await?;
         audit::record(
             Some(&me),
             Entry::new(AuditAction::PasswordChanged).on(me.id as i64, &me.email),

@@ -74,15 +74,20 @@ async fn source_changes_are_logged_as_sentences(app: Application) -> laravel::Re
     );
 
     let created = AuditEntry::query().order_by(AuditEntry::id).first_or_fail().await?;
+    let sends_to = Destination::query()
+        .filter(Destination::url.eq("https://app.test/hooks?key=abc"))
+        .first_or_fail()
+        .await?
+        .id;
     assert_eq!(created.actor_id, Some(admin.id));
     assert_eq!(created.subject_id, Some(source.id));
     assert_eq!(
         created.lines(),
         [
-            "Signature check: off.",
-            "Duplicate check: off.",
-            "Retention: forever.",
-            "Sends to https://app.test/…"
+            "Signature check: off.".to_owned(),
+            "Duplicate check: off.".to_owned(),
+            "Retention: forever.".to_owned(),
+            format!("Sends to destination #{sends_to} (https://app.test/…)."),
         ],
         "a new source's settings stay readable after it's deleted"
     );
@@ -271,8 +276,27 @@ async fn destination_urls_and_secret_filters_stay_out_of_the_log(app: Applicatio
         .await
         .assert_redirect();
 
+    app.put(format!("/sources/{}/destinations/{}", github.id, destination.id))
+        .acting_as(&admin)
+        .form([
+            ("url", "https://hooks.slack.test/services/T0/B0/second-secret"),
+            ("filter_on", "header"),
+            ("filter_field", "Authorization"),
+            ("filter_values", "Bearer fifth-secret"),
+        ])
+        .await
+        .assert_redirect();
+
     let entries = AuditEntry::query().order_by(AuditEntry::id).get().await?;
     let (who, id) = (&admin.email, destination.id);
+    assert_eq!(
+        entries[3].sentence(),
+        format!(
+            "{who} changed the filter for {} on destination #{id} (https://hooks.slack.test/…).",
+            github.name
+        ),
+        "a new hidden value is still a change"
+    );
     assert_eq!(
         entries[0].sentence(),
         format!("{who} changed the URL of destination #{id} (https://hooks.slack.test/…)."),
@@ -463,7 +487,7 @@ async fn resends_are_logged_with_their_filter_and_count(app: Application) -> lar
             .first_or_fail()
             .await?
             .lines(),
-        ["Only to https://app.test/…"]
+        [format!("Only to destination #{} (https://app.test/…).", destination.id)]
     );
 
     let mut signed = stripe().await?;
@@ -497,17 +521,46 @@ async fn resends_are_logged_with_their_filter_and_count(app: Application) -> lar
         ]
     );
 
-    audit::record(
-        Some(&admin),
-        Entry::new(AuditAction::WebhooksResent)
-            .on(signed.id, &signed.name)
-            .details(json!({ "count": 3, "rejected": 1, "filters": { "status": "failed" } })),
-    )
-    .await?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_resend_that_mixes_in_rejected_webhooks_says_so(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let member = User::factory().member().create().await?;
+    let source = stripe().await?;
+    webhooks::receive(&source, "POST", vec![], br#"{"type":"a"}"#.to_vec()).await?;
+    let forwarded = webhooks::receive(&source, "POST", vec![], br#"{"type":"b"}"#.to_vec()).await?;
+    // One that failed its signature check, which an admin forwarded and which then failed too.
+    db::query!("UPDATE webhooks SET rejection = 'Signature didn''t match.' WHERE id = {forwarded.id}")
+        .statement()
+        .await?;
+    let fail = async || db::query!("UPDATE deliveries SET status = 'failed'").statement().await;
+
+    fail().await?;
+    app.post(format!("/sources/{}/replays?status=failed", source.id))
+        .acting_as(&member)
+        .await
+        .assert_redirect();
+    let resent = last().await?;
+    assert_eq!(resent.action, AuditAction::WebhooksResent);
     assert_eq!(
-        last().await?.lines(),
-        ["Matching status failed.", "1 of them had failed its signature check."],
-        "a resend that mixes rejected webhooks in says so"
+        (resent.details["count"].as_u64(), resent.details["rejected"].as_u64()),
+        (Some(1), Some(0)),
+        "members skip rejected webhooks"
+    );
+    assert_eq!(resent.lines(), ["Matching status failed."]);
+
+    fail().await?;
+    app.post(format!("/sources/{}/replays?status=failed", source.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
+    let resent = last().await?;
+    assert_eq!(resent.action, AuditAction::WebhooksResent);
+    assert_eq!(
+        resent.lines(),
+        ["Matching status failed.", "1 of them had failed its signature check."]
     );
 
     Ok(())

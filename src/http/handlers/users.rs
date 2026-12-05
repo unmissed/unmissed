@@ -9,7 +9,7 @@ pub mod password_resets;
 
 use crate::actions::audit::{self, Entry};
 use crate::http::handlers::team;
-use crate::models::{ApiToken, AuditAction, Change, Role, TeamPolicy, User};
+use crate::models::{AuditAction, Change, Role, TeamPolicy, User};
 
 #[laravel::input]
 #[validate(authorize(TeamPolicy::manage))]
@@ -98,9 +98,17 @@ pub async fn update(
     Ok(redirect!(team::index))
 }
 
+#[derive(db::FromRow)]
+struct Revoked {
+    id: i64,
+    name: String,
+}
+
 async fn revoke_tokens(me: &User, user: &User) -> laravel::Result<()> {
-    let tokens = ApiToken::query().filter(ApiToken::user_id.eq(user.id)).get().await?;
-    ApiToken::query().filter(ApiToken::user_id.eq(user.id)).delete().await?;
+    // The rows deleted, so a token revoked meanwhile isn't logged twice.
+    let tokens = db::query!("DELETE FROM api_tokens WHERE user_id = {user.id} RETURNING id, name")
+        .select_as::<Revoked>()
+        .await?;
 
     for token in tokens {
         audit::record(

@@ -50,9 +50,7 @@ pub async fn store(
     }
 
     let only = match form.destination_id {
-        Some(id) => Destination::find(id)
-            .await?
-            .map(|destination| audit::url(&destination.url)),
+        Some(id) => Destination::find(id).await?,
         None => None,
     };
     let resent = db::transaction(async |_| {
@@ -68,7 +66,11 @@ pub async fn store(
             Some(&me),
             Entry::new(action)
                 .on(webhook.id, format!("#{}", webhook.id))
-                .details(json!({ "source": source.name, "destination": only })),
+                .details(json!({
+                    "source": source.name,
+                    "destination": only.as_ref().map(|destination| audit::url(&destination.url)),
+                    "destination_id": only.as_ref().map(|destination| destination.id),
+                })),
         )
         .await?;
 

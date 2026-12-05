@@ -227,12 +227,19 @@ pub fn destination_changes(
         differ(&mut changes, "url", Some(from), Some(to));
     }
     differ(&mut changes, "rate_limit", Some(rate(before.0)), Some(rate(after.0)));
-    differ(
-        &mut changes,
-        "filter",
-        Some(filter(before.1, source)),
-        Some(filter(after.1, source)),
-    );
+    let (from, to) = (filter(before.1, source), filter(after.1, source));
+    let refiltered = (&before.1.filter_on, &before.1.filter_field, &before.1.filter_values)
+        != (&after.1.filter_on, &after.1.filter_field, &after.1.filter_values);
+    if from == to && refiltered {
+        changes.push(Change {
+            field: "filter".to_owned(),
+            from: Some("set".to_owned()),
+            to: Some("set".to_owned()),
+            secret: true,
+        });
+    } else {
+        differ(&mut changes, "filter", Some(from), Some(to));
+    }
 
     changes
 }
@@ -318,8 +325,18 @@ fn rate(destination: &Destination) -> String {
     }
 }
 
-/// Headers whose values are credentials, so a filter on one keeps its value out of the log.
-const SECRET_HEADERS: [&str; 4] = ["authorization", "proxy-authorization", "cookie", "x-api-key"];
+/// Words in a header's name that say its value is a credential, so a filter on it keeps the value
+/// out of the log. Broad on purpose: a hidden value costs little, a logged secret a lot.
+const SECRET_WORDS: [&str; 8] = [
+    "auth",
+    "cookie",
+    "key",
+    "password",
+    "secret",
+    "session",
+    "signature",
+    "token",
+];
 
 fn filter(connection: &Connection, source: &Source) -> String {
     let Some(values) = &connection.filter_values else {
@@ -329,7 +346,8 @@ fn filter(connection: &Connection, source: &Source) -> String {
 
     match connection.filter_on {
         Some(FilterOn::Header) => {
-            let secret = SECRET_HEADERS.contains(&field.to_lowercase().as_str())
+            let name = field.to_lowercase();
+            let secret = SECRET_WORDS.iter().any(|word| name.contains(word))
                 || source
                     .secret_header()
                     .is_some_and(|header| header.eq_ignore_ascii_case(field));
