@@ -51,6 +51,22 @@ Rather build it yourself? Clone this repository and run `docker compose up -d --
 
 Stripe and Svix show the signing secret only after you add the URL. Create the source, give them the URL, then paste the secret in.
 
+## Test webhooks on your laptop
+
+The `unmissed` CLI sends every webhook a source receives to the app on your machine. Install it on macOS or Linux:
+
+```sh
+brew install unmissed/tap/unmissed
+```
+
+Or use the install script:
+
+```sh
+curl -fsSL https://github.com/unmissed/unmissed/releases/latest/download/unmissed-cli-installer.sh | sh
+```
+
+Then follow the CLI page in Unmissed. More in [cli/README.md](cli/README.md).
+
 ## How it compares
 
 | | Unmissed | [Hookdeck Event Gateway](https://hookdeck.com) | [Svix](https://www.svix.com) | [Convoy](https://getconvoy.io) | [Hook0](https://www.hook0.com) |

@@ -16,7 +16,8 @@ export default defineConfig({
         printWidth: 120,
         tabWidth: 4,
         singleQuote: true,
-        ignorePatterns: ['**/*.md', 'resources/views/**'],
+        // dist generates the release workflow, and its CI check fails if the file changes.
+        ignorePatterns: ['**/*.md', 'resources/views/**', '.github/workflows/unmissed-cli-release.yml'],
     },
     plugins: lazyPlugins(() => [
         laravel({
