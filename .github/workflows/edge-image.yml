@@ -37,10 +37,11 @@ jobs:
         if: github.ref == 'refs/heads/main'
         strategy:
             matrix:
+                # Runner labels: one per architecture. The publish job reuses the amd64 one.
                 include:
                     - platform: linux/amd64
                       arch: amd64
-                      runner: ubuntu-24.04
+                      runner: &amd64-runner ubuntu-24.04
                     - platform: linux/arm64
                       arch: arm64
                       runner: ubuntu-24.04-arm
@@ -76,8 +77,10 @@ jobs:
                   platforms: ${{ matrix.platform }}
                   labels: ${{ steps.meta.outputs.labels }}
                   outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+                  # mode=max keeps the compiled dependencies, which live in a build stage rather than the image.
+                  # The cache only saves time, so failing to save it doesn't stop the image being published.
                   cache-from: type=gha,scope=edge-image-${{ matrix.arch }}
-                  cache-to: type=gha,scope=edge-image-${{ matrix.arch }},mode=max
+                  cache-to: type=gha,scope=edge-image-${{ matrix.arch }},mode=max,ignore-error=true
 
             - name: Save digest
               env:
@@ -95,7 +98,7 @@ jobs:
 
     publish:
         needs: build
-        runs-on: ubuntu-24.04
+        runs-on: *amd64-runner
         permissions:
             contents: read
             packages: write
