@@ -24,6 +24,7 @@ pub async fn store(
     source: Source,
     Query(filters): Query<EventFilters>,
 ) -> laravel::Result<Redirect> {
+    me.authorize(TeamPolicy::resend, ()).await?;
     if !filters.any() {
         laravel::abort!(422, "Choose a filter before resending webhooks.");
     }

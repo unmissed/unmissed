@@ -1,4 +1,4 @@
-export type Role = 'admin' | 'member';
+export type Role = 'admin' | 'member' | 'viewer';
 
 export type DeliveryStatus = 'pending' | 'retrying' | 'delivered' | 'failed';
 
@@ -20,7 +20,6 @@ export type SignatureScheme =
 export interface Source {
     id: number;
     name: string;
-    token: string;
     signature_scheme: SignatureScheme | null;
     signature_header: string | null;
     dedupe_by: 'content' | 'id' | null;
@@ -86,7 +85,8 @@ export type SourceHealth =
     | { state: 'healthy' };
 
 export interface SourceSummary extends Source {
-    receiving_url: string;
+    /** Hidden from viewers, since anyone with it can send webhooks. */
+    receiving_url: string | null;
     destinations: string[];
     webhooks_count: number;
     last_received_at: string | null;

@@ -57,6 +57,8 @@ pub enum DedupeBy {
 pub struct Source {
     pub id: i64,
     pub name: String,
+    /// The secret part of the receiving URL. Pages get the whole URL from `ingest::store` instead.
+    #[serde(skip)]
     pub token: String,
     pub signature_scheme: Option<SignatureScheme>,
     /// Encrypted with the app key: write it with [`Source::seal`], read it with

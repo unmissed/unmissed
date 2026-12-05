@@ -460,3 +460,261 @@ async fn pages_know_the_signed_in_role(app: Application) -> laravel::Result<()> 
 
     Ok(())
 }
+
+/// Routes a viewer may still write to: their own sign-in, password and leftover tokens, and the
+/// pages for people who aren't signed in, which send a signed-in viewer home.
+const VIEWER_WRITES: [&str; 11] = [
+    "/setup",
+    "/login",
+    "/join",
+    "/forgot-password",
+    "/reset-password",
+    "/password",
+    "/tokens/{api_token}",
+    "/logout",
+    "/in/{source:token}",
+    "/broadcasting/auth",
+    "/{fallback}",
+];
+
+#[laravel::test]
+async fn viewers_are_refused_on_every_write_route(app: Application) -> laravel::Result<()> {
+    let viewer = User::factory().viewer().create().await?;
+    let teammate = User::factory().member().create().await?;
+    let (source, destination) = source().await?;
+    let webhook = webhooks::receive(&source, "POST", vec![], br#"{"type":"invoice.paid"}"#.to_vec()).await?;
+    fail(&webhook).await?;
+    let alert = create!(Alert {
+        kind: AlertKind::Webhook,
+        target: "https://alerts.test/hook",
+    })
+    .await?;
+    let invite = create!(Invite {
+        email: "sam@example.com",
+        token_hash: Invite::hash("token"),
+        expires_at: laravel::now().timestamp().plus(1.days()),
+    })
+    .await?;
+    let ids = [
+        ("{source}", source.id.to_string()),
+        ("{destination}", destination.id.to_string()),
+        ("{webhook}", webhook.id.to_string()),
+        ("{alert}", alert.id.to_string()),
+        ("{invite}", invite.id.to_string()),
+        ("{user}", teammate.id.to_string()),
+    ];
+
+    let mut checked = 0;
+    for route in app.routes().iter() {
+        let Some(method) = route
+            .methods
+            .iter()
+            .find(|method| !["GET", "HEAD"].contains(&method.as_str()))
+        else {
+            continue;
+        };
+        if VIEWER_WRITES.iter().any(|uri| route.uri.ends_with(uri)) || route.uri.starts_with("/_workflow") {
+            continue;
+        }
+        let uri = ids
+            .iter()
+            .fold(route.uri.clone(), |uri, (name, id)| uri.replace(name, id));
+        let method = if method == "ANY" { "POST" } else { method };
+
+        let response = app
+            .request(method.parse().expect("a method"), format!("{uri}?status=failed"))
+            .acting_as(&viewer)
+            .form([("role", "admin"), ("name", "Mine"), ("url", "https://evil.test")])
+            .await;
+        assert_eq!(response.status(), 403, "{method} {uri} lets a viewer through");
+        checked += 1;
+    }
+    assert!(checked >= 19, "only {checked} write routes were checked");
+
+    app.assert_database_count("deliveries", 1).await;
+    app.assert_database_count("sources", 1).await;
+    app.assert_database_count("destinations", 1).await;
+    app.assert_database_count("alerts", 1).await;
+    app.assert_database_count("invites", 1).await;
+    app.assert_database_count("api_tokens", 0).await;
+    app.assert_database_has("users", json!({ "id": viewer.id, "role": "viewer" }))
+        .await;
+    app.assert_database_has("users", json!({ "id": teammate.id, "role": "member" }))
+        .await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn viewers_see_sources_webhooks_and_attempts(app: Application) -> laravel::Result<()> {
+    let viewer = User::factory().viewer().create().await?;
+    let (source, destination) = source().await?;
+    let webhook = webhooks::receive(&source, "POST", vec![], br#"{"type":"invoice.paid"}"#.to_vec()).await?;
+    webhooks::receive(&source, "POST", vec![], br#"{"type":"invoice.sent"}"#.to_vec()).await?;
+    fail(&webhook).await?;
+
+    app.get("/sources")
+        .acting_as(&viewer)
+        .await
+        .assert_inertia()
+        .has_count("sources", 1)
+        .equals("sources.0.receiving_url", None::<String>)
+        .missing("sources.0.token");
+    app.get(format!("/sources/{}?q=invoice", source.id))
+        .acting_as(&viewer)
+        .await
+        .assert_inertia()
+        .has_count("events", 2)
+        .equals("receiving_url", None::<String>)
+        .missing("source.token");
+    app.get(format!("/sources/{}?status=failed", source.id))
+        .acting_as(&viewer)
+        .await
+        .assert_inertia()
+        .has_count("events", 1);
+    app.get(format!("/webhooks/{}", webhook.id))
+        .acting_as(&viewer)
+        .await
+        .assert_inertia()
+        .component("Webhooks/Show")
+        .has_count("deliveries", 1)
+        .missing("source.token");
+    app.get(format!("/destinations/{}", destination.id))
+        .acting_as(&viewer)
+        .await
+        .assert_inertia()
+        .component("Destinations/Show");
+    app.get("/destinations").acting_as(&viewer).await.assert_ok();
+    app.get("/team").acting_as(&viewer).await.assert_ok();
+
+    // Members still get the receiving URL to give their provider.
+    let member = User::factory().member().create().await?;
+    app.get(format!("/sources/{}", source.id))
+        .acting_as(&member)
+        .await
+        .assert_inertia()
+        .satisfies("receiving_url", |url: String| {
+            url.ends_with(&format!("/in/{}", source.token))
+        });
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn viewers_cant_use_the_cli(app: Application) -> laravel::Result<()> {
+    let viewer = User::factory().viewer().create().await?;
+    let (source, _) = source().await?;
+
+    app.get("/tokens").acting_as(&viewer).await.assert_forbidden();
+    app.post("/tokens")
+        .acting_as(&viewer)
+        .form([("name", "My laptop")])
+        .await
+        .assert_forbidden();
+    app.assert_database_count("api_tokens", 0).await;
+
+    // A token made before they were a viewer, in case one slips past the role change.
+    let token = ApiToken::new_token();
+    create!(ApiToken {
+        user_id: viewer.id,
+        name: "Old laptop",
+        token_hash: ApiToken::hash(&token),
+    })
+    .await?;
+
+    app.get("/api/sources")
+        .token(&token)
+        .await
+        .assert_forbidden()
+        .assert_json_path("message", "Viewers can only look. Ask an admin to make you a member.");
+    app.get(format!("/api/sources/{}/stream", source.id))
+        .token(&token)
+        .await
+        .assert_forbidden();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn admins_invite_viewers_and_change_teammates_to_and_from_viewer(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let sam = User::factory().member().create().await?;
+    let token = token_for(&app, &sam).await?;
+
+    app.post("/invites")
+        .acting_as(&admin)
+        .form([("email", "kim@example.com"), ("role", "viewer")])
+        .await
+        .assert_redirect_to("/team");
+    app.assert_database_has("invites", json!({ "email": "kim@example.com", "role": "viewer" }))
+        .await;
+
+    app.patch(format!("/users/{}", sam.id))
+        .acting_as(&admin)
+        .form([("role", "viewer")])
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash("toast", format!("{} is now a viewer.", sam.email));
+    app.assert_database_has("users", json!({ "id": sam.id, "role": "viewer" }))
+        .await;
+    // Their tokens go with the role, so making them a member again doesn't wake an old laptop.
+    app.assert_database_count("api_tokens", 0).await;
+    app.get("/api/sources").token(&token).await.assert_status(401);
+
+    app.patch(format!("/users/{}", sam.id))
+        .acting_as(&admin)
+        .form([("role", "admin")])
+        .await
+        .assert_redirect_to("/team");
+    app.assert_database_has("users", json!({ "id": sam.id, "role": "admin" }))
+        .await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_last_admin_cant_become_a_viewer(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let viewer = User::factory().viewer().create().await?;
+
+    app.patch(format!("/users/{}", admin.id))
+        .acting_as(&admin)
+        .form([("role", "viewer")])
+        .await
+        .assert_redirect_to("/team");
+    app.patch(format!("/users/{}", admin.id))
+        .acting_as(&viewer)
+        .form([("role", "viewer")])
+        .await
+        .assert_forbidden();
+
+    app.assert_database_has("users", json!({ "id": admin.id, "role": "admin" }))
+        .await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_listening_cli_stops_when_its_owner_becomes_a_viewer(app: Application) -> laravel::Result<()> {
+    let member = User::factory().member().create().await?;
+    let (source, _) = source().await?;
+    let token = token_for(&app, &member).await?;
+
+    let stream = tokio::time::timeout(
+        Duration::from_secs(5),
+        app.get(format!("/api/sources/{}/stream", source.id)).token(&token),
+    );
+    let demote = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        set_role(&member, Role::Viewer).await?;
+        app.travel(16.seconds());
+        Ok::<_, laravel::Error>(())
+    };
+    let (stream, demoted) = tokio::join!(stream, demote);
+    demoted?;
+
+    stream.expect("the stream ends once its owner is a viewer").assert_ok();
+
+    Ok(())
+}

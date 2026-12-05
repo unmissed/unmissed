@@ -7,12 +7,12 @@ use laravel::prelude::*;
 pub mod password_resets;
 
 use crate::http::handlers::team;
-use crate::models::{Role, TeamPolicy, User};
+use crate::models::{ApiToken, Role, TeamPolicy, User};
 
 #[laravel::input]
 #[validate(authorize(TeamPolicy::manage))]
 pub struct RoleForm {
-    #[validate(invalid = "Choose admin or member.")]
+    #[validate(invalid = "Choose admin, member or viewer.")]
     pub role: Role,
 }
 
@@ -60,6 +60,10 @@ pub async fn update(
         let refusal = refusal(&me, &user).await?;
         if refusal.is_none() {
             update!(user { role: form.role }).await?;
+            // Viewers can't use the CLI, so tokens they made as a member stop working for good.
+            if form.role == Role::Viewer {
+                ApiToken::query().filter(ApiToken::user_id.eq(user.id)).delete().await?;
+            }
         }
 
         Ok(refusal)
@@ -70,11 +74,7 @@ pub async fn update(
         return refused(refusal);
     }
 
-    let role = match form.role {
-        Role::Admin => "an admin",
-        Role::Member => "a member",
-    };
-    inertia::flash("toast", format!("{} is now {role}.", user.email))?;
+    inertia::flash("toast", format!("{} is now {}.", user.email, form.role.with_article()))?;
 
     Ok(redirect!(team::index))
 }

@@ -3,6 +3,8 @@ import { Button, Field } from '@/components/ui';
 import AuthLayout from '@/layouts/AuthLayout';
 import type { Role } from '@/types';
 
+const joiningAs: Record<Role, string> = { admin: 'an admin', member: 'a member', viewer: 'a viewer' };
+
 export default function Join({ email, role }: { email: string | null; role: Role | null }) {
     const { url } = usePage();
 
@@ -25,7 +27,7 @@ export default function Join({ email, role }: { email: string | null; role: Role
     return (
         <AuthLayout
             title="Join your team on Unmissed"
-            subtitle={`You're joining as ${role === 'admin' ? 'an admin' : 'a member'}. Set a password for ${email}.`}
+            subtitle={`You're joining as ${joiningAs[role ?? 'member']}. Set a password for ${email}.`}
         >
             <Form action={url} method="post" className="space-y-4" resetOnError={['password', 'password_confirmation']}>
                 {({ errors, processing }) => (

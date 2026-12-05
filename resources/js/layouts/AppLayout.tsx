@@ -42,9 +42,11 @@ export default function AppLayout({ title, children }: { title?: string; childre
                                 Alerts
                             </Link>
                         )}
-                        <Link href="/tokens" aria-current={current('/tokens')} className={navLinkClass}>
-                            CLI
-                        </Link>
+                        {auth.user?.role !== 'viewer' && (
+                            <Link href="/tokens" aria-current={current('/tokens')} className={navLinkClass}>
+                                CLI
+                            </Link>
+                        )}
                     </nav>
                     {auth.user && <UserMenu email={auth.user.email} url={url} />}
                 </div>
