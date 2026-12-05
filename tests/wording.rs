@@ -150,6 +150,31 @@ async fn a_missing_page_says_it_doesnt_exist(app: Application) -> laravel::Resul
     Ok(())
 }
 
+/// Laravel only checks the host in production, where tests can't refresh the database.
+fn app_in_production() -> Application {
+    app::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_envs([
+            ("APP_ENV", "production"),
+            ("APP_URL", "http://localhost:8080"),
+            ("OTEL_SDK_DISABLED", "true"),
+            ("SESSION_DRIVER", "memory"),
+            ("UNMISSED_IN_DOCKER", "false"),
+        ])
+        .create()
+}
+
+#[laravel::test(app = app_in_production)]
+async fn opening_unmissed_at_another_address_says_where_it_runs(app: Application) {
+    app.get("/login")
+        .header("host", "127.0.0.1:8080")
+        .await
+        .assert_status(400)
+        .assert_see("Unmissed runs at http://localhost:8080. Open it there, or set APP_URL to this address.")
+        .assert_see_html(r#"<a href="http://localhost:8080">"#)
+        .assert_dont_see("Bad request");
+}
+
 #[laravel::test]
 async fn an_expired_form_says_to_reload(app: Application) {
     app.post("/login")

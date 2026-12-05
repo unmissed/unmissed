@@ -113,18 +113,29 @@ fn plain_error_page(response: Response, error: &laravel::Error, request: &Reques
     if request.expects_json() || (status.is_server_error() && laravel::config().app.debug) {
         return response;
     }
-    let Some(message) = error_message(status, error, request.path()) else {
-        return response;
+    // Like opening a Docker install at 127.0.0.1 when APP_URL says localhost. A link back to "/"
+    // would stay on the address that was refused...
+    let (message, home) = if is_untrusted_host(error) {
+        let url = laravel::config().app.url.trim_end_matches('/').to_owned();
+        (
+            format!("Unmissed runs at {url}. Open it there, or set APP_URL to this address."),
+            url,
+        )
+    } else {
+        let Some(message) = error_message(status, error, request.path()) else {
+            return response;
+        };
+        (message.to_owned(), "/".to_owned())
     };
     let error = json!({ "status": status.as_u16(), "message": message });
 
-    // CSRF protection runs before Inertia, so an expired page has no Inertia to render with...
+    // CSRF protection and the host check run before Inertia, so their pages have no Inertia to render with...
     let mut page = match request.inertia() {
         Some(inertia) => inertia
             .render("Error", props! { error })
             .with_status(status)
             .into_response(),
-        None => (status, view("errors.page", data! { error })).into_response(),
+        None => (status, view("errors.page", data! { error, home })).into_response(),
     };
 
     // The router's `Allow` and the like still apply to the new page...
@@ -152,6 +163,11 @@ fn error_message(status: StatusCode, error: &laravel::Error, path: &str) -> Opti
         500.. => Some("Something went wrong. Try again in a moment."),
         _ => None,
     }
+}
+
+/// In production, Laravel refuses a host that isn't `APP_URL`'s, saying only "Bad request.".
+fn is_untrusted_host(error: &laravel::Error) -> bool {
+    error.status() == StatusCode::BAD_REQUEST && error.to_string().contains("isn't trusted")
 }
 
 pub fn create() -> Application {
