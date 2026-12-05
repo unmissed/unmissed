@@ -6,7 +6,8 @@ import logo from '../../images/unmissed-logo-on-dark.svg';
 const navLinkClass =
     'relative flex items-center rounded-md px-3 py-1.5 font-medium pointer-coarse:min-h-11 text-paper/75 transition-colors duration-150 ease-out hover:bg-white/10 hover:text-paper aria-[current=page]:text-paper after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:origin-left after:scale-x-0 after:rounded-full after:bg-amber after:transition-transform after:duration-200 after:ease-out aria-[current=page]:after:scale-x-100 sm:after:-bottom-[17px]';
 
-export default function AppLayout({ title, children }: { title: string; children: ReactNode }) {
+// Set as the default layout in app.tsx. A page passes its title with `Page.layout = { title }`.
+export default function AppLayout({ title, children }: { title?: string; children: ReactNode }) {
     const { props, url } = usePage();
     const { auth } = props;
     const path = url.split(/[?#]/)[0];
@@ -15,7 +16,7 @@ export default function AppLayout({ title, children }: { title: string; children
 
     return (
         <div className="min-h-screen">
-            <Head title={`${title} · Unmissed`} />
+            <Head title={title ? `${title} · Unmissed` : 'Unmissed'} />
 
             <header className="on-ink sticky top-0 z-40 bg-ink">
                 <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-1 gap-y-1 px-4 pt-1.5 pb-1.5 sm:h-16 sm:flex-nowrap sm:px-6 sm:py-0">

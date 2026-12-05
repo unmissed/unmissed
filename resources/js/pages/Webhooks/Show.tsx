@@ -5,7 +5,6 @@ import type { ReactNode } from 'react';
 import { LocalhostAttemptHint } from '@/components/LocalhostHint';
 import CodeBlock from '@/components/CodeBlock';
 import { Button, Card, Chip, labelClass, linkClass, PageHeader, StatusBadge, eyebrowLinkClass } from '@/components/ui';
-import AppLayout from '@/layouts/AppLayout';
 import { bytes, dateTime, prettyBody, timeAgo } from '@/lib/format';
 import mark from '../../../images/unmissed-mark-on-light.svg';
 import type { Delivery, DeliveryAttempt, DeliveryStatus, Destination, Source, Webhook } from '@/types';
@@ -49,7 +48,7 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
     usePoll(3000, { only: ['deliveries'] });
 
     return (
-        <AppLayout title={webhook.event_type ? `${webhook.event_type} #${webhook.id}` : `Webhook #${webhook.id}`}>
+        <>
             <PageHeader
                 eyebrow={
                     <Link href={`/sources/${source.id}`} className={eyebrowLinkClass}>
@@ -267,9 +266,13 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                     </Card>
                 </section>
             </div>
-        </AppLayout>
+        </>
     );
 }
+
+Show.layout = ({ webhook }: Props) => ({
+    title: webhook.event_type ? `${webhook.event_type} #${webhook.id}` : `Webhook #${webhook.id}`,
+});
 
 function Stat({ label, value, title, mono }: { label: string; value: string; title?: string; mono?: boolean }) {
     return (

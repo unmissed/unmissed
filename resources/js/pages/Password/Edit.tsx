@@ -1,12 +1,11 @@
 import { Form, usePage } from '@inertiajs/react';
 import { Button, Card, Field, PageHeader, Section } from '@/components/ui';
-import AppLayout from '@/layouts/AppLayout';
 
 export default function Edit() {
     const email = usePage().props.auth.user?.email;
 
     return (
-        <AppLayout title="Account">
+        <>
             <PageHeader title="Account" />
 
             <div className="mt-8 divide-y divide-ink/10 *:py-8 *:first:pt-0 *:last:pb-0">
@@ -74,6 +73,8 @@ export default function Edit() {
                     </Card>
                 </Section>
             </div>
-        </AppLayout>
+        </>
     );
 }
+
+Edit.layout = { title: 'Account' };

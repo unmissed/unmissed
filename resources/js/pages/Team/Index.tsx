@@ -1,7 +1,6 @@
 import { Form, router, usePage } from '@inertiajs/react';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { Button, Card, Chip, CopyField, FieldError, PageHeader, Section } from '@/components/ui';
-import AppLayout from '@/layouts/AppLayout';
 import { timeAgo } from '@/lib/format';
 import type { Role } from '@/types';
 
@@ -48,7 +47,7 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
     }
 
     return (
-        <AppLayout title="Team">
+        <>
             <PageHeader title="Team" description="Everyone who can sign in to this Unmissed server." />
 
             <div className="mt-8 divide-y divide-ink/10 *:py-8 *:first:pt-0 *:last:pb-0">
@@ -200,6 +199,8 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                     </Section>
                 )}
             </div>
-        </AppLayout>
+        </>
     );
 }
+
+Index.layout = { title: 'Team' };

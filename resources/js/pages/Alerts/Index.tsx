@@ -3,7 +3,6 @@ import { CaretRightIcon } from '@phosphor-icons/react/dist/ssr/CaretRight';
 import { useState } from 'react';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { Button, Card, Chip, Dot, FieldError, PageHeader, Section } from '@/components/ui';
-import AppLayout from '@/layouts/AppLayout';
 import { dateTime, timeAgo } from '@/lib/format';
 import type { Alert, AlertKind, Outage } from '@/types';
 
@@ -22,7 +21,7 @@ export default function Index({ alerts, outages, email_ready }: Props) {
     const [kind, setKind] = useState<AlertKind>('email');
 
     return (
-        <AppLayout title="Alerts">
+        <>
             <PageHeader
                 title="Alerts"
                 description="Know the moment one of your apps stops accepting webhooks, and again when it's back. Your webhooks are held and retried either way."
@@ -128,9 +127,11 @@ export default function Index({ alerts, outages, email_ready }: Props) {
                     </Card>
                 </Section>
             </div>
-        </AppLayout>
+        </>
     );
 }
+
+Index.layout = { title: 'Alerts' };
 
 /** One row per app: several destinations on the same host are the same outage to whoever fixes it. */
 function byApp(outages: Outage[]): Outage[] {

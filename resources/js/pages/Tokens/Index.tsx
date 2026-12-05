@@ -3,7 +3,6 @@ import type { ReactNode } from 'react';
 import CodeBlock from '@/components/CodeBlock';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { Button, Card, CopyField, FieldError, PageHeader, Section } from '@/components/ui';
-import AppLayout from '@/layouts/AppLayout';
 import { timeAgo } from '@/lib/format';
 import type { Source } from '@/types';
 
@@ -25,7 +24,7 @@ export default function Index({ tokens, source, server }: Props) {
     const sourceName = source ? quoted(source.name) : '"My source"';
 
     return (
-        <AppLayout title="CLI">
+        <>
             <PageHeader
                 title="Test webhooks on your laptop"
                 description={
@@ -133,9 +132,11 @@ export default function Index({ tokens, source, server }: Props) {
                     />
                 </Section>
             </div>
-        </AppLayout>
+        </>
     );
 }
+
+Index.layout = { title: 'CLI' };
 
 function Step({ number, children }: { number: number; children: ReactNode }) {
     return (
