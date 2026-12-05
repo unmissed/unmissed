@@ -149,3 +149,12 @@ On Porch at `https://mcp-transport.unmissed.localhost:1356`, with an API token f
   "untrusted" note in the tool description are only mitigations.
 - Header values (`Mcp-Name`, `Mcp-Param-*`) are checked against the body by rmcp. A hand-rolled
   version would have to do the same.
+
+## Checks run
+
+- `cargo fmt` and `cargo clippy --all-targets`: clean.
+- `cargo test --no-fail-fast`: everything passes except `tests/openapi.rs`
+  (`every_public_route_is_in_the_spec_and_nothing_else_is`). That test fails as expected because
+  `/mcp`, `/mcp-raw` and the well-known route aren't in `openapi.yaml`. The real work should either
+  document them there or exempt non-REST routes from that test.
+- No new tests were added: this is a spike.
