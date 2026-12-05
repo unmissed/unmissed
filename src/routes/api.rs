@@ -3,7 +3,9 @@ use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
 use crate::http::guards::AgentTokens;
-use crate::http::handlers::api::{cli_sources, destinations, failures, resends, sources, webhook_resends, webhooks};
+use crate::http::handlers::api::{
+    cli_sources, destinations, failures, me, resends, sources, webhook_resends, webhooks,
+};
 use crate::http::middleware::bearer_challenge;
 
 /// Each person's limit across `/api` and `/mcp`. After the guard, so each person has their own
@@ -19,6 +21,7 @@ pub fn routes(route: &mut Router) {
         .middleware(throttle())
         .group(|route| {
             route.prefix("/v1").group(|route| {
+                route.get("/me", me::show);
                 route.get("/sources", sources::index);
                 route.post("/sources", sources::store);
                 route.get("/sources/{source}", sources::show);

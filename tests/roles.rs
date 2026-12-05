@@ -463,7 +463,7 @@ async fn pages_know_the_signed_in_role(app: Application) -> laravel::Result<()> 
 
 /// Routes a viewer may still write to: their own sign-in, password and leftover tokens, and the
 /// pages for people who aren't signed in, which send a signed-in viewer home.
-const VIEWER_WRITES: [&str; 15] = [
+const VIEWER_WRITES: [&str; 16] = [
     "/setup",
     "/login",
     "/join",
@@ -474,6 +474,8 @@ const VIEWER_WRITES: [&str; 15] = [
     "/connected-apps/{oauth_grant}",
     "/oauth/authorize",
     "/oauth/token",
+    // Revoking needs a token, which only disconnects its own app: tests/oauth.rs.
+    "/oauth/revoke",
     "/logout",
     "/in/{source:token}",
     "/broadcasting/auth",

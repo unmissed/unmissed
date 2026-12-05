@@ -638,3 +638,21 @@ async fn the_api_is_rate_limited_per_person(app: Application) -> laravel::Result
 
     Ok(())
 }
+
+#[laravel::test]
+async fn whoami_names_the_api_token(app: Application) -> laravel::Result<()> {
+    let member = User::factory().member().create().await?;
+    let token = token_for(&member).await?;
+
+    app.get("/api/v1/me")
+        .token(token)
+        .await
+        .assert_ok()
+        .assert_json_path("email", member.email.as_str())
+        .assert_json_path("role", "member")
+        .assert_json_path("access", "full")
+        .assert_json_path("via.kind", "api_token")
+        .assert_json_path("via.name", "My laptop");
+
+    Ok(())
+}
