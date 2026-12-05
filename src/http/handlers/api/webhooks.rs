@@ -239,13 +239,13 @@ pub async fn details(me: &Actor, webhook: Webhook, full: bool) -> laravel::Resul
                     attempts_count: delivery.attempts_count,
                     delivered_at: delivery.delivered_at,
                     last_status_code: delivery.last_status_code,
-                    last_error: delivery.last_error,
+                    last_error: delivery.last_error.as_deref().map(agent_safe::error),
                     attempts: attempts
                         .into_iter()
                         .map(|attempt| AttemptView {
                             number: attempt.number,
                             status_code: attempt.status_code,
-                            error: attempt.error,
+                            error: attempt.error.as_deref().map(agent_safe::error),
                             response_body: attempt.response_body,
                             duration_ms: attempt.duration_ms,
                             created_at: attempt.created_at,

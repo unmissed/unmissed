@@ -42,9 +42,7 @@ pub fn routes(route: &mut Router) {
                 route.get("/webhooks", webhooks::index);
                 route.get("/webhooks/{webhook}", webhooks::show);
                 route.post("/webhooks/{webhook}/resends", webhook_resends::store);
-                route
-                    .post("/resends", resends::store)
-                    .middleware(Throttle::per_minute(10).bucket("api-resends"));
+                route.post("/resends", resends::store);
                 route.get("/failures", failures::index);
             });
 

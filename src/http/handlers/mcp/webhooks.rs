@@ -1,4 +1,3 @@
-use laravel::rate_limit::{self, Limit};
 use laravel::validation::invalid;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -137,6 +136,7 @@ pub async fn failures(actor: &Actor, arguments: SummarizeFailures) -> Result<Val
     let mut groups = failures::summary(actor, &filters).await?;
     for group in &mut groups {
         group.url = agent_safe::url(&group.url);
+        group.error = group.error.as_deref().map(agent_safe::error);
     }
 
     Ok(json!({ "failures": groups }))
@@ -186,17 +186,8 @@ pub struct ResendWebhooks {
 }
 
 pub async fn bulk_resend(actor: &Actor, arguments: ResendWebhooks) -> Result<Value, ToolError> {
-    // As often as the API's bulk resends...
-    let key = format!("mcp-resends:{}", actor.id);
-    if let Err(throttled) = rate_limit::attempt(&key, Limit::per_minute(10)).await? {
-        let seconds = throttled.retry_after().as_secs().max(1);
-        let wait = if seconds == 1 {
-            "1 second".to_owned()
-        } else {
-            format!("{seconds} seconds")
-        };
-        laravel::abort!(429, format!("Too many resends. Wait {wait} and try again."));
-    }
+    // A filter left blank would be dropped, and the resend would reach further than asked...
+    not_blank(&arguments)?;
     let filters = FilterInput {
         source: arguments.source.map(SourceRef::text),
         destination: arguments.destination.map(|id| id.to_string()),
@@ -211,6 +202,26 @@ pub async fn bulk_resend(actor: &Actor, arguments: ResendWebhooks) -> Result<Val
     let resent = resends::bulk(actor, &filters, arguments.before, arguments.dry_run).await?;
 
     Ok(serde_json::to_value(resent)?)
+}
+
+fn not_blank(arguments: &ResendWebhooks) -> laravel::Result<()> {
+    let blank = |value: Option<&str>| value.is_some_and(|value| value.trim().is_empty());
+    let source = match &arguments.source {
+        Some(SourceRef::Name(name)) => Some(name.as_str()),
+        _ => None,
+    };
+    for (field, value) in [
+        ("source", source),
+        ("q", arguments.q.as_deref()),
+        ("since", arguments.since.as_deref()),
+        ("until", arguments.until.as_deref()),
+    ] {
+        if blank(value) {
+            invalid!(String::from(field) => "This is blank. Give it a value, or leave it out.");
+        }
+    }
+
+    Ok(())
 }
 
 fn page_size(limit: Option<i64>) -> laravel::Result<i64> {

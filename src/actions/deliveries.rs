@@ -8,7 +8,7 @@ use laravel::task;
 use laravel::time::Timestamp;
 use tracing::Instrument;
 
-use crate::actions::{alerts, metrics, webhooks};
+use crate::actions::{agent_safe, alerts, metrics, webhooks};
 use crate::models::{Delivery, DeliveryAttempt, DeliveryStatus, Destination, Source, Webhook};
 
 const BACKOFF_SECONDS: [i64; 10] = [10, 30, 60, 300, 900, 1800, 3600, 7200, 14400, 28800];
@@ -311,14 +311,10 @@ async fn send(webhook: &Webhook, secret_header: Option<&(String, String)>, url: 
             status_code: Some(i32::from(response.status().as_u16())),
             error: None,
             response_body: Some(
-                match secret_header {
-                    // An app that echoes its request back would otherwise show the secret to the team.
-                    Some((_, secret)) => response.text().replace(secret.as_str(), webhooks::HIDDEN),
-                    None => response.text().into_owned(),
-                }
-                .chars()
-                .take(MAX_STORED_RESPONSE)
-                .collect(),
+                hide_echoed(response.text().into_owned(), secret_header, &forwarded)
+                    .chars()
+                    .take(MAX_STORED_RESPONSE)
+                    .collect(),
             ),
             duration_ms,
         },
@@ -329,6 +325,25 @@ async fn send(webhook: &Webhook, secret_header: Option<&(String, String)>, url: 
             duration_ms,
         },
     }
+}
+
+/// An app that echoes its request back would otherwise show the team, and agents, the source's
+/// secret and any credential the sender put in a header. Short values are left alone, since they'd
+/// match ordinary text.
+fn hide_echoed(mut text: String, secret_header: Option<&(String, String)>, forwarded: &[(String, String)]) -> String {
+    let secrets = secret_header.map(|(_, secret)| secret.as_str()).into_iter().chain(
+        forwarded
+            .iter()
+            .filter(|(name, value)| agent_safe::is_sensitive(name) && value.len() >= 8 && value != webhooks::HIDDEN)
+            .map(|(_, value)| value.as_str()),
+    );
+    for secret in secrets {
+        if !secret.is_empty() {
+            text = text.replace(secret, webhooks::HIDDEN);
+        }
+    }
+
+    text
 }
 
 fn backoff(delivery_id: i64, attempt: i32) -> i64 {

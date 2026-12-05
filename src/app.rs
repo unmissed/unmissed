@@ -109,7 +109,7 @@ fn too_many_attempts(request: &Request, seconds: u128) -> String {
 }
 
 /// How long to wait, as "1 second" or "3 minutes".
-fn wait(seconds: u128) -> String {
+pub(crate) fn wait(seconds: u128) -> String {
     let minutes = seconds.div_ceil(60);
     match seconds {
         1 => "1 second".to_owned(),

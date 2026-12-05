@@ -6,6 +6,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::Serialize;
 
+use crate::actions::links;
 use crate::actions::webhooks::HIDDEN;
 
 /// How much of a body comes back unless the full body is asked for.
@@ -89,22 +90,29 @@ pub fn is_sensitive(name: &str) -> bool {
     SENSITIVE.iter().any(|part| name.contains(part)) || name.ends_with("-sig")
 }
 
-/// A destination's URL without what tends to hold secrets: credentials and the query string.
+/// A destination's URL as agents see it: the host only, as the audit log keeps it. Paths and
+/// queries often hold tokens, like a Slack incoming webhook's, and the destination's id tells
+/// apart two on the same host.
 pub fn url(url: &str) -> String {
-    let Ok(mut parsed) = url::Url::parse(url) else {
-        return "(not a valid URL)".to_owned();
-    };
-    let had_query = parsed.query().is_some();
-    let _ = parsed.set_username("");
-    let _ = parsed.set_password(None);
-    parsed.set_query(None);
-    parsed.set_fragment(None);
+    links::masked(url)
+}
 
-    if had_query {
-        format!("{parsed}?…")
-    } else {
-        parsed.to_string()
-    }
+/// An error from sending a webhook, with any URL in it cut down to its host, since an error like
+/// "the HTTP request to https://..." repeats the destination's whole address.
+pub fn error(text: &str) -> String {
+    text.split(' ')
+        .map(|word| {
+            let trimmed = word
+                .trim_start_matches(['(', '<', '"'])
+                .trim_end_matches([':', ',', '.', ')', '>', '"']);
+            if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+                word.replacen(trimmed, &links::masked(trimmed), 1)
+            } else {
+                word.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(test)]
@@ -153,11 +161,25 @@ mod tests {
     }
 
     #[test]
-    fn urls_lose_their_credentials_and_query() {
+    fn urls_keep_only_their_host() {
+        assert_eq!(url("https://user:pass@app.test/hooks?token=abc"), "https://app.test/…");
         assert_eq!(
-            url("https://user:pass@app.test/hooks?token=abc"),
-            "https://app.test/hooks?…"
+            url("https://hooks.slack.test/services/T0/B0/secret"),
+            "https://hooks.slack.test/…"
         );
-        assert_eq!(url("https://app.test/hooks"), "https://app.test/hooks");
+        assert_eq!(url("https://app.test"), "https://app.test");
+    }
+
+    #[test]
+    fn errors_lose_the_paths_of_their_urls() {
+        assert_eq!(
+            error("the HTTP request to https://app.test/hooks/secret failed: timed out"),
+            "the HTTP request to https://app.test/… failed: timed out"
+        );
+        assert_eq!(
+            error("error sending request for url (https://app.test/hooks/secret): refused"),
+            "error sending request for url (https://app.test/…): refused"
+        );
+        assert_eq!(error("connection refused"), "connection refused");
     }
 }

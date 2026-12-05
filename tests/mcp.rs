@@ -242,10 +242,8 @@ async fn clients_that_initialize_still_connect(app: Application) -> laravel::Res
 
 #[laravel::test]
 async fn agents_without_a_token_are_pointed_at_the_metadata(app: Application) -> laravel::Result<()> {
-    let challenge = format!(
-        r#"Bearer resource_metadata="{}""#,
-        laravel::url::to("/.well-known/oauth-protected-resource/mcp")
-    );
+    let app_url = laravel::config().app.url.trim_end_matches('/').to_owned();
+    let challenge = format!(r#"Bearer resource_metadata="{app_url}/.well-known/oauth-protected-resource/mcp""#);
 
     for accept in ["application/json, text/event-stream", "text/html"] {
         app.post("/mcp")
@@ -274,6 +272,17 @@ async fn pages_on_other_sites_cant_call_the_server(app: Application) -> laravel:
 
     request(&app, &token, "tools/list", json!({}))
         .header("origin", "https://evil.test")
+        .await
+        .assert_status(403);
+    let mut other_port = url::Url::parse(&own)?;
+    let port = if other_port.port_or_known_default() == Some(8443) {
+        9443
+    } else {
+        8443
+    };
+    other_port.set_port(Some(port)).ok();
+    request(&app, &token, "tools/list", json!({}))
+        .header("origin", other_port.origin().ascii_serialization())
         .await
         .assert_status(403);
     request(&app, &token, "tools/list", json!({}))
@@ -348,11 +357,11 @@ async fn every_role_can_look(app: Application) -> laravel::Result<()> {
             !headers.contains("sk_live_123") && !headers.contains("v1=abc"),
             "{headers}"
         );
-        assert_eq!(shown["deliveries"][0]["url"], "https://app.test/webhooks?…");
+        assert_eq!(shown["deliveries"][0]["url"], "https://app.test/…");
 
         let failures = structured(&app, &token, "summarize_failures", json!({})).await;
         assert_eq!(failures["failures"][0]["destination_id"], destination.id);
-        assert_eq!(failures["failures"][0]["url"], "https://app.test/webhooks?…");
+        assert_eq!(failures["failures"][0]["url"], "https://app.test/…");
 
         let sources = structured(&app, &token, "list_sources", json!({})).await;
         assert_eq!(sources["sources"][0]["name"], source.name.as_str());
@@ -360,7 +369,7 @@ async fn every_role_can_look(app: Application) -> laravel::Result<()> {
         assert!(!sources.to_string().contains(&source.token));
 
         let destinations = structured(&app, &token, "list_destinations", json!({})).await;
-        assert_eq!(destinations["destinations"][0]["url"], "https://app.test/webhooks?…");
+        assert_eq!(destinations["destinations"][0]["url"], "https://app.test/…");
         assert_eq!(destinations["destinations"][0]["sources"][0]["id"], source.id);
     }
 
@@ -516,6 +525,38 @@ async fn bulk_resends_count_first_and_send_when_asked(app: Application) -> larav
 
     let message = refused(&app, &token, "resend_webhooks", json!({ "dry_run": true })).await;
     assert!(message.contains("status"), "{message}");
+    let message = refused(
+        &app,
+        &token,
+        "resend_webhooks",
+        json!({ "status": "failed", "source": " ", "dry_run": false }),
+    )
+    .await;
+    assert_eq!(message, "source: This is blank. Give it a value, or leave it out.");
+
+    let mut delivered = Delivery::first_where(Delivery::webhook_id.eq(webhook.id))
+        .await?
+        .expect("a delivery");
+    update!(delivered {
+        status: DeliveryStatus::Delivered
+    })
+    .await?;
+    Delivery::query()
+        .filter(Delivery::webhook_id.eq(webhook.id))
+        .filter(Delivery::id.ne(delivered.id))
+        .delete()
+        .await?;
+    let counted = structured(
+        &app,
+        &token,
+        "resend_webhooks",
+        json!({ "status": "delivered", "dry_run": true }),
+    )
+    .await;
+    assert_eq!(
+        counted["message"],
+        "1 webhook matches. It was already delivered, so a resend sends it to every destination again."
+    );
 
     Ok(())
 }
@@ -582,6 +623,70 @@ async fn each_tool_call_runs_as_its_own_request(app: Application) -> laravel::Re
         actors,
         [(Some(first.id), Some(alex.email)), (Some(second.id), Some(sam.email))]
     );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn bulk_resends_share_one_limit_across_the_api_and_mcp(app: Application) -> laravel::Result<()> {
+    let (_, token) = token_for(Role::Member).await?;
+    app.travel(1.seconds());
+
+    for _ in 0..5 {
+        app.post("/api/v1/resends?status=failed&dry_run=true")
+            .token(&token)
+            .await
+            .assert_ok();
+        structured(
+            &app,
+            &token,
+            "resend_webhooks",
+            json!({ "status": "failed", "dry_run": true }),
+        )
+        .await;
+    }
+    let message = refused(
+        &app,
+        &token,
+        "resend_webhooks",
+        json!({ "status": "failed", "dry_run": true }),
+    )
+    .await;
+    assert!(
+        message.starts_with("Too many resends. Wait ") && message.ends_with(" and try again."),
+        "{message}"
+    );
+    app.post("/api/v1/resends?status=failed&dry_run=true")
+        .token(&token)
+        .await
+        .assert_status(429);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_app_that_echoes_a_credential_doesnt_show_it(app: Application) -> laravel::Result<()> {
+    let _http = client::fake().with(
+        "app.test/*",
+        client::response()
+            .status(500)
+            .body(r#"{"you_sent":"Bearer sk_live_123"}"#),
+    );
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks/secret-path")
+        .create()
+        .await?;
+    let webhook = receive(&source, b"{}").await?;
+    deliveries::work(10, 1).await?;
+    let (_, token) = token_for(Role::Member).await?;
+
+    let shown = structured(&app, &token, "show_webhook", json!({ "id": webhook.id })).await;
+    let reply = shown["deliveries"][0]["attempts"][0]["response_body"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert_eq!(reply, r#"{"you_sent":"hidden"}"#);
+    assert!(!shown.to_string().contains("secret-path"));
 
     Ok(())
 }

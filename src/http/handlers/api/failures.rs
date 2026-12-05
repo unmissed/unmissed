@@ -33,6 +33,7 @@ pub async fn index(me: Actor, Query(query): Query<FailureQuery>) -> laravel::Res
     let mut groups = failures::summary(&me, &filters).await?;
     for group in &mut groups {
         group.url = agent_safe::url(&group.url);
+        group.error = group.error.as_deref().map(agent_safe::error);
     }
 
     Ok(Json(Failures { failures: groups }))
