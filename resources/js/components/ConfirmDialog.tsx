@@ -15,6 +15,7 @@ export default function ConfirmDialog({
     description,
     action,
     destructive = false,
+    disabled = false,
     onConfirm,
 }: {
     children: ReactNode;
@@ -22,6 +23,7 @@ export default function ConfirmDialog({
     description?: string;
     action: string;
     destructive?: boolean;
+    disabled?: boolean;
     onConfirm: (visit: ConfirmVisit) => void;
 }) {
     const [open, setOpen] = useState(false);
@@ -44,7 +46,11 @@ export default function ConfirmDialog({
 
     return (
         <AlertDialog.Root open={open} onOpenChange={(next) => working || setOpen(next)}>
-            <AlertDialog.Trigger ref={trigger} className={buttonClass(destructive ? 'danger' : 'secondary')}>
+            <AlertDialog.Trigger
+                ref={trigger}
+                disabled={disabled}
+                className={buttonClass(destructive ? 'danger' : 'secondary')}
+            >
                 {children}
             </AlertDialog.Trigger>
             <AlertDialog.Portal>

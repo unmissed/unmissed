@@ -104,6 +104,7 @@ export default function Index({ alerts, outages, email_ready }: Props) {
                                             type={kind === 'email' ? 'email' : 'url'}
                                             required
                                             placeholder={placeholders[kind]}
+                                            aria-invalid={errors.target ? true : undefined}
                                             className="control min-w-0 flex-1 basis-56 font-mono text-[13px]"
                                         />
                                         <Button type="submit" disabled={processing}>
@@ -111,7 +112,7 @@ export default function Index({ alerts, outages, email_ready }: Props) {
                                         </Button>
                                     </div>
                                     {errors.target && <FieldError>{errors.target}</FieldError>}
-                                    <p className="mt-2 text-xs text-ink-subtle">
+                                    <p className="mt-2 text-[13px] leading-5 text-ink-subtle">
                                         {kind === 'email'
                                             ? email_ready
                                                 ? 'Sent from this server.'
@@ -147,10 +148,13 @@ function RightNow({ outages }: { outages: Outage[] }) {
                             href={`/sources/${outage.source_id}`}
                             className="group flex items-start gap-3 px-6 py-4 text-sm -outline-offset-2 transition-colors duration-150 hover:bg-paper/60"
                         >
-                            <Dot tone="red" live className="mt-1.5 size-2" />
+                            <Dot tone="red" className="mt-1.5 size-2" />
                             <span className="min-w-0 flex-1">
-                                <span className="block font-mono text-[13px] font-medium wrap-anywhere text-ink">
-                                    {outage.host}
+                                <span className="block font-semibold wrap-anywhere text-ink">
+                                    {outage.source_name}{' '}
+                                    <span className="font-mono text-[13px] font-normal text-ink-muted">
+                                        {outage.host}
+                                    </span>
                                 </span>
                                 <span className="mt-0.5 block text-ink-muted">{outageLine(outage)}</span>
                             </span>
@@ -167,9 +171,9 @@ function RightNow({ outages }: { outages: Outage[] }) {
     );
 }
 
-function outageLine({ since, waiting, source_name }: Outage): string {
+function outageLine({ since, waiting }: Outage): string {
     const webhooks = waiting === 1 ? '1 webhook' : `${waiting} webhooks`;
     const are = waiting === 1 ? 'is' : 'are';
 
-    return `Down since ${dateTime(since)}. ${webhooks} from ${source_name} ${are} waiting.`;
+    return `Down since ${dateTime(since)}. ${webhooks} ${are} waiting.`;
 }

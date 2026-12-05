@@ -47,19 +47,40 @@ function UncheckedBanner({ source, admin }: { source: Source; admin: boolean }) 
 
 const MAX_REPLAY = 1000;
 
-function ResendMatching({ source, filters, matching }: { source: Source; filters: EventFilters; matching: number }) {
+function ResendMatching({
+    source,
+    filters,
+    matching,
+    disabled,
+}: {
+    source: Source;
+    filters: EventFilters;
+    matching: number;
+    disabled: boolean;
+}) {
     if (matching === 0) return null;
 
+    const capped = matching > MAX_REPLAY;
     const count = Math.min(matching, MAX_REPLAY);
-    const label = matching > MAX_REPLAY ? `Resend newest ${count.toLocaleString()}` : `Resend ${count} matching`;
-
     const webhooks = count === 1 ? '1 webhook' : `${count.toLocaleString()} webhooks`;
+    const applied = [
+        filters.q && `“${filters.q}”`,
+        filters.status && statusLabels[filters.status],
+        filters.since && sinceLabels[filters.since],
+    ].filter(Boolean);
 
     return (
         <ConfirmDialog
             title={`Resend ${webhooks}?`}
-            description={count === 1 ? 'It goes to your app again.' : 'They go to your app again.'}
+            description={`${
+                capped
+                    ? `Queues the newest ${count.toLocaleString()} matching webhooks`
+                    : count === 1
+                      ? 'Queues the matching webhook'
+                      : `Queues all ${count.toLocaleString()} matching webhooks`
+            } for your app again. Filters: ${applied.join(', ')}.`}
             action={`Resend ${webhooks}`}
+            disabled={disabled}
             onConfirm={(visit) =>
                 router.post(`/sources/${source.id}/replays${query(filters)}`, undefined, {
                     ...visit,
@@ -67,10 +88,22 @@ function ResendMatching({ source, filters, matching }: { source: Source; filters
                 })
             }
         >
-            {label}
+            {capped ? `Resend newest ${count.toLocaleString()}` : `Resend ${count.toLocaleString()} matching`}
         </ConfirmDialog>
     );
 }
+
+const statusLabels = {
+    failed: 'Failed',
+    retrying: 'Retrying',
+    pending: 'Sending',
+    delivered: 'Delivered',
+    rejected: 'Rejected',
+    duplicate: 'Duplicate',
+    skipped: 'Filtered out',
+};
+
+const sinceLabels = { '1h': 'Last hour', '24h': 'Last 24 hours', '7d': 'Last 7 days', '30d': 'Last 30 days' };
 
 function tries(count: number) {
     return count === 1 ? '1 try' : `${count} tries`;
@@ -132,6 +165,8 @@ function FilterBar({
             return;
         }
 
+        // Stale from the first keystroke, so nothing acts on results the search is about to replace.
+        onBusy(true);
         pending.current = setTimeout(() => apply({}), 350);
 
         return () => clearTimeout(pending.current);
@@ -249,7 +284,10 @@ export default function Show({
         <AppLayout title={source.name}>
             <PageHeader
                 eyebrow={
-                    <Link href="/sources" className="rounded-sm hover:text-ink">
+                    <Link
+                        href="/sources"
+                        className="rounded-sm hover:text-ink pointer-coarse:-my-3 pointer-coarse:inline-block pointer-coarse:py-3"
+                    >
                         Sources
                     </Link>
                 }
@@ -315,16 +353,27 @@ export default function Show({
                                 fallback={<span className="text-sm text-ink-subtle">Counting…</span>}
                             >
                                 <span className="text-sm text-ink-muted tabular-nums" role="status">
-                                    {(matching ?? 0).toLocaleString()} matching
+                                    {busy
+                                        ? 'Updating webhooks…'
+                                        : (matching ?? 0) > MAX_REPLAY
+                                          ? `${MAX_REPLAY.toLocaleString()}+ matching`
+                                          : `${(matching ?? 0).toLocaleString()} matching`}
                                 </span>
                             </Deferred>
-                            <Link href={`/sources/${source.id}`} className={cn(linkClass, 'text-sm')}>
-                                Clear filters
-                            </Link>
+                            {events.length > 0 && (
+                                <Link href={`/sources/${source.id}`} className={cn(linkClass, 'text-sm')}>
+                                    Clear filters
+                                </Link>
+                            )}
                             <Deferred data="matching" fallback={<span aria-hidden className="w-0" />}>
                                 {matching && (admin || filters.status !== 'rejected') ? (
                                     <span className="sm:ml-auto">
-                                        <ResendMatching source={source} filters={filters} matching={matching} />
+                                        <ResendMatching
+                                            source={source}
+                                            filters={filters}
+                                            matching={matching}
+                                            disabled={busy}
+                                        />
                                     </span>
                                 ) : null}
                             </Deferred>
@@ -339,8 +388,14 @@ export default function Show({
             >
                 {events.length === 0 && filtered ? (
                     <Card className="mt-4 px-6 py-12 text-center">
-                        <h3 className="font-bold text-ink">No webhooks match</h3>
-                        <p className="mt-2 text-sm text-ink-muted">Try a wider time range or a different status.</p>
+                        <h3 className="font-bold wrap-anywhere text-ink">
+                            {filters.q ? `Nothing matches “${filters.q}”` : 'No webhooks match'}
+                        </h3>
+                        <p className="mx-auto mt-2 max-w-md text-sm text-pretty text-ink-muted">
+                            {filters.q
+                                ? 'Try a different search, status or time range. A #number finds one webhook.'
+                                : 'Try a different status or time range.'}
+                        </p>
                         <Link href={`/sources/${source.id}`} className={cn(buttonClass('secondary'), 'mt-4')}>
                             Clear filters
                         </Link>
@@ -352,8 +407,10 @@ export default function Show({
                         ) : (
                             <>
                                 <div className="relative mx-auto grid size-20 place-items-center">
-                                    <span className="absolute inset-0 animate-ripple rounded-full bg-kingfisher/25" />
-                                    <span className="absolute inset-0 animate-ripple rounded-full bg-kingfisher/25 [animation-delay:1.2s]" />
+                                    <span
+                                        key={events.length}
+                                        className="absolute inset-0 animate-ripple-twice rounded-full bg-kingfisher/25"
+                                    />
                                     <img src={mark} alt="" className="relative h-12 w-auto" />
                                 </div>
                                 <h3 className="mt-5 font-bold text-ink">Watching for the first webhook</h3>
@@ -363,7 +420,8 @@ export default function Show({
                                 </p>
                                 <div className="mx-auto mt-5 max-w-xl">
                                     <CodeBlock
-                                        wrap
+                                        label="Copy test command"
+                                        note="Terminal"
                                         code={`curl -X POST ${receiving_url} \\\n  -H 'content-type: application/json' \\\n  -d '{"hello":"world"}'`}
                                     />
                                 </div>
@@ -383,7 +441,7 @@ export default function Show({
                                             <span className="block wrap-anywhere">
                                                 <EventName event={event} />
                                             </span>
-                                            <span className="mt-1 block text-xs text-ink-subtle">
+                                            <span className="mt-1 block text-[13px] leading-5 text-ink-subtle">
                                                 <span title={dateTime(event.created_at)}>
                                                     {timeAgo(event.created_at)}
                                                 </span>{' '}
@@ -416,7 +474,7 @@ export default function Show({
                                         <td className="max-w-0 px-5 py-3 md:w-2/5">
                                             <Link
                                                 href={`/webhooks/${event.id}`}
-                                                className="block truncate -outline-offset-2 after:absolute after:inset-0"
+                                                className="block truncate outline-hidden after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-kingfisher-deep focus-visible:after:ring-inset"
                                                 aria-label={`Webhook ${event.id}${event.event_type ? `, ${event.event_type}` : ''}`}
                                             >
                                                 <EventName event={event} />

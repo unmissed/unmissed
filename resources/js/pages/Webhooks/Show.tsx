@@ -4,9 +4,10 @@ import { cn } from 'cn';
 import type { ReactNode } from 'react';
 import { LocalhostAttemptHint } from '@/components/LocalhostHint';
 import CodeBlock from '@/components/CodeBlock';
-import { Button, Card, labelClass, linkClass, PageHeader, StatusBadge } from '@/components/ui';
+import { Button, Card, Chip, labelClass, linkClass, PageHeader, StatusBadge } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { bytes, dateTime, prettyBody, timeAgo } from '@/lib/format';
+import mark from '../../../images/unmissed-mark-on-light.svg';
 import type { Delivery, DeliveryAttempt, DeliveryStatus, Destination, Source, Webhook } from '@/types';
 
 interface Props {
@@ -51,7 +52,10 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
         <AppLayout title={webhook.event_type ? `${webhook.event_type} #${webhook.id}` : `Webhook #${webhook.id}`}>
             <PageHeader
                 eyebrow={
-                    <Link href={`/sources/${source.id}`} className="rounded-sm hover:text-ink">
+                    <Link
+                        href={`/sources/${source.id}`}
+                        className="rounded-sm hover:text-ink pointer-coarse:-my-3 pointer-coarse:inline-block pointer-coarse:py-3"
+                    >
                         {source.name}
                     </Link>
                 }
@@ -79,7 +83,7 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                         {({ processing }) => (
                             <Button type="submit" disabled={processing}>
                                 {processing
-                                    ? 'Sending…'
+                                    ? 'Requesting resend…'
                                     : active
                                       ? 'Send now'
                                       : latest
@@ -235,12 +239,14 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                         ) : body === '' ? (
                             <p className="px-5 py-4 text-sm text-ink-muted">Empty body.</p>
                         ) : (
-                            <CodeBlock code={pretty ?? body} className={cn('max-h-[36rem]', pretty && 'text-paper/60')}>
+                            <CodeBlock
+                                code={body}
+                                label={body_truncated ? 'Copy excerpt' : 'Copy raw body'}
+                                note={body_truncated ? 'Showing the first 1 MB' : (webhook.content_type ?? undefined)}
+                                className={cn('max-h-[36rem]', pretty && 'text-paper/60')}
+                            >
                                 {pretty ? highlight(pretty) : undefined}
                             </CodeBlock>
-                        )}
-                        {body !== null && body_truncated && (
-                            <p className="px-1 pt-2 text-xs text-ink-subtle">Showing the first 1 MB.</p>
                         )}
                     </div>
 
@@ -282,28 +288,41 @@ function Stat({ label, value, title, mono }: { label: string; value: string; tit
 }
 
 function DeliverySummary({ delivery }: { delivery: Delivery }) {
+    const last = delivery.attempts[0];
+    const cause = !last
+        ? "Your app didn't accept it."
+        : last.status_code === null
+          ? 'No response from this destination.'
+          : `This destination returned HTTP ${last.status_code}.`;
+
     const text = {
         pending: 'Sending to your app…',
         retrying:
             new Date(delivery.next_attempt_at) > new Date()
-                ? `Your app didn't accept it. Trying again ${timeAgo(delivery.next_attempt_at)}.`
-                : "Your app didn't accept it. Trying again shortly.",
+                ? `${cause} Retrying ${timeAgo(delivery.next_attempt_at)}.`
+                : `${cause} Retrying shortly.`,
         delivered: delivery.delivered_at
             ? `Your app accepted it ${timeAgo(delivery.delivered_at)}.`
             : 'Your app accepted it.',
-        failed: 'Your app didn’t accept it for 3 days, so Unmissed stopped trying. Resend once your app is fixed.',
+        failed: `${cause} Unmissed stopped trying after 3 days. Resend once your app is fixed.`,
     }[delivery.status];
 
-    return <p className="px-4 py-3 text-sm text-pretty text-ink">{text}</p>;
+    return (
+        <p className="flex items-start gap-2 px-4 py-3 text-sm text-pretty text-ink">
+            {delivery.status === 'delivered' && <img src={mark} alt="" className="mt-0.5 h-4 w-auto shrink-0" />}
+            {text}
+        </p>
+    );
 }
 
 function Attempt({ attempt }: { attempt: DeliveryAttempt }) {
-    const ok = attempt.status_code !== null && attempt.status_code >= 200 && attempt.status_code < 300;
+    const code = attempt.status_code;
+    const tone = code === null || code >= 500 ? 'red' : code >= 300 ? 'amber' : 'good';
 
     return (
         <li className="text-xs">
             <details className="group/attempt">
-                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-4 py-2 -outline-offset-2 transition-colors duration-100 hover:bg-paper/60 [&::-webkit-details-marker]:hidden">
+                <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center justify-between gap-x-3 gap-y-0.5 px-4 py-2 -outline-offset-2 transition-colors duration-100 hover:bg-paper/60 [&::-webkit-details-marker]:hidden">
                     <span className="flex min-w-0 items-center gap-2">
                         <CaretRightIcon
                             weight="bold"
@@ -311,17 +330,16 @@ function Attempt({ attempt }: { attempt: DeliveryAttempt }) {
                             className="size-3.5 shrink-0 text-ink-subtle transition-transform duration-150 ease-out group-open/attempt:rotate-90"
                         />
                         <span className="font-semibold text-ink">Attempt {attempt.number}</span>
-                        <span
-                            className={cn(
-                                'truncate rounded-md px-1.5 py-0.5 font-mono font-medium',
-                                ok ? 'bg-kingfisher/12 text-kingfisher-deep' : 'bg-red-600/10 text-red-700',
-                            )}
-                        >
+                        <Chip tone={tone} dot={false} className="shrink-0 font-mono font-medium">
                             {attempt.status_code !== null ? `HTTP ${attempt.status_code}` : 'No response'}
-                        </span>
+                        </Chip>
                     </span>
-                    <span className="shrink-0 text-ink-subtle tabular-nums" title={dateTime(attempt.created_at)}>
-                        {attempt.duration_ms} ms · {timeAgo(attempt.created_at)}
+                    <span
+                        className="shrink-0 text-ink-subtle tabular-nums max-sm:basis-full max-sm:pl-[1.375rem]"
+                        title={dateTime(attempt.created_at)}
+                    >
+                        {code === null ? '' : `${attempt.duration_ms} ms · `}
+                        {timeAgo(attempt.created_at)}
                     </span>
                 </summary>
                 <div className="space-y-2 px-4 pt-1 pb-3 pl-[2.375rem]">

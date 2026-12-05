@@ -29,6 +29,7 @@
 
     --animate-rise: rise 220ms var(--ease-out) both;
     --animate-ripple: ripple 2.4s var(--ease-out) infinite;
+    --animate-ripple-twice: ripple 2.4s var(--ease-out) 2 both;
 
     @keyframes rise {
         from {
@@ -105,7 +106,8 @@
         outline-offset: 1px;
     }
 
-    &[aria-invalid='true'] {
+    &[aria-invalid='true'],
+    &[aria-invalid='true']:focus-visible {
         border-color: var(--color-red-600);
     }
 

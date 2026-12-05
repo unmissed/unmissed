@@ -126,7 +126,7 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                             <div className="text-sm font-semibold break-words text-ink">
                                 Send {typeof reset_email === 'string' ? reset_email : 'them'} this link
                             </div>
-                            <p className="mt-1 text-xs text-ink-subtle">
+                            <p className="mt-1 text-[13px] leading-5 text-ink-subtle">
                                 It lets them choose a new password. It works once, for an hour, and anyone with it can
                                 sign in as them, so send it privately. It's only shown now.
                             </p>
@@ -146,11 +146,11 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                             {typeof invite_link === 'string' && (
                                 <div className="mb-5 animate-rise rounded-lg bg-kingfisher/8 p-4 ring-1 ring-kingfisher/30">
                                     <div className="text-sm font-semibold text-ink">Send them this link</div>
-                                    <p className="mt-1 text-xs text-ink-subtle">
+                                    <p className="mt-1 text-[13px] leading-5 text-ink-subtle">
                                         It works once, for 7 days. It's only shown now, so copy it before you leave.
                                     </p>
                                     {typeof invite_email === 'string' && (
-                                        <p className="mt-1 text-xs break-words text-ink-subtle">
+                                        <p className="mt-1 text-[13px] leading-5 break-words text-ink-subtle">
                                             Anyone with this link can join as {invite_email}, so send it privately.
                                         </p>
                                     )}
@@ -173,6 +173,7 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                                                 type="email"
                                                 required
                                                 placeholder="teammate@example.com"
+                                                aria-invalid={errors.email ? true : undefined}
                                                 className="control min-w-0 flex-1 basis-full sm:basis-56"
                                             />
                                             <select

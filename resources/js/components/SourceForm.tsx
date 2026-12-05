@@ -116,6 +116,7 @@ export default function SourceForm({
                                 name="forward_url"
                                 type="url"
                                 placeholder="https://your-app.com/webhooks/stripe"
+                                className="font-mono text-[13px]"
                                 required
                                 hint="Your app's webhook endpoint. Every webhook is sent here until your app accepts it. You can add more destinations later."
                                 error={errors.forward_url}
@@ -139,7 +140,7 @@ export default function SourceForm({
                                 </option>
                             ))}
                         </select>
-                        <span className="mt-1.5 block text-xs text-ink-subtle">
+                        <span className="mt-1.5 block text-[13px] leading-5 text-ink-subtle">
                             Turn this on to block fake webhooks. Ones that fail are kept so you can see them, but aren't
                             sent to your app automatically.
                         </span>
@@ -182,7 +183,7 @@ export default function SourceForm({
                             <option value="id">Drop copies with the same event ID</option>
                             <option value="content">Drop exact copies (same body)</option>
                         </select>
-                        <span className="mt-1.5 block text-xs text-ink-subtle">
+                        <span className="mt-1.5 block text-[13px] leading-5 text-ink-subtle">
                             Senders sometimes send the same webhook twice. Copies seen within 7 days are kept here but
                             not sent to your app again.
                         </span>
@@ -207,7 +208,7 @@ export default function SourceForm({
                                 required
                                 className="control min-w-0 flex-1 font-mono text-[13px]"
                             />
-                            <span className="block w-full text-xs text-ink-subtle">
+                            <span className="block w-full text-[13px] leading-5 text-ink-subtle">
                                 Use an ID that's unique to each event, not to an order or customer.
                             </span>
                             {errors.dedupe_field && <FieldError>{errors.dedupe_field}</FieldError>}
@@ -245,7 +246,7 @@ export default function SourceForm({
                                 />
                             )}
                         </div>
-                        <span className="mt-1.5 block text-xs text-ink-subtle">
+                        <span className="mt-1.5 block text-[13px] leading-5 text-ink-subtle">
                             Older webhooks are deleted to keep your database small. Ones still being retried are always
                             kept.
                         </span>
@@ -253,7 +254,7 @@ export default function SourceForm({
                     </label>
 
                     <Button type="submit" disabled={processing}>
-                        {submitLabel}
+                        {processing ? 'Saving…' : submitLabel}
                     </Button>
                 </>
             )}

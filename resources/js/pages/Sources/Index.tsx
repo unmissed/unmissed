@@ -1,7 +1,7 @@
 import { Link, usePage } from '@inertiajs/react';
 import { CaretRightIcon } from '@phosphor-icons/react/dist/ssr/CaretRight';
 import { cn } from 'cn';
-import { buttonClass, Card, Chip, CopyButton, PageHeader, type Tone } from '@/components/ui';
+import { buttonClass, Card, Chip, CopyButton, CopyField, PageHeader, type Tone, useCopy } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { dateTime, timeAgo } from '@/lib/format';
 import type { SourceHealth, SourceSummary } from '@/types';
@@ -14,7 +14,6 @@ function describe(health: SourceHealth): { label: string; tone: Tone; query: str
                 label: health.count > 0 ? `App down · ${health.count.toLocaleString()} waiting` : 'App down',
                 tone: 'red',
                 query: '',
-                live: true,
             };
         case 'gave_up':
             return { label: `${health.count.toLocaleString()} gave up`, tone: 'red', query: '?status=failed&since=7d' };
@@ -41,11 +40,18 @@ function needsAttention(source: SourceSummary) {
     return tone === 'red' || tone === 'amber';
 }
 
+const severity: Record<Tone, number> = { red: 0, amber: 1, neutral: 2, good: 2 };
+
+function rank(source: SourceSummary) {
+    return source.health ? severity[describe(source.health).tone] : 2;
+}
+
 function SourceCard({ source }: { source: SourceSummary }) {
     const health = source.health ? describe(source.health) : null;
+    const { state, copy } = useCopy(source.receiving_url);
 
     return (
-        <li>
+        <li className="min-w-0">
             <Card
                 className={cn(
                     'group relative min-w-0 overflow-hidden p-5 transition-[box-shadow] duration-150 ease-out before:absolute before:inset-y-0 before:left-0 before:w-1 hover:shadow-[0_2px_8px_rgb(14_20_40/0.08)] hover:ring-ink/25 has-[a.cover:focus-visible]:ring-2 has-[a.cover:focus-visible]:ring-kingfisher-deep',
@@ -66,7 +72,7 @@ function SourceCard({ source }: { source: SourceSummary }) {
                             {health && (
                                 <Link
                                     href={`/sources/${source.id}${health.query}`}
-                                    className="relative z-10 rounded-full transition-opacity duration-150 hover:opacity-80"
+                                    className="relative z-10 rounded-full transition-opacity duration-150 after:absolute after:-inset-x-1 after:-inset-y-2.5 hover:opacity-80"
                                 >
                                     <Chip tone={health.tone} live={health.live}>
                                         {health.label}
@@ -103,9 +109,11 @@ function SourceCard({ source }: { source: SourceSummary }) {
                         value={source.receiving_url}
                         label={`Copy receiving URL for ${source.name}`}
                         idle="Copy receiving URL"
-                        className="relative z-10 -ml-2 min-h-8 min-w-0 rounded-md px-2 hover:bg-paper pointer-coarse:min-h-11"
+                        state={state}
+                        onCopy={copy}
+                        className="relative z-10 -ml-2 min-h-8 min-w-0 rounded-md px-2 text-[13px] text-ink-muted! hover:bg-paper hover:text-ink! pointer-coarse:min-h-11"
                     />
-                    <span className="flex items-center gap-1 text-sm font-semibold text-ink-muted transition-colors duration-150 group-hover:text-kingfisher-deep">
+                    <span className="flex items-center gap-1 text-[13px] font-semibold text-ink-muted transition-colors duration-150 group-hover:text-kingfisher-deep">
                         View webhooks
                         <CaretRightIcon
                             weight="bold"
@@ -114,6 +122,11 @@ function SourceCard({ source }: { source: SourceSummary }) {
                         />
                     </span>
                 </div>
+                {state === 'failed' && (
+                    <div className="relative z-10 mt-3">
+                        <CopyField value={source.receiving_url} label={`Copy receiving URL for ${source.name}`} />
+                    </div>
+                )}
             </Card>
         </li>
     );
@@ -129,9 +142,14 @@ export default function Index({ sources }: { sources: SourceSummary[] }) {
                 title="Sources"
                 description={
                     sources.length > 0 &&
-                    (troubled > 0
-                        ? `${troubled} of ${sources.length} ${troubled === 1 ? 'needs' : 'need'} attention.`
-                        : `${sources.length === 1 ? 'Your source is' : `All ${sources.length} sources are`} delivering.`)
+                    (troubled > 0 ? (
+                        `${troubled} of ${sources.length} ${troubled === 1 ? 'needs' : 'need'} attention.`
+                    ) : (
+                        <span className="inline-flex items-center gap-2">
+                            <img src={mark} alt="" className="h-4 w-auto" />
+                            {sources.length === 1 ? 'Your source is' : `All ${sources.length} sources are`} delivering.
+                        </span>
+                    ))
                 }
             >
                 {admin && sources.length > 0 && (
@@ -162,10 +180,12 @@ export default function Index({ sources }: { sources: SourceSummary[] }) {
                     )}
                 </Card>
             ) : (
-                <ul className="mt-6 grid gap-3">
-                    {sources.map((source) => (
-                        <SourceCard key={source.id} source={source} />
-                    ))}
+                <ul className="mt-6 grid grid-cols-1 gap-3">
+                    {[...sources]
+                        .sort((a, b) => rank(a) - rank(b))
+                        .map((source) => (
+                            <SourceCard key={source.id} source={source} />
+                        ))}
                 </ul>
             )}
         </AppLayout>

@@ -21,6 +21,13 @@ void createInertiaApp({
     },
 });
 
+// A failed submit puts the keyboard on the first field that needs fixing.
+if (typeof document !== 'undefined') {
+    router.on('error', () => {
+        setTimeout(() => document.querySelector<HTMLElement>('form [aria-invalid="true"]')?.focus(), 50);
+    });
+}
+
 if (import.meta.env.DEV && typeof document !== 'undefined') {
     document.addEventListener('laravel:restarted', (event) => {
         event.preventDefault();

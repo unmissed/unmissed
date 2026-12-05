@@ -44,7 +44,7 @@ pub async fn store(
         laravel::abort!(404);
     }
 
-    inertia::flash("toast", "Sending it again now.")?;
+    inertia::flash("toast", "Resend queued.")?;
 
     Ok(redirect!(webhooks::show, &webhook))
 }

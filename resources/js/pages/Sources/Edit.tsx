@@ -27,7 +27,10 @@ export default function Edit({
         <AppLayout title={`Edit ${source.name}`}>
             <PageHeader
                 eyebrow={
-                    <Link href={`/sources/${source.id}`} className="hover:text-ink">
+                    <Link
+                        href={`/sources/${source.id}`}
+                        className="rounded-sm hover:text-ink pointer-coarse:-my-3 pointer-coarse:inline-block pointer-coarse:py-3"
+                    >
                         {source.name}
                     </Link>
                 }
@@ -84,6 +87,7 @@ export default function Edit({
                                             ref={newUrl}
                                             id="new-destination-url"
                                             placeholder="https://analytics.example.com/hooks"
+                                            aria-invalid={errors.url ? true : undefined}
                                         />
                                         <Button type="submit" disabled={processing}>
                                             Add
@@ -146,6 +150,7 @@ function DestinationRow({
                             ref={url}
                             defaultValue={destination.url}
                             aria-label={`Destination ${destination.url}`}
+                            aria-invalid={errors.url ? true : undefined}
                         />
                         {isDirty && (
                             <Button type="submit" variant="secondary" disabled={processing}>
@@ -177,7 +182,7 @@ function DestinationRow({
 }
 
 const disclosureClass =
-    'mt-2 mr-4 inline-flex min-h-6 items-center gap-1 rounded-sm text-xs font-semibold text-kingfisher-deep hover:underline pointer-coarse:min-h-11';
+    'mt-2 mr-4 inline-flex min-h-6 items-center gap-1 rounded-sm text-[13px] font-medium text-ink-muted underline-offset-2 hover:text-ink hover:underline pointer-coarse:min-h-11';
 
 const suggestedFilters: Partial<Record<SignatureScheme, { on: FilterOn; field: string; example: string }>> = {
     stripe: { on: 'body', field: 'type', example: 'invoice.*' },
@@ -204,7 +209,7 @@ function FilterFields({
         return (
             <button type="button" onClick={() => setOpen(true)} className={disclosureClass}>
                 <PlusIcon weight="bold" aria-hidden className="size-3" />
-                Only send some webhooks here
+                Filter which webhooks go here
             </button>
         );
     }
@@ -248,7 +253,7 @@ function FilterFields({
                     Cancel, send every webhook
                 </button>
             )}
-            <p className="text-xs text-ink-subtle">
+            <p className="text-[13px] leading-5 text-ink-subtle">
                 Only webhooks whose value matches are sent here, like {suggestion.example}. One per line, * matches
                 anything, and a line starting with ! leaves matches out. Clear the values to send everything.
             </p>
@@ -272,7 +277,7 @@ function RateFields({
         return (
             <button type="button" onClick={() => setOpen(true)} className={disclosureClass}>
                 <PlusIcon weight="bold" aria-hidden className="size-3" />
-                Limit how fast webhooks arrive here
+                Limit the rate
             </button>
         );
     }
@@ -315,7 +320,7 @@ function RateFields({
                     Cancel, no limit
                 </button>
             )}
-            <p className="text-xs text-ink-subtle">
+            <p className="text-[13px] leading-5 text-ink-subtle">
                 Extra webhooks wait their turn. None are dropped. Leave blank for no limit.
             </p>
         </div>
@@ -328,6 +333,7 @@ function UrlInput(props: {
     defaultValue?: string;
     placeholder?: string;
     'aria-label'?: string;
+    'aria-invalid'?: true;
 }) {
     return (
         <input

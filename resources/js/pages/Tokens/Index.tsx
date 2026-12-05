@@ -42,7 +42,7 @@ export default function Index({ tokens, source, server }: Props) {
                     title={<Step number={1}>Install it</Step>}
                     description="From a checkout of Unmissed, with Rust installed."
                 >
-                    <CodeBlock code="cargo install --path cli" />
+                    <CodeBlock note="Terminal" code="cargo install --path cli" />
                 </Section>
 
                 <Section
@@ -53,7 +53,7 @@ export default function Index({ tokens, source, server }: Props) {
                         {typeof token === 'string' && (
                             <div className="mb-5 animate-rise rounded-lg bg-kingfisher/8 p-4 ring-1 ring-kingfisher/30">
                                 <div className="text-sm font-semibold text-ink">Your new token</div>
-                                <p className="mt-1 text-xs text-ink-subtle">
+                                <p className="mt-1 text-[13px] leading-5 text-ink-subtle">
                                     It's only shown now, so copy it before you leave.
                                 </p>
                                 <div className="mt-2">
@@ -102,6 +102,7 @@ export default function Index({ tokens, source, server }: Props) {
                                             required
                                             aria-label="Token name"
                                             placeholder="My laptop"
+                                            aria-invalid={errors.name ? true : undefined}
                                             className="control min-w-0 flex-1"
                                         />
                                         <Button type="submit" disabled={processing}>
@@ -120,6 +121,7 @@ export default function Index({ tokens, source, server }: Props) {
                     description="Point it at the URL your app takes webhooks on. Stop it with Ctrl+C."
                 >
                     <CodeBlock
+                        note="Terminal"
                         code={`export UNMISSED_URL=${server}\nexport UNMISSED_TOKEN=${typeof token === 'string' ? token : 'unm_...'}\n\nunmissed listen ${sourceName} --forward http://localhost:3000/webhooks`}
                     />
                 </Section>

@@ -7,30 +7,35 @@ export default function CodeBlock({
     code,
     children,
     className,
-    wrap = false,
+    label = 'Copy',
+    note,
 }: {
     code: string;
     children?: ReactNode;
     className?: string;
-    wrap?: boolean;
+    label?: string;
+    note?: ReactNode;
 }) {
     return (
-        <div className="on-ink group relative overflow-hidden rounded-xl bg-ink text-left ring-1 ring-ink">
+        <div className="on-ink overflow-hidden rounded-xl bg-ink text-left ring-1 ring-ink">
+            <div className="flex min-h-10 items-stretch justify-between border-b border-white/10 pointer-coarse:min-h-11">
+                <span className="flex min-w-0 items-center truncate px-4 text-xs text-paper/65">{note}</span>
+                <CopyButton
+                    value={code}
+                    label={label}
+                    idle={label}
+                    className="border-l border-white/10 text-paper! -outline-offset-2 hover:bg-white/10"
+                />
+            </div>
             <pre
                 tabIndex={0}
                 className={cn(
-                    'overflow-auto px-5 py-4 pr-24 font-mono text-xs leading-relaxed text-paper -outline-offset-2',
-                    wrap && 'break-all whitespace-pre-wrap',
+                    'overflow-auto px-4 py-3.5 font-mono text-xs leading-relaxed text-paper -outline-offset-2',
                     className,
                 )}
             >
                 {children ?? code}
             </pre>
-            <CopyButton
-                value={code}
-                label="Copy code"
-                className="absolute top-2 right-2 min-h-8 rounded-md bg-white/10 text-paper! backdrop-blur-sm hover:bg-white/20"
-            />
         </div>
     );
 }

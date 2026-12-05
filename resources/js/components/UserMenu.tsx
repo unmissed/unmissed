@@ -17,7 +17,7 @@ export default function UserMenu({ email, url }: { email: string; url: string })
         <Menu.Root open={open} onOpenChange={setOpen} modal={false}>
             <Menu.Trigger
                 aria-label="Account menu"
-                className="flex shrink-0 items-center gap-1 rounded-full p-1 text-paper/70 hover:bg-white/10 hover:text-paper transition-colors duration-150 data-popup-open:bg-white/10 data-popup-open:text-paper sm:ml-2"
+                className="flex shrink-0 items-center gap-1 rounded-full p-1 text-paper/70 pointer-coarse:p-1.5 hover:bg-white/10 hover:text-paper transition-colors duration-150 data-popup-open:bg-white/10 data-popup-open:text-paper sm:ml-2"
             >
                 <span
                     aria-hidden

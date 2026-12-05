@@ -51,8 +51,8 @@ export function Card({ children, className }: { children: ReactNode; className?:
 
 export function FieldError({ id, children }: { id?: string; children: ReactNode }) {
     return (
-        <span id={id} className="mt-1.5 flex items-start gap-1 text-xs font-medium text-red-700">
-            <WarningCircleIcon weight="fill" aria-hidden className="mt-px size-3.5 shrink-0" />
+        <span id={id} className="mt-1.5 flex items-start gap-1.5 text-[13px] leading-5 font-medium text-red-700">
+            <WarningCircleIcon weight="fill" aria-hidden className="mt-[3px] size-3.5 shrink-0" />
             {children}
         </span>
     );
@@ -78,7 +78,7 @@ export function Field({
                 {...props}
             />
             {hint && !error && (
-                <span id={`${id}-hint`} className="mt-1.5 block text-xs text-ink-subtle">
+                <span id={`${id}-hint`} className="mt-1.5 block text-[13px] leading-5 text-ink-subtle">
                     {hint}
                 </span>
             )}
@@ -164,10 +164,11 @@ export function useCopy(value: string) {
             await navigator.clipboard.writeText(value);
             setState('copied');
         } catch {
+            // Stays until the next try, so there's time to select the text by hand.
             setState('failed');
         }
 
-        reset.current = setTimeout(() => setState('idle'), 2000);
+        reset.current = setTimeout(() => setState((now) => (now === 'copied' ? 'idle' : now)), 2000);
     }
 
     return { state, copy };
@@ -178,13 +179,19 @@ export function CopyButton({
     label = 'Copy',
     idle = 'Copy',
     className,
+    state: givenState,
+    onCopy,
 }: {
     value: string;
     label?: string;
     idle?: string;
     className?: string;
+    state?: 'idle' | 'copied' | 'failed';
+    onCopy?: () => void;
 }) {
-    const { state, copy } = useCopy(value);
+    const own = useCopy(value);
+    const state = givenState ?? own.state;
+    const copy = onCopy ?? own.copy;
     const copied = state === 'copied';
 
     return (
@@ -225,19 +232,26 @@ export function CopyButton({
 }
 
 export function CopyField({ value, label }: { value: string; label?: string }) {
+    const { state, copy } = useCopy(value);
+
     return (
-        <div className="flex min-h-10 min-w-0 items-stretch overflow-hidden rounded-lg ring-1 ring-ink/15 pointer-coarse:min-h-11">
-            <code
-                className="flex min-w-0 flex-1 items-center bg-paper/60 px-3 font-mono text-[13px] text-ink select-all"
-                title={value}
-            >
-                <span className="truncate">{value}</span>
-            </code>
-            <CopyButton
-                value={value}
-                label={label}
-                className="border-l border-ink/15 bg-white -outline-offset-2 hover:bg-paper"
-            />
+        <div className="min-w-0">
+            <div className="flex min-h-10 min-w-0 items-stretch overflow-hidden rounded-lg ring-1 ring-ink/15 pointer-coarse:min-h-11">
+                <code
+                    className="flex min-w-0 flex-1 items-center bg-paper/60 px-3 font-mono text-[13px] text-ink select-all"
+                    title={value}
+                >
+                    <span className={state === 'failed' ? 'py-2 break-all' : 'truncate'}>{value}</span>
+                </code>
+                <CopyButton
+                    value={value}
+                    label={label}
+                    state={state}
+                    onCopy={copy}
+                    className="border-l border-ink/15 bg-white -outline-offset-2 hover:bg-paper"
+                />
+            </div>
+            {state === 'failed' && <FieldError>Couldn’t copy. Select the text and copy it.</FieldError>}
         </div>
     );
 }
@@ -257,12 +271,12 @@ export function PageHeader({
         <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="min-w-0">
                 {eyebrow && <div className="mb-1 truncate text-sm text-ink-subtle">{eyebrow}</div>}
-                <h1 tabIndex={-1} className="truncate text-2xl font-bold tracking-tight text-ink outline-hidden">
+                <h1 tabIndex={-1} className="text-2xl font-bold tracking-tight wrap-anywhere text-ink outline-hidden">
                     {title}
                 </h1>
                 {description && <p className="mt-2 max-w-2xl text-sm text-pretty text-ink-muted">{description}</p>}
             </div>
-            {children && <div className="flex items-center gap-2">{children}</div>}
+            {children && <div className="flex shrink-0 items-center gap-2">{children}</div>}
         </div>
     );
 }
