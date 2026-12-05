@@ -24,7 +24,7 @@ on:
     workflow_dispatch:
 
 concurrency:
-    group: edge-image
+    group: edge-image-${{ github.ref }}
     cancel-in-progress: true
 
 permissions: {}
@@ -132,10 +132,15 @@ jobs:
               env:
                   META: ${{ steps.meta.outputs.json }}
               run: |
+                  digests=(*)
+                  if (( ${#digests[@]} != 2 )); then
+                      echo "::error::Expected one digest per architecture, found ${#digests[@]}"
+                      exit 1
+                  fi
                   args=()
                   while IFS= read -r tag; do args+=(--tag "$tag"); done < <(jq -r '.tags[]' <<<"$META")
                   while IFS= read -r note; do args+=(--annotation "$note"); done < <(jq -r '.annotations[]' <<<"$META")
-                  for digest in *; do args+=("$IMAGE@sha256:$digest"); done
+                  for digest in "${digests[@]}"; do args+=("$IMAGE@sha256:$digest"); done
                   docker buildx imagetools create "${args[@]}"
 
             - name: Inspect
