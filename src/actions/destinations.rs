@@ -4,17 +4,16 @@
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::validation::{Validate, invalid};
+use laravel::validation::{Validate, ValidatesRequest, invalid};
 use serde_json::json;
 
-use crate::actions::actor::Actor;
+use crate::actions::actor::{self, Actor};
 use crate::actions::audit::{self, Entry};
 use crate::actions::connections::{Filter, refilter};
 use crate::actions::deliveries;
 use crate::models::{AuditAction, Connection, Destination, FilterOn, RatePer, Source, TeamPolicy};
 
 #[laravel::input(fills = Destination)]
-#[validate(authorize(TeamPolicy::manage))]
 pub struct DestinationInput {
     #[validate(
         required.message("Enter a full URL, like https://your-app.com/webhooks."),
@@ -51,6 +50,12 @@ pub struct DestinationInput {
     pub loaded_rate_limit: Option<i32>,
     #[fill(skip)]
     pub loaded_rate_limit_per: Option<RatePer>,
+}
+
+impl ValidatesRequest for DestinationInput {
+    async fn authorize(request: &Request) -> laravel::Result<bool> {
+        actor::may(request, TeamPolicy::manage).await
+    }
 }
 
 impl DestinationInput {

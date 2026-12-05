@@ -1,11 +1,13 @@
 pub mod alerts;
 pub mod api;
 pub mod audit_log;
+pub mod connected_apps;
 pub mod destinations;
 pub mod ingest;
 pub mod invites;
 pub mod joins;
 pub mod metrics;
+pub mod oauth;
 pub mod password;
 pub mod password_resets;
 pub mod sessions;

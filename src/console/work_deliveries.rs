@@ -4,7 +4,7 @@ use laravel::console::{Console, command};
 use laravel::prelude::*;
 use laravel::task;
 
-use crate::actions::{audit, deliveries, retention};
+use crate::actions::{audit, deliveries, oauth, retention};
 
 const PRUNE_EVERY: Duration = Duration::from_secs(3600);
 // A long backlog is worked through between rounds of sending, never in one go...
@@ -58,6 +58,9 @@ pub async fn work_deliveries(
 /// Returns when to prune next. A failed cleanup shouldn't stop webhooks being sent, so it's
 /// logged and tried again later...
 async fn prune(console: &mut Console) -> Duration {
+    if let Err(error) = oauth::prune().await {
+        tracing::warn!(%error, "Couldn't delete expired OAuth grants and tokens");
+    }
     let audit_backlog = match audit::prune(PRUNE_BATCHES).await {
         Ok(pruned) => pruned.more,
         Err(error) => {

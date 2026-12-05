@@ -463,7 +463,7 @@ async fn pages_know_the_signed_in_role(app: Application) -> laravel::Result<()> 
 
 /// Routes a viewer may still write to: their own sign-in, password and leftover tokens, and the
 /// pages for people who aren't signed in, which send a signed-in viewer home.
-const VIEWER_WRITES: [&str; 11] = [
+const VIEWER_WRITES: [&str; 14] = [
     "/setup",
     "/login",
     "/join",
@@ -471,6 +471,9 @@ const VIEWER_WRITES: [&str; 11] = [
     "/reset-password",
     "/password",
     "/tokens/{api_token}",
+    "/connected-apps/{oauth_grant}",
+    "/oauth/authorize",
+    "/oauth/token",
     "/logout",
     "/in/{source:token}",
     "/broadcasting/auth",

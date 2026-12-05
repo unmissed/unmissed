@@ -4,20 +4,33 @@
 
 use std::ops::Deref;
 
-use laravel::auth::Authenticated;
+use laravel::auth::{Ability, Authenticated, Authorizable};
 use laravel::axum::extract::FromRequestParts;
 use laravel::axum::http::request::Parts;
 use laravel::context;
+use laravel::http::Request;
 use serde::{Deserialize, Serialize};
 
+use crate::actions::oauth::{self, Resource};
 use crate::models::{AuditVia, Role, User};
 
 const VIA: &str = "actor.via";
+const READ_ONLY: &str = "actor.read_only";
 
 #[derive(Clone, Debug)]
 pub struct Actor {
+    /// With a read-only OAuth grant, their role is already a viewer's.
     pub user: User,
     pub via: Via,
+    pub read_only: Option<ReadOnly>,
+}
+
+/// An app connected with read-only access, which acts as a viewer whatever its person's role.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReadOnly {
+    /// The person's own role, so a denial their role wouldn't get asks the app for more scope.
+    pub role: Role,
+    pub resource: Resource,
 }
 
 /// How the person acted. Matches the audit log's `via` columns.
@@ -31,7 +44,11 @@ pub enum Via {
 
 impl Actor {
     pub fn new(user: User, via: Via) -> Self {
-        Self { user, via }
+        Self {
+            user,
+            via,
+            read_only: None,
+        }
     }
 
     /// Someone signed in to the app itself.
@@ -46,6 +63,28 @@ impl Actor {
     /// Through a credential that acts for the person, like an API token or an OAuth client.
     pub fn is_agent(&self) -> bool {
         self.via != Via::Session
+    }
+
+    /// Like [`Authorizable::authorize`], for whatever the actor's credential allows. A read-only app
+    /// refused something its person may do gets a `403` with `insufficient_scope`, so it can ask
+    /// for full access.
+    pub async fn authorize<Args: Send + Clone, M>(
+        &self,
+        ability: impl Ability<User, Args, M>,
+        args: Args,
+    ) -> laravel::Result<()> {
+        let Some(read_only) = &self.read_only else {
+            return self.user.authorize(ability, args).await;
+        };
+        if self.user.can(ability, args.clone()).await? {
+            return Ok(());
+        }
+
+        let mut person = self.user.clone();
+        person.role = read_only.role;
+        person.authorize(ability, args).await?;
+
+        Err(oauth::insufficient_scope(read_only.resource))
     }
 }
 
@@ -74,6 +113,26 @@ pub fn acting_via(via: Via) {
     context::add_hidden(VIA, via);
 }
 
+/// Called by the OAuth guard for an app with read-only access.
+pub fn acting_read_only(read_only: ReadOnly) {
+    context::add_hidden(READ_ONLY, read_only);
+}
+
+/// A form's `authorize` hook that checks `ability` the way [`Actor::authorize`] does, so a
+/// read-only app is told it needs more scope before its input is even validated.
+pub async fn may<M>(request: &Request, ability: impl Ability<User, (), M>) -> laravel::Result<bool> {
+    let Some(user) = request.user::<User>().await? else {
+        return Ok(false);
+    };
+    let actor = Actor {
+        read_only: context::get_hidden::<ReadOnly>(READ_ONLY),
+        ..Actor::new(user, context::get_hidden::<Via>(VIA).unwrap_or(Via::Session))
+    };
+    actor.authorize(ability, ()).await?;
+
+    Ok(true)
+}
+
 /// The signed-in person, whichever guard signed them in. Guests get the same response as
 /// `Authenticated<User>`: a redirect to the login page, or a `401` for JSON.
 impl<S: Send + Sync> FromRequestParts<S> for Actor {
@@ -83,6 +142,9 @@ impl<S: Send + Sync> FromRequestParts<S> for Actor {
         let Authenticated(user) = Authenticated::<User>::from_request_parts(parts, state).await?;
         let via = context::get_hidden::<Via>(VIA).unwrap_or(Via::Session);
 
-        Ok(Self::new(user, via))
+        Ok(Self {
+            read_only: context::get_hidden::<ReadOnly>(READ_ONLY),
+            ..Self::new(user, via)
+        })
     }
 }

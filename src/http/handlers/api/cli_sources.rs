@@ -1,7 +1,8 @@
 use laravel::prelude::*;
 use serde::Serialize;
 
-use crate::models::{Source, TeamPolicy, User};
+use crate::actions::actor::Actor;
+use crate::models::{Source, TeamPolicy};
 
 #[derive(Serialize)]
 pub struct SourceName {
@@ -10,7 +11,7 @@ pub struct SourceName {
 }
 
 /// The list `unmissed` CLI 0.1.0 reads, kept as it was so that CLI goes on working.
-pub async fn index(Authenticated(me): Authenticated<User>) -> laravel::Result<Json<Vec<SourceName>>> {
+pub async fn index(me: Actor) -> laravel::Result<Json<Vec<SourceName>>> {
     me.authorize(TeamPolicy::resend, ()).await?;
 
     let sources = Source::query().order_by(Source::id).get().await?;

@@ -8,6 +8,7 @@ pub mod password_resets;
 
 use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
+use crate::actions::oauth;
 use crate::http::handlers::team;
 use crate::models::{AuditAction, Change, Role, TeamPolicy, User};
 
@@ -63,9 +64,11 @@ pub async fn update(me: Actor, user: User, Valid(form): Valid<RoleForm>) -> lara
         if refusal.is_none() && user.role != form.role {
             let from = audit::role(user.role);
             update!(user { role: form.role }).await?;
-            // Viewers can't use the CLI, so tokens they made as a member stop working for good.
+            // Viewers can't use the CLI, so tokens they made as a member stop working for good. Their
+            // apps keep reading, but lose full access for good too.
             if form.role == Role::Viewer {
                 revoke_tokens(&me, &user).await?;
+                oauth::limit_to_read(&me, &user).await?;
             }
             audit::record(
                 Some(&me),

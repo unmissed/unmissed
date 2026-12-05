@@ -32,6 +32,9 @@ pub enum AuditAction {
     PasswordChanged,
     TokenCreated,
     TokenRevoked,
+    AppConnected,
+    AppDisconnected,
+    AppLimited,
     AlertAdded,
     AlertRemoved,
     SignedIn,
@@ -57,12 +60,13 @@ pub enum AuditKind {
     Resends,
     Team,
     Tokens,
+    Apps,
     Alerts,
     SignIns,
 }
 
 impl AuditAction {
-    const ALL: [AuditAction; 26] = [
+    const ALL: [AuditAction; 29] = [
         Self::SourceCreated,
         Self::SourceUpdated,
         Self::SourceDeleted,
@@ -86,6 +90,9 @@ impl AuditAction {
         Self::PasswordChanged,
         Self::TokenCreated,
         Self::TokenRevoked,
+        Self::AppConnected,
+        Self::AppDisconnected,
+        Self::AppLimited,
         Self::AlertAdded,
         Self::AlertRemoved,
         Self::SignedIn,
@@ -114,6 +121,7 @@ impl AuditAction {
             | Self::ResetLinkMade
             | Self::PasswordChanged => AuditKind::Team,
             Self::TokenCreated | Self::TokenRevoked => AuditKind::Tokens,
+            Self::AppConnected | Self::AppDisconnected | Self::AppLimited => AuditKind::Apps,
             Self::AlertAdded | Self::AlertRemoved => AuditKind::Alerts,
             Self::SignedIn => AuditKind::SignIns,
         }
@@ -248,6 +256,20 @@ impl AuditEntry {
                 Some(owner) => format!("{who} revoked {owner}'s CLI token {name}, since viewers can't use the CLI."),
                 None => format!("{who} revoked the CLI token {name}."),
             },
+            AuditAction::AppConnected => format!(
+                "{who} connected {name} to {} with {} access.",
+                self.resource(),
+                self.access()
+            ),
+            AuditAction::AppDisconnected if self.detail("reason") == Some("reused") => format!(
+                "Unmissed disconnected {}'s app {name}, since one of its old sign-ins was used again, which can mean someone copied it.",
+                self.detail("owner").unwrap_or("someone")
+            ),
+            AuditAction::AppDisconnected => format!("{who} disconnected {name}."),
+            AuditAction::AppLimited => format!(
+                "{who} made {}'s connected app {name} read-only, since viewers can only look.",
+                self.detail("owner").unwrap_or("someone")
+            ),
             AuditAction::AlertAdded => format!("{who} added {} alert for {name}.", with_article(self.alert_kind())),
             AuditAction::AlertRemoved => format!("{who} removed the {} alert for {name}.", self.alert_kind()),
             AuditAction::SignedIn => format!("{who} signed in."),
@@ -368,6 +390,20 @@ impl AuditEntry {
         };
 
         plural(count, noun)
+    }
+
+    fn resource(&self) -> &str {
+        match self.detail("resource") {
+            Some("mcp") => "the MCP server",
+            _ => "the API",
+        }
+    }
+
+    fn access(&self) -> &str {
+        match self.detail("scope") {
+            Some("read") => "read-only",
+            _ => "full",
+        }
     }
 
     fn alert_kind(&self) -> &str {

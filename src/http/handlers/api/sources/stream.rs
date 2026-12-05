@@ -7,7 +7,9 @@ use laravel::task;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use crate::models::{ApiToken, Role, Source, TeamPolicy, User, Webhook};
+use crate::actions::actor::{Actor, Via};
+use crate::actions::oauth::clients;
+use crate::models::{ApiToken, OauthGrant, OauthToken, Role, Scope, Source, TeamPolicy, TokenKind, User, Webhook};
 
 // Bodies can be up to 25 MB each, so a catch-up never holds more than a few in memory...
 const BATCH: u64 = 10;
@@ -209,14 +211,30 @@ impl Cursor {
     }
 }
 
-/// Whether the stream's token still works, for someone who may still listen.
-async fn still_listening(token_hash: &str) -> laravel::Result<bool> {
-    let Some(token) = ApiToken::first_where(ApiToken::token_hash.eq(token_hash)).await? else {
-        return Ok(false);
+/// Whether the stream's token still works, for someone who may still listen. An app's access token
+/// expires within the hour, and the app reconnects with a fresh one.
+async fn still_listening(via: &Via, token_hash: &str) -> laravel::Result<bool> {
+    let user_id = match via {
+        Via::OauthClient { id, .. } => {
+            let current = OauthToken::query()
+                .filter(OauthToken::token_hash.eq(token_hash))
+                .filter(OauthToken::kind.eq(TokenKind::Access))
+                .filter(OauthToken::expires_at.gt(laravel::now().timestamp()))
+                .exists()
+                .await?;
+            match OauthGrant::find(*id).await? {
+                Some(grant) if current && grant.scope == Scope::Write => grant.user_id,
+                _ => return Ok(false),
+            }
+        }
+        _ => match ApiToken::first_where(ApiToken::token_hash.eq(token_hash)).await? {
+            Some(token) => token.user_id,
+            None => return Ok(false),
+        },
     };
 
     User::query()
-        .filter(User::id.eq(token.user_id))
+        .filter(User::id.eq(user_id))
         .filter(User::role.ne(Role::Viewer))
         .exists()
         .await
@@ -224,15 +242,28 @@ async fn still_listening(token_hash: &str) -> laravel::Result<bool> {
 
 /// Streams webhooks to the `unmissed listen` CLI as they arrive.
 pub async fn show(
-    Authenticated(me): Authenticated<User>,
+    me: Actor,
     source: Source,
     Query(from): Query<StreamFrom>,
     request: Request,
 ) -> laravel::Result<EventStream> {
     me.authorize(TeamPolicy::resend, ()).await?;
+    // The stream sends every header, signatures and all, so the app on the laptop can check them.
+    // Only the CLI gets that; other apps read webhooks with credentials hidden.
+    if let Via::OauthClient { id, .. } = &me.via
+        && OauthGrant::find(*id)
+            .await?
+            .is_none_or(|grant| grant.client_id != clients::CLI)
+    {
+        return Err(laravel::abort_with(
+            403,
+            "This app can't listen for webhooks. Use the Unmissed CLI: unmissed listen.",
+        ));
+    }
 
     let source_id = source.id;
     let token_hash = request.bearer_token().map(ApiToken::hash).unwrap_or_default();
+    let via = me.via.clone();
     let mut cursor = match from.after {
         Some(after) => Cursor::resume(after),
         None => Cursor::new(
@@ -256,12 +287,12 @@ pub async fn show(
                 sender.send(Event::new("webhook", data).id(id)).await?;
             }
 
-            // A revoked token, or one whose owner is now a viewer, stops getting webhooks even while
+            // A revoked token or app, or one whose owner is now a viewer, stops getting webhooks even while
             // a backlog is sending, and a ping notices a client that left, so a quiet source isn't
             // polled for nobody...
             let now = laravel::now().timestamp();
             if now >= check_at {
-                if !still_listening(&token_hash).await? {
+                if !still_listening(&via, &token_hash).await? {
                     return Ok(());
                 }
                 sender.send(Event::new("ping", "")).await?;

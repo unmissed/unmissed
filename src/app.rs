@@ -9,7 +9,7 @@ use serde_json::json;
 
 use crate::actions::metrics::{self, PendingCounts};
 use crate::http::handlers::{invites, joins};
-use crate::http::middleware::{HandleInertiaRequests, same_origin_referrer};
+use crate::http::middleware::{HandleInertiaRequests, page_headers};
 use crate::models::{TeamPolicy, User};
 use crate::routes;
 
@@ -45,6 +45,7 @@ pub fn configure() -> ApplicationBuilder {
                 .api(routes::api::routes)
                 .routes(routes::ingest::routes)
                 .routes(routes::metrics::routes)
+                .routes(routes::oauth::routes)
                 .channels(routes::channels::routes)
                 .health("/up");
         })
@@ -88,7 +89,7 @@ pub fn configure() -> ApplicationBuilder {
             middleware.remove::<SpoofMethods>();
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests));
-                web.append(same_origin_referrer);
+                web.append(page_headers);
             });
         })
 }
