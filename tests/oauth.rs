@@ -775,12 +775,10 @@ async fn read_only_apps_see_sources_and_destinations_but_change_none(app: Applic
         .await
         .assert_ok();
 
-    // Its person is an admin, so each refusal asks the app for full access.
+    // Its person is an admin, so each refusal asks the app for full access. The first body is
+    // empty, so the refusal has to come before validation.
     let writes = [
-        app.post("/api/v1/sources")
-            .token(&token)
-            .json(json!({ "name": "GitHub" }))
-            .await,
+        app.post("/api/v1/sources").token(&token).json(json!({})).await,
         app.patch(format!("/api/v1/sources/{}", source.id))
             .token(&token)
             .json(json!({ "name": "Renamed" }))

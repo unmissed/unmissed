@@ -72,10 +72,10 @@ tags:
           Redirect URIs use `https`, or `http` on `127.0.0.1`, `[::1]` or `localhost` with any port.
 
           The person picks full access or read-only on the consent screen. Read-only apps can do what a
-          viewer can. Anything more answers `403` with `error="insufficient_scope"` in the
-          `WWW-Authenticate` header. Access tokens last an hour. Each refresh token works once, and
-          using one twice disconnects the app. An app unused for 90 days is disconnected. People see
-          and disconnect their apps on their Account page.
+          viewer can. Anything more answers `403`, with `error="insufficient_scope"` in the
+          `WWW-Authenticate` header when full access would allow it. Access tokens last an hour.
+          Each refresh token works once, and using one twice disconnects the app. An app unused for
+          90 days is disconnected. People see and disconnect their apps on their Account page.
     - name: Monitoring
       description: Metrics and health checks for your own monitoring.
 paths:
@@ -1106,6 +1106,7 @@ paths:
             tags: [CLI 0.1.0]
             security:
                 - apiToken: []
+                - oauth: [write]
             responses:
                 '200':
                     description: The sources.
@@ -1117,6 +1118,8 @@ paths:
                                     $ref: '#/components/schemas/SourceName'
                 '401':
                     $ref: '#/components/responses/Unauthenticated'
+                '403':
+                    $ref: '#/components/responses/Forbidden'
                 '429':
                     $ref: '#/components/responses/TooManyRequests'
                 '500':
@@ -1134,6 +1137,7 @@ paths:
             tags: [CLI 0.1.0]
             security:
                 - apiToken: []
+                - oauth: [write]
             parameters:
                 - name: source
                   in: path
@@ -1659,8 +1663,9 @@ components:
                 CLI, since it sends webhooks on to another app. An admin can change their role on the Team
                 page.
 
-                For an app with read-only access, the `WWW-Authenticate` header says
-                `error="insufficient_scope"`. Connect it again with full access.
+                An app with read-only access is refused too. If its person's role allows this, the
+                `WWW-Authenticate` header says `error="insufficient_scope"`: connect it again with full
+                access. If their role doesn't, there's no header, since full access wouldn't help.
             content:
                 application/json:
                     schema:
@@ -1672,8 +1677,9 @@ components:
                 The token's owner is a viewer, who can look but not resend, or a member forwarding a webhook
                 that failed its signature check, which only admins do.
 
-                For an app with read-only access, the `WWW-Authenticate` header says
-                `error="insufficient_scope"`. Connect it again with full access.
+                An app with read-only access is refused too. If its person's role allows this, the
+                `WWW-Authenticate` header says `error="insufficient_scope"`: connect it again with full
+                access. If their role doesn't, there's no header, since full access wouldn't help.
             content:
                 application/json:
                     schema:
@@ -1690,8 +1696,9 @@ components:
                 Only admins can change sources and destinations. Members and viewers can look. An admin
                 can change roles on the Team page.
 
-                For an app with read-only access, the `WWW-Authenticate` header says
-                `error="insufficient_scope"`. Connect it again with full access.
+                An app with read-only access is refused too. If its person's role allows this, the
+                `WWW-Authenticate` header says `error="insufficient_scope"`: connect it again with full
+                access. If their role doesn't, there's no header, since full access wouldn't help.
             content:
                 application/json:
                     schema:
