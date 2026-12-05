@@ -10,10 +10,11 @@ info:
 
         Each server runs on its own, so every URL starts with that server's `APP_URL`.
 
-        The API is at `/api/v1`. It signs in with a token from the CLI page and acts as that token's
-        owner, with their role: viewers can look but not resend, and only admins add, change or delete
+        The API is at `/api/v1`. It signs in with a token from the CLI page, or with an OAuth access
+        token an app got by connecting (see [Connecting apps](#tag/Connecting-apps)), and acts as that
+        person, with their role: viewers can look but not resend, and only admins add, change or delete
         sources and destinations, or forward webhooks that failed their signature check. Every change
-        and resend through the API shows up in the audit log under the token's name.
+        and resend through the API shows up in the audit log under the token's or app's name.
 
         Signing secrets are write-only: you can set, replace or remove one, and responses only say
         whether one is set. Destination URLs come back without credentials or a query string.
@@ -53,6 +54,28 @@ tags:
       description: Sending webhooks again, one or many at once.
     - name: CLI 0.1.0
       description: The paths `unmissed` CLI 0.1.0 calls. They keep working, but new code should use `/api/v1`.
+    - name: Connecting apps
+      description: |
+          Unmissed is its own OAuth 2.1 authorization server, so agents and other apps can connect to
+          the API and the MCP server without anyone copying a token. An app finds everything it needs
+          from the `WWW-Authenticate` header of a `401`, which points at the protected resource
+          metadata.
+
+          Apps say who they are with a
+          [client ID metadata document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/):
+          their `client_id` is an `https` URL serving a JSON document with their `client_name` and
+          `redirect_uris`. Unmissed doesn't offer dynamic client registration. The `unmissed` CLI uses
+          the client ID `unmissed-cli` and a loopback redirect URI, `http://127.0.0.1:<any port>/callback`.
+
+          Every app uses the authorization code flow with PKCE (`S256`) and names the API it wants in
+          `resource`, either `<APP_URL>/api/v1` or `<APP_URL>/mcp`. Its tokens work only there.
+          Redirect URIs use `https`, or `http` on `127.0.0.1`, `[::1]` or `localhost` with any port.
+
+          The person picks full access or read-only on the consent screen. Read-only apps can do what a
+          viewer can. Anything more answers `403` with `error="insufficient_scope"` in the
+          `WWW-Authenticate` header. Access tokens last an hour. Each refresh token works once, and
+          using one twice disconnects the app. An app unused for 90 days is disconnected. People see
+          and disconnect their apps on their Account page.
     - name: Monitoring
       description: Metrics and health checks for your own monitoring.
 paths:
@@ -148,6 +171,7 @@ paths:
             tags: [Sources]
             security:
                 - apiToken: []
+                - oauth: [read]
             responses:
                 '200':
                     description: The sources.
@@ -180,6 +204,7 @@ paths:
             tags: [Sources]
             security:
                 - apiToken: []
+                - oauth: [write]
             requestBody:
                 required: true
                 content:
@@ -224,6 +249,7 @@ paths:
             tags: [Sources]
             security:
                 - apiToken: []
+                - oauth: [read]
             responses:
                 '200':
                     description: The source.
@@ -260,6 +286,7 @@ paths:
             tags: [Sources]
             security:
                 - apiToken: []
+                - oauth: [write]
             requestBody:
                 required: true
                 content:
@@ -301,6 +328,7 @@ paths:
             tags: [Sources]
             security:
                 - apiToken: []
+                - oauth: [write]
             responses:
                 '200':
                     description: What was deleted.
@@ -368,6 +396,7 @@ paths:
             tags: [Sources]
             security:
                 - apiToken: []
+                - oauth: [write]
             parameters:
                 - name: source
                   in: path
@@ -439,6 +468,7 @@ paths:
             tags: [Sources]
             security:
                 - apiToken: []
+                - oauth: [write]
             requestBody:
                 required: true
                 content:
@@ -489,6 +519,7 @@ paths:
             tags: [Sources]
             security:
                 - apiToken: []
+                - oauth: [write]
             requestBody:
                 required: true
                 content:
@@ -537,6 +568,7 @@ paths:
             tags: [Sources]
             security:
                 - apiToken: []
+                - oauth: [write]
             responses:
                 '200':
                     description: What stopped.
@@ -576,6 +608,7 @@ paths:
             tags: [Destinations]
             security:
                 - apiToken: []
+                - oauth: [read]
             responses:
                 '200':
                     description: The destinations.
@@ -605,6 +638,7 @@ paths:
             tags: [Destinations]
             security:
                 - apiToken: []
+                - oauth: [write]
             requestBody:
                 required: true
                 content:
@@ -644,6 +678,7 @@ paths:
             tags: [Destinations]
             security:
                 - apiToken: []
+                - oauth: [read]
             responses:
                 '200':
                     description: The destination.
@@ -675,6 +710,7 @@ paths:
             tags: [Destinations]
             security:
                 - apiToken: []
+                - oauth: [write]
             requestBody:
                 required: true
                 content:
@@ -717,6 +753,7 @@ paths:
             tags: [Destinations]
             security:
                 - apiToken: []
+                - oauth: [write]
             responses:
                 '200':
                     description: What was deleted.
@@ -768,6 +805,7 @@ paths:
             tags: [Webhooks]
             security:
                 - apiToken: []
+                - oauth: [read]
             parameters:
                 - $ref: '#/components/parameters/SourceFilter'
                 - $ref: '#/components/parameters/DestinationFilter'
@@ -826,6 +864,7 @@ paths:
             tags: [Webhooks]
             security:
                 - apiToken: []
+                - oauth: [read]
             parameters:
                 - $ref: '#/components/parameters/WebhookId'
                 - name: body
@@ -867,6 +906,7 @@ paths:
             tags: [Resends]
             security:
                 - apiToken: []
+                - oauth: [write]
             parameters:
                 - $ref: '#/components/parameters/WebhookId'
                 - name: destination
@@ -928,6 +968,7 @@ paths:
             tags: [Resends]
             security:
                 - apiToken: []
+                - oauth: [write]
             parameters:
                 - $ref: '#/components/parameters/SourceFilter'
                 - name: destination
@@ -1015,6 +1056,7 @@ paths:
             tags: [Webhooks]
             security:
                 - apiToken: []
+                - oauth: [read]
             parameters:
                 - $ref: '#/components/parameters/SourceFilter'
                 - $ref: '#/components/parameters/DestinationFilter'
@@ -1071,8 +1113,6 @@ paths:
                                     $ref: '#/components/schemas/SourceName'
                 '401':
                     $ref: '#/components/responses/Unauthenticated'
-                '403':
-                    $ref: '#/components/responses/Forbidden'
                 '429':
                     $ref: '#/components/responses/TooManyRequests'
                 '500':
@@ -1124,6 +1164,184 @@ paths:
                     $ref: '#/components/responses/ApiServerError'
                 '503':
                     $ref: '#/components/responses/ApiServerError'
+    /.well-known/oauth-protected-resource/api/v1:
+        get:
+            operationId: getApiResourceMetadata
+            summary: Describe the API as a protected resource
+            description: |
+                [Protected resource metadata](https://www.rfc-editor.org/rfc/rfc9728) for `/api/v1`:
+                which authorization server issues its tokens and which scopes it knows.
+            tags: [Connecting apps]
+            security: []
+            responses:
+                '200':
+                    $ref: '#/components/responses/ResourceMetadata'
+    /.well-known/oauth-protected-resource/mcp:
+        get:
+            operationId: getMcpResourceMetadata
+            summary: Describe the MCP server as a protected resource
+            description: |
+                [Protected resource metadata](https://www.rfc-editor.org/rfc/rfc9728) for `/mcp`. The
+                MCP server's `401` points here.
+            tags: [Connecting apps]
+            security: []
+            responses:
+                '200':
+                    $ref: '#/components/responses/ResourceMetadata'
+    /.well-known/oauth-authorization-server:
+        get:
+            operationId: getAuthorizationServerMetadata
+            summary: Describe the authorization server
+            description: |
+                [Authorization server metadata](https://www.rfc-editor.org/rfc/rfc8414): the endpoints,
+                and what Unmissed supports. The consent screen is at `/oauth/authorize`, a web page
+                rather than an API.
+            tags: [Connecting apps]
+            security: []
+            responses:
+                '200':
+                    description: The metadata.
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                required: [issuer, authorization_endpoint, token_endpoint]
+                                properties:
+                                    issuer:
+                                        type: string
+                                    authorization_endpoint:
+                                        type: string
+                                    token_endpoint:
+                                        type: string
+                                    response_types_supported:
+                                        type: array
+                                        items:
+                                            type: string
+                                    grant_types_supported:
+                                        type: array
+                                        items:
+                                            type: string
+                                    code_challenge_methods_supported:
+                                        type: array
+                                        items:
+                                            type: string
+                                    token_endpoint_auth_methods_supported:
+                                        type: array
+                                        items:
+                                            type: string
+                                    scopes_supported:
+                                        type: array
+                                        items:
+                                            type: string
+                                    client_id_metadata_document_supported:
+                                        type: boolean
+                                    authorization_response_iss_parameter_supported:
+                                        type: boolean
+                            example:
+                                issuer: https://unmissed.example.com
+                                authorization_endpoint: https://unmissed.example.com/oauth/authorize
+                                token_endpoint: https://unmissed.example.com/oauth/token
+                                response_types_supported: [code]
+                                grant_types_supported: [authorization_code, refresh_token]
+                                code_challenge_methods_supported: [S256]
+                                token_endpoint_auth_methods_supported: [none]
+                                scopes_supported: [read, write]
+                                client_id_metadata_document_supported: true
+                                authorization_response_iss_parameter_supported: true
+    /oauth/token:
+        post:
+            operationId: issueTokens
+            summary: Get tokens
+            description: |
+                Trades an authorization code, or a refresh token, for an access token and a new refresh
+                token. Apps are public clients, so there's no client secret.
+
+                A code works once and for 5 minutes. A refresh token works once: the response has the
+                next one. Sending a used code or refresh token again disconnects the app, since someone
+                else may have a copy.
+
+                Each address gets 60 requests a minute.
+            tags: [Connecting apps]
+            security: []
+            requestBody:
+                required: true
+                content:
+                    application/x-www-form-urlencoded:
+                        schema:
+                            type: object
+                            required: [grant_type, client_id]
+                            properties:
+                                grant_type:
+                                    type: string
+                                    enum: [authorization_code, refresh_token]
+                                client_id:
+                                    type: string
+                                code:
+                                    type: string
+                                    description: For `authorization_code`.
+                                code_verifier:
+                                    type: string
+                                    description: For `authorization_code`. The PKCE verifier.
+                                redirect_uri:
+                                    type: string
+                                    description: For `authorization_code`. The one the code was sent to.
+                                refresh_token:
+                                    type: string
+                                    description: For `refresh_token`.
+                                resource:
+                                    type: string
+                                    description: Optional. When sent, it must be the one the app connected to.
+            responses:
+                '200':
+                    description: New tokens.
+                    headers:
+                        Cache-Control:
+                            description: Always `no-store`.
+                            schema:
+                                type: string
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                required: [access_token, token_type, expires_in, refresh_token, scope]
+                                properties:
+                                    access_token:
+                                        type: string
+                                    token_type:
+                                        type: string
+                                        enum: [Bearer]
+                                    expires_in:
+                                        type: integer
+                                        description: Seconds the access token lasts.
+                                    refresh_token:
+                                        type: string
+                                    scope:
+                                        type: string
+                                        description: '`read write` for full access, `read` for read-only.'
+                            example:
+                                access_token: unm_at_3h9Xk2mQ7vR1tY8wL4pZ6nB0cF5dJ2sA
+                                token_type: Bearer
+                                expires_in: 3600
+                                refresh_token: unm_rt_8kP2vN5xQ1mW7tR4yL9zB3cH6dF0sJ2a
+                                scope: read write
+                '400':
+                    description: The code or refresh token doesn't work, or the request is wrong.
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                required: [error, error_description]
+                                properties:
+                                    error:
+                                        type: string
+                                        enum: [invalid_request, invalid_grant, invalid_target, unsupported_grant_type]
+                                    error_description:
+                                        type: string
+                            example:
+                                error: invalid_grant
+                                error_description: This code was already used. Connect again.
+                '429':
+                    $ref: '#/components/responses/TooManyRequests'
     /metrics:
         get:
             operationId: getMetrics
@@ -1199,6 +1417,19 @@ components:
             scheme: bearer
             bearerFormat: unm_ followed by 40 letters and digits
             description: A token from the CLI page in Unmissed. Revoke it there to stop it working.
+        oauth:
+            type: oauth2
+            description: |
+                An access token an app got by connecting. Read-only apps get only `read`. The URLs below
+                are for a server at `http://localhost:8080`; yours start with your `APP_URL`.
+            flows:
+                authorizationCode:
+                    authorizationUrl: http://localhost:8080/oauth/authorize
+                    tokenUrl: http://localhost:8080/oauth/token
+                    refreshUrl: http://localhost:8080/oauth/token
+                    scopes:
+                        read: See sources and webhooks.
+                        write: Do anything the person can, like resending webhooks.
         metricsToken:
             type: http
             scheme: bearer
@@ -1423,6 +1654,9 @@ components:
                 The token's owner is a viewer. Viewers can look at webhooks in Unmissed but can't use the
                 CLI, since it sends webhooks on to another app. An admin can change their role on the Team
                 page.
+
+                For an app with read-only access, the `WWW-Authenticate` header says
+                `error="insufficient_scope"`. Connect it again with full access.
             content:
                 application/json:
                     schema:
@@ -1433,6 +1667,9 @@ components:
             description: |
                 The token's owner is a viewer, who can look but not resend, or a member forwarding a webhook
                 that failed its signature check, which only admins do.
+
+                For an app with read-only access, the `WWW-Authenticate` header says
+                `error="insufficient_scope"`. Connect it again with full access.
             content:
                 application/json:
                     schema:
@@ -1448,6 +1685,9 @@ components:
             description: |
                 Only admins can change sources and destinations. Members and viewers can look. An admin
                 can change roles on the Team page.
+
+                For an app with read-only access, the `WWW-Authenticate` header says
+                `error="insufficient_scope"`. Connect it again with full access.
             content:
                 application/json:
                     schema:
@@ -1499,8 +1739,46 @@ components:
                         $ref: '#/components/schemas/ErrorMessage'
                     example:
                         message: Too many requests. Wait 6 seconds and try again.
+        ResourceMetadata:
+            description: The metadata.
+            content:
+                application/json:
+                    schema:
+                        type: object
+                        required: [resource, authorization_servers]
+                        properties:
+                            resource:
+                                type: string
+                            authorization_servers:
+                                type: array
+                                items:
+                                    type: string
+                            scopes_supported:
+                                type: array
+                                items:
+                                    type: string
+                            bearer_methods_supported:
+                                type: array
+                                items:
+                                    type: string
+                            resource_name:
+                                type: string
+                    example:
+                        resource: https://unmissed.example.com/api/v1
+                        authorization_servers: [https://unmissed.example.com]
+                        scopes_supported: [read, write]
+                        bearer_methods_supported: [header]
+                        resource_name: Unmissed API
         Unauthenticated:
-            description: The bearer token is missing, unknown or revoked. Tokens are revoked when their owner becomes a viewer.
+            description: |
+                The bearer token is missing, unknown, expired or revoked. API tokens are revoked when their
+                owner becomes a viewer. The `WWW-Authenticate` header points at the protected resource
+                metadata, so an app can connect.
+            headers:
+                WWW-Authenticate:
+                    description: For example `Bearer resource_metadata="<APP_URL>/.well-known/oauth-protected-resource/api/v1", scope="read write"`.
+                    schema:
+                        type: string
             content:
                 application/json:
                     schema:

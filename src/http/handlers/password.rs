@@ -4,8 +4,11 @@ use laravel::hash::Password;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 
+use serde_json::json;
+
 use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
+use crate::actions::oauth::{self, Resource};
 use crate::actions::reset_links;
 use crate::models::{AuditAction, User};
 
@@ -29,8 +32,24 @@ pub struct UpdatePassword {
     password_confirmation: Password,
 }
 
-pub async fn edit() -> Page {
-    inertia::render("Password/Edit", props! {})
+pub async fn edit(me: Actor) -> laravel::Result<Page> {
+    let apps: Vec<_> = oauth::connected(&me)
+        .await?
+        .into_iter()
+        .map(|grant| {
+            json!({
+                "id": grant.id,
+                "name": grant.client_name,
+                "scope": grant.scope,
+                "api": Resource::of(&grant).map(Resource::audit_name),
+                "sends_back_to": grant.redirect_host,
+                "last_used_at": grant.last_used_at,
+                "created_at": grant.created_at,
+            })
+        })
+        .collect();
+
+    Ok(inertia::render("Password/Edit", props! { apps }))
 }
 
 pub async fn update(auth: Auth<User>, me: Actor, Valid(form): Valid<UpdatePassword>) -> laravel::Result<Redirect> {

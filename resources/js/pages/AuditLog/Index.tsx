@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { buttonClass, Card, linkClass, PageHeader } from '@/components/ui';
 import { dateTime } from '@/lib/format';
 
-type Kind = 'sources' | 'destinations' | 'resends' | 'team' | 'tokens' | 'alerts' | 'sign_ins';
+type Kind = 'sources' | 'destinations' | 'resends' | 'team' | 'tokens' | 'apps' | 'alerts' | 'sign_ins';
 
 interface Entry {
     id: number;
@@ -34,6 +34,7 @@ const kindLabels: Record<Kind, string> = {
     resends: 'Resends',
     team: 'Team',
     tokens: 'CLI tokens',
+    apps: 'Connected apps',
     alerts: 'Alerts',
     sign_ins: 'Sign-ins',
 };

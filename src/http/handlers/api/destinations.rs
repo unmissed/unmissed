@@ -1,9 +1,9 @@
 use laravel::prelude::*;
 use laravel::time::Timestamp;
-use laravel::validation::Sometimes;
+use laravel::validation::{Sometimes, ValidatesRequest};
 use serde::Serialize;
 
-use crate::actions::actor::Actor;
+use crate::actions::actor::{self, Actor};
 use crate::actions::agent_safe;
 use crate::actions::destinations::{self, Deletion, DestinationInput, Details};
 use crate::models::{Destination, FilterOn, RatePer, TeamPolicy};
@@ -64,7 +64,6 @@ impl From<Details> for DestinationView {
 
 /// The settings a `PATCH` sends. Each one left out keeps its value.
 #[laravel::input]
-#[validate(authorize(TeamPolicy::manage))]
 pub struct DestinationChanges {
     #[validate(required.message("Enter a full URL, like https://your-app.com/webhooks."))]
     pub url: Sometimes<String>,
@@ -73,6 +72,12 @@ pub struct DestinationChanges {
     pub rate_limit: Sometimes<Option<i32>>,
     #[validate(invalid = "Choose per second or per minute.")]
     pub rate_limit_per: Sometimes<Option<RatePer>>,
+}
+
+impl ValidatesRequest for DestinationChanges {
+    async fn authorize(request: &Request) -> laravel::Result<bool> {
+        actor::may(request, TeamPolicy::manage).await
+    }
 }
 
 #[derive(Serialize)]

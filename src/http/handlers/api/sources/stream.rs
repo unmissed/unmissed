@@ -7,7 +7,8 @@ use laravel::task;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use crate::models::{ApiToken, Role, Source, TeamPolicy, User, Webhook};
+use crate::actions::actor::{Actor, Via};
+use crate::models::{ApiToken, OauthGrant, Role, Scope, Source, TeamPolicy, User, Webhook};
 
 // Bodies can be up to 25 MB each, so a catch-up never holds more than a few in memory...
 const BATCH: u64 = 10;
@@ -210,13 +211,20 @@ impl Cursor {
 }
 
 /// Whether the stream's token still works, for someone who may still listen.
-async fn still_listening(token_hash: &str) -> laravel::Result<bool> {
-    let Some(token) = ApiToken::first_where(ApiToken::token_hash.eq(token_hash)).await? else {
-        return Ok(false);
+async fn still_listening(via: &Via, token_hash: &str) -> laravel::Result<bool> {
+    let user_id = match via {
+        Via::OauthClient { id, .. } => match OauthGrant::find(*id).await? {
+            Some(grant) if grant.scope == Scope::Write => grant.user_id,
+            _ => return Ok(false),
+        },
+        _ => match ApiToken::first_where(ApiToken::token_hash.eq(token_hash)).await? {
+            Some(token) => token.user_id,
+            None => return Ok(false),
+        },
     };
 
     User::query()
-        .filter(User::id.eq(token.user_id))
+        .filter(User::id.eq(user_id))
         .filter(User::role.ne(Role::Viewer))
         .exists()
         .await
@@ -224,7 +232,7 @@ async fn still_listening(token_hash: &str) -> laravel::Result<bool> {
 
 /// Streams webhooks to the `unmissed listen` CLI as they arrive.
 pub async fn show(
-    Authenticated(me): Authenticated<User>,
+    me: Actor,
     source: Source,
     Query(from): Query<StreamFrom>,
     request: Request,
@@ -233,6 +241,7 @@ pub async fn show(
 
     let source_id = source.id;
     let token_hash = request.bearer_token().map(ApiToken::hash).unwrap_or_default();
+    let via = me.via.clone();
     let mut cursor = match from.after {
         Some(after) => Cursor::resume(after),
         None => Cursor::new(
@@ -256,12 +265,12 @@ pub async fn show(
                 sender.send(Event::new("webhook", data).id(id)).await?;
             }
 
-            // A revoked token, or one whose owner is now a viewer, stops getting webhooks even while
+            // A revoked token or app, or one whose owner is now a viewer, stops getting webhooks even while
             // a backlog is sending, and a ping notices a client that left, so a quiet source isn't
             // polled for nobody...
             let now = laravel::now().timestamp();
             if now >= check_at {
-                if !still_listening(&token_hash).await? {
+                if !still_listening(&via, &token_hash).await? {
                     return Ok(());
                 }
                 sender.send(Event::new("ping", "")).await?;

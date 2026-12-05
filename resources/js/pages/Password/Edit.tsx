@@ -1,7 +1,19 @@
-import { Form, usePage } from '@inertiajs/react';
+import { Form, router, usePage } from '@inertiajs/react';
+import ConfirmDialog from '@/components/ConfirmDialog';
 import { Button, Card, Field, PageHeader, Section } from '@/components/ui';
+import { timeAgo } from '@/lib/format';
 
-export default function Edit() {
+interface ConnectedApp {
+    id: number;
+    name: string;
+    scope: 'read' | 'write';
+    api: 'mcp' | 'api' | null;
+    sends_back_to: string;
+    last_used_at: string | null;
+    created_at: string;
+}
+
+export default function Edit({ apps }: { apps: ConnectedApp[] }) {
     const email = usePage().props.auth.user?.email;
 
     return (
@@ -71,6 +83,51 @@ export default function Edit() {
                             )}
                         </Form>
                     </Card>
+                </Section>
+
+                <Section
+                    title="Connected apps"
+                    description="Apps like Claude that you let act as you. Ones unused for 90 days disconnect on their own."
+                >
+                    {apps.length === 0 ? (
+                        <p className="text-sm text-ink-muted">No apps yet. When you connect one, it shows up here.</p>
+                    ) : (
+                        <Card className="px-6 py-2">
+                            <ul className="divide-y divide-ink/8 text-sm">
+                                {apps.map((app) => (
+                                    <li key={app.id} className="flex flex-wrap items-center gap-3 py-3">
+                                        <span className="min-w-0 flex-1 basis-48 font-medium wrap-anywhere text-ink">
+                                            {app.name}
+                                            <span className="block text-xs font-normal text-ink-subtle">
+                                                {[
+                                                    app.scope === 'write' ? 'Full access' : 'Read-only',
+                                                    app.api === 'mcp' ? 'MCP server' : 'API',
+                                                    `sends you back to ${app.sends_back_to}`,
+                                                    app.last_used_at
+                                                        ? `last used ${timeAgo(app.last_used_at)}`
+                                                        : 'not used yet',
+                                                ].join(' · ')}
+                                            </span>
+                                        </span>
+                                        <ConfirmDialog
+                                            destructive
+                                            title={`Disconnect ${app.name}?`}
+                                            description="It stops working right away. To use it again, connect it again."
+                                            action="Disconnect"
+                                            onConfirm={(visit) =>
+                                                router.delete(`/connected-apps/${app.id}`, {
+                                                    ...visit,
+                                                    preserveScroll: true,
+                                                })
+                                            }
+                                        >
+                                            Disconnect
+                                        </ConfirmDialog>
+                                    </li>
+                                ))}
+                            </ul>
+                        </Card>
+                    )}
                 </Section>
             </div>
         </>

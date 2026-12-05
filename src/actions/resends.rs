@@ -2,7 +2,6 @@
 //! destinations that didn't get it, so an app that already has it doesn't get it twice.
 
 use laravel::db;
-use laravel::prelude::*;
 use laravel::validation::invalid;
 use serde::Serialize;
 use serde_json::json;

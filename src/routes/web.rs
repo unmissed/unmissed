@@ -5,8 +5,8 @@ use laravel::rate_limit::Limit;
 use laravel::routing::{Action, resource};
 
 use crate::http::handlers::{
-    alerts, audit_log, destinations, invites, joins, password, password_resets, sessions, setup, sources, team, tokens,
-    users, webhook_resends, webhooks,
+    alerts, audit_log, connected_apps, destinations, invites, joins, oauth, password, password_resets, sessions, setup,
+    sources, team, tokens, users, webhook_resends, webhooks,
 };
 
 pub fn routes(route: &mut Router) {
@@ -58,6 +58,15 @@ pub fn routes(route: &mut Router) {
         route.get("/tokens", tokens::index);
         route.post("/tokens", tokens::store);
         route.delete("/tokens/{api_token}", tokens::destroy);
+        route.delete("/connected-apps/{oauth_grant}", connected_apps::destroy);
+        // Opening the consent screen fetches the app's details, so looking counts the same as answering.
+        let consent = Throttle::per_minute(30).bucket("oauth-authorize");
+        route
+            .get("/oauth/authorize", oauth::authorizations::create)
+            .middleware(consent.clone());
+        route
+            .post("/oauth/authorize", oauth::authorizations::store)
+            .middleware(consent);
         resource!(alerts::pings::{store}).shallow();
         route.get("/webhooks/{webhook}", webhooks::show);
         route.post("/webhooks/{webhook}/resends", webhook_resends::store);

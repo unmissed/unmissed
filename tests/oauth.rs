@@ -1,0 +1,846 @@
+use app::actions::oauth::{Resource, clients, issuer};
+use app::actions::{deliveries, webhooks};
+use app::models::{AuditAction, AuditEntry, AuditVia, OauthGrant, Scope, Source, User};
+use laravel::http::client;
+use laravel::testing::prelude::*;
+use serde_json::{Value, json};
+
+// From RFC 7636, appendix B.
+const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+const CALLBACK: &str = "http://127.0.0.1:53682/callback";
+const APP_ID: &str = "https://app.example.com/oauth/client.json";
+
+fn query(pairs: &[(&str, &str)]) -> String {
+    url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(pairs)
+        .finish()
+}
+
+/// An authorization request from the CLI, with `changes` on top.
+fn authorize_url(resource: Resource, changes: &[(&str, &str)]) -> String {
+    let resource = resource.uri();
+    let mut pairs = vec![
+        ("response_type", "code"),
+        ("client_id", clients::CLI),
+        ("redirect_uri", CALLBACK),
+        ("code_challenge", CHALLENGE),
+        ("code_challenge_method", "S256"),
+        ("scope", "read write"),
+        ("state", "xyz"),
+        ("resource", resource.as_str()),
+    ];
+    for (name, value) in changes {
+        pairs.retain(|(existing, _)| existing != name);
+        if !value.is_empty() {
+            pairs.push((name, value));
+        }
+    }
+
+    format!("/oauth/authorize?{}", query(&pairs))
+}
+
+fn param(location: &str, name: &str) -> Option<String> {
+    url::Url::parse(location)
+        .ok()?
+        .query_pairs()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.into_owned())
+}
+
+/// Says yes on the consent screen, and returns the code.
+async fn approve(app: &Application, user: &User, url: &str, access: &str) -> String {
+    let response = app
+        .post(url)
+        .acting_as(user)
+        .form([("decision", "allow"), ("access", access)])
+        .await;
+    let location = response
+        .header("location")
+        .expect("a redirect back to the app")
+        .to_owned();
+
+    assert!(location.starts_with(CALLBACK), "{location}");
+    assert_eq!(param(&location, "state").as_deref(), Some("xyz"));
+    assert_eq!(param(&location, "iss"), Some(issuer()));
+
+    param(&location, "code").expect("a code")
+}
+
+fn exchange(code: &str) -> Vec<(&'static str, String)> {
+    vec![
+        ("grant_type", "authorization_code".to_owned()),
+        ("code", code.to_owned()),
+        ("redirect_uri", CALLBACK.to_owned()),
+        ("client_id", clients::CLI.to_owned()),
+        ("code_verifier", VERIFIER.to_owned()),
+    ]
+}
+
+async fn tokens(app: &Application, form: Vec<(&'static str, String)>) -> Value {
+    let response = app.post("/oauth/token").form(form).await;
+    response.assert_ok().assert_header("cache-control", "no-store");
+
+    serde_json::from_str(&response.text()).expect("JSON")
+}
+
+/// Connects the CLI as `user` and returns its tokens.
+async fn connect(app: &Application, user: &User, resource: Resource, access: &str) -> Value {
+    let code = approve(app, user, &authorize_url(resource, &[]), access).await;
+
+    tokens(app, exchange(&code)).await
+}
+
+fn access(tokens: &Value) -> String {
+    tokens["access_token"].as_str().expect("an access token").to_owned()
+}
+
+fn refresh_form(refresh_token: &str) -> Vec<(&'static str, String)> {
+    vec![
+        ("grant_type", "refresh_token".to_owned()),
+        ("refresh_token", refresh_token.to_owned()),
+        ("client_id", clients::CLI.to_owned()),
+    ]
+}
+
+#[laravel::test]
+async fn apps_discover_the_server_from_its_metadata(app: Application) -> laravel::Result<()> {
+    let issuer = issuer();
+
+    app.get("/.well-known/oauth-authorization-server")
+        .await
+        .assert_ok()
+        .assert_json_path("issuer", issuer.as_str())
+        .assert_json_path("authorization_endpoint", format!("{issuer}/oauth/authorize"))
+        .assert_json_path("token_endpoint", format!("{issuer}/oauth/token"))
+        .assert_json_path("code_challenge_methods_supported", json!(["S256"]))
+        .assert_json_path("scopes_supported", json!(["read", "write"]))
+        .assert_json_path("client_id_metadata_document_supported", true)
+        .assert_json_path("authorization_response_iss_parameter_supported", true)
+        .assert_json_path("token_endpoint_auth_methods_supported", json!(["none"]))
+        .assert_json_missing_path("registration_endpoint");
+
+    for resource in Resource::ALL {
+        app.get(format!("/.well-known/oauth-protected-resource{}", resource.path()))
+            .await
+            .assert_ok()
+            .assert_json_path("resource", resource.uri())
+            .assert_json_path("authorization_servers", json!([issuer]))
+            .assert_json_path("scopes_supported", json!(["read", "write"]));
+    }
+
+    app.get("/api/v1/webhooks").await.assert_status(401).assert_header(
+        "www-authenticate",
+        &format!(
+            r#"Bearer resource_metadata="{issuer}/.well-known/oauth-protected-resource/api/v1", scope="read write""#
+        ),
+    );
+    app.get("/api/v1/webhooks")
+        .token("unm_at_nope")
+        .await
+        .assert_status(401)
+        .assert_header_contains("www-authenticate", r#"error="invalid_token""#);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_cli_connects_and_acts_as_its_person(app: Application) -> laravel::Result<()> {
+    let user = User::factory().member().create().await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/hooks")
+        .create()
+        .await?;
+    let webhook = webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
+    let _http = client::fake();
+    deliveries::work(10, 1).await?;
+
+    app.get(authorize_url(Resource::Api, &[]))
+        .await
+        .assert_redirect_to("/login");
+    app.get(authorize_url(Resource::Api, &[]))
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("auth/Authorize")
+        .equals("app.name", "Unmissed CLI")
+        .equals("app.first_party", true)
+        .equals("sends_back_to", "127.0.0.1")
+        .equals("on_this_computer", true)
+        .equals("can_write", true)
+        .equals("api", "api");
+
+    let tokens = connect(&app, &user, Resource::Api, "write").await;
+    assert_eq!(tokens["token_type"], "Bearer");
+    assert_eq!(tokens["expires_in"], 3600);
+    assert_eq!(tokens["scope"], "read write");
+    assert!(
+        tokens["refresh_token"]
+            .as_str()
+            .is_some_and(|token| token.starts_with("unm_rt_"))
+    );
+
+    app.get("/api/v1/webhooks")
+        .token(access(&tokens))
+        .await
+        .assert_ok()
+        .assert_json_path("webhooks.0.id", webhook.id);
+    app.post(format!("/api/v1/webhooks/{}/resends", webhook.id))
+        .token(access(&tokens))
+        .await
+        .assert_status(202);
+
+    let grant = OauthGrant::first_where(OauthGrant::user_id.eq(user.id))
+        .await?
+        .expect("a grant");
+    assert_eq!(grant.client_name, "Unmissed CLI");
+    assert!(grant.last_used_at.is_some());
+    app.assert_database_missing("oauth_tokens", json!({ "token_hash": access(&tokens) }))
+        .await;
+    let entries = AuditEntry::query().order_by(AuditEntry::id).get().await?;
+    let connected = &entries[0];
+    assert_eq!(connected.action, AuditAction::AppConnected);
+    assert_eq!(connected.via, AuditVia::Session);
+    assert_eq!(
+        connected.sentence(),
+        format!("{} connected Unmissed CLI to the API with full access.", user.email)
+    );
+    let resent = &entries[1];
+    assert_eq!(resent.via, AuditVia::OauthClient);
+    assert_eq!(resent.via_id, Some(grant.id));
+    assert!(
+        resent
+            .sentence()
+            .starts_with(&format!("{}, via Unmissed CLI, resent webhook", user.email))
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn saying_no_sends_the_person_back_with_access_denied(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    let response = app
+        .post(authorize_url(Resource::Mcp, &[]))
+        .acting_as(&user)
+        .form([("decision", "deny")])
+        .await;
+    let location = response.header("location").expect("a redirect");
+
+    assert_eq!(param(location, "error").as_deref(), Some("access_denied"));
+    assert_eq!(param(location, "state").as_deref(), Some("xyz"));
+    assert_eq!(param(location, "iss"), Some(issuer()));
+    app.assert_database_count("oauth_grants", 0).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn requests_that_cant_be_trusted_stay_on_unmissed(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    for (changes, message) in [
+        (
+            vec![("client_id", "")],
+            "This link doesn't say which app it's for. Go back to the app and connect again.",
+        ),
+        (
+            vec![("redirect_uri", "https://evil.test/callback")],
+            "This app asked to send you back somewhere it didn't register. Go back to the app and connect again, or ask its makers.",
+        ),
+        (
+            vec![("redirect_uri", "http://example.com:53682/callback")],
+            "This app asked to send you back somewhere it didn't register. Go back to the app and connect again, or ask its makers.",
+        ),
+        (
+            vec![("client_id", "my-app")],
+            "This app didn't say who it is in a way Unmissed accepts. Ask its makers to use a client ID metadata document.",
+        ),
+    ] {
+        app.get(authorize_url(Resource::Api, &changes))
+            .acting_as(&user)
+            .await
+            .assert_status(400)
+            .assert_inertia()
+            .component("auth/Authorize")
+            .equals("error", message);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn bad_requests_from_a_trusted_app_go_back_to_it(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    for (changes, error) in [
+        (vec![("response_type", "token")], "unsupported_response_type"),
+        (vec![("code_challenge", "")], "invalid_request"),
+        (vec![("code_challenge_method", "plain")], "invalid_request"),
+        (vec![("resource", "")], "invalid_request"),
+        (vec![("resource", "https://elsewhere.test/mcp")], "invalid_target"),
+        (vec![("scope", "admin")], "invalid_scope"),
+    ] {
+        let response = app.get(authorize_url(Resource::Api, &changes)).acting_as(&user).await;
+        let location = response.header("location").expect("a redirect");
+
+        assert!(location.starts_with(CALLBACK), "{changes:?}: {location}");
+        assert_eq!(param(location, "error").as_deref(), Some(error), "{changes:?}");
+        assert_eq!(param(location, "iss"), Some(issuer()));
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn loopback_redirects_take_any_port_and_http_nowhere_else(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    for callback in [
+        "http://127.0.0.1:1/callback",
+        "http://[::1]:65535/callback",
+        "http://localhost:8123/callback",
+    ] {
+        app.get(authorize_url(Resource::Api, &[("redirect_uri", callback)]))
+            .acting_as(&user)
+            .await
+            .assert_ok();
+    }
+    for callback in [
+        "http://192.168.1.10:8123/callback",
+        "http://localhost.example.com:8123/callback",
+        "http://127.0.0.1:8123/elsewhere",
+    ] {
+        app.get(authorize_url(Resource::Api, &[("redirect_uri", callback)]))
+            .acting_as(&user)
+            .await
+            .assert_status(400);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn apps_name_themselves_with_a_metadata_document(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let http = client::fake()
+        .with(
+            "app.example.com/oauth/client.json",
+            json!({
+                "client_id": APP_ID,
+                "client_name": "Example Agent",
+                "redirect_uris": ["http://127.0.0.1/callback", "https://app.example.com/done"],
+                "token_endpoint_auth_method": "none",
+            }),
+        )
+        .with(
+            "other.example.com/client.json",
+            json!({
+                "client_id": "https://imposter.example.com/client.json",
+                "client_name": "Imposter",
+                "redirect_uris": ["https://other.example.com/done"],
+            }),
+        );
+
+    let url = authorize_url(Resource::Mcp, &[("client_id", APP_ID)]);
+    app.get(&url)
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("app.name", "Example Agent")
+        .equals("app.site", "app.example.com")
+        .equals("api", "mcp");
+    app.get(authorize_url(
+        Resource::Mcp,
+        &[("client_id", APP_ID), ("redirect_uri", "https://app.example.com/done")],
+    ))
+    .acting_as(&user)
+    .await
+    .assert_ok()
+    .assert_inertia()
+    .equals("sends_back_to", "app.example.com")
+    .equals("on_this_computer", false);
+    // Read once, then kept for the next request.
+    http.assert_sent_count(1);
+
+    let code = approve(&app, &user, &url, "write").await;
+    let mut form = exchange(&code);
+    form[3].1 = APP_ID.to_owned();
+    tokens(&app, form).await;
+
+    app.get(authorize_url(
+        Resource::Mcp,
+        &[("client_id", "https://other.example.com/client.json")],
+    ))
+    .acting_as(&user)
+    .await
+    .assert_status(400)
+    .assert_inertia()
+    .equals(
+        "error",
+        "This app's details are for a different app. Ask its makers to check them.",
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn codes_work_once_with_the_right_verifier(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    let code = approve(&app, &user, &authorize_url(Resource::Api, &[]), "write").await;
+    let mut wrong = exchange(&code);
+    wrong[4].1 = "x".repeat(43);
+    app.post("/oauth/token")
+        .form(wrong)
+        .await
+        .assert_status(400)
+        .assert_json_path("error", "invalid_grant");
+
+    let code = approve(&app, &user, &authorize_url(Resource::Api, &[]), "write").await;
+    let tokens = tokens(&app, exchange(&code)).await;
+    app.post("/oauth/token")
+        .form(exchange(&code))
+        .await
+        .assert_status(400)
+        .assert_json_path("error", "invalid_grant");
+    // Someone else had the code too, so what it got stops working.
+    app.get("/api/v1/webhooks")
+        .token(access(&tokens))
+        .await
+        .assert_status(401);
+
+    let code = approve(&app, &user, &authorize_url(Resource::Api, &[]), "write").await;
+    app.travel(6.minutes());
+    app.post("/oauth/token")
+        .form(exchange(&code))
+        .await
+        .assert_status(400)
+        .assert_json_path("error", "invalid_grant");
+
+    app.post("/oauth/token")
+        .form([("grant_type", "password")])
+        .await
+        .assert_status(400)
+        .assert_json_path("error", "unsupported_grant_type");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn refresh_tokens_rotate_and_reusing_one_disconnects_the_app(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let first = connect(&app, &user, Resource::Api, "write").await;
+    let old = first["refresh_token"].as_str().expect("a refresh token");
+
+    let second = tokens(&app, refresh_form(old)).await;
+    assert_ne!(second["refresh_token"], first["refresh_token"]);
+    assert_eq!(second["scope"], "read write");
+    app.get("/api/v1/webhooks").token(access(&second)).await.assert_ok();
+
+    let mut other_app = refresh_form(second["refresh_token"].as_str().expect("a refresh token"));
+    other_app[2].1 = APP_ID.to_owned();
+    app.post("/oauth/token")
+        .form(other_app)
+        .await
+        .assert_status(400)
+        .assert_json_path("error", "invalid_grant");
+
+    app.post("/oauth/token")
+        .form(refresh_form(old))
+        .await
+        .assert_status(400)
+        .assert_json_path("error", "invalid_grant");
+    app.get("/api/v1/webhooks")
+        .token(access(&second))
+        .await
+        .assert_status(401);
+    app.post("/oauth/token")
+        .form(refresh_form(second["refresh_token"].as_str().expect("a refresh token")))
+        .await
+        .assert_status(400);
+    app.assert_database_count("oauth_grants", 0).await;
+    let entry = AuditEntry::query()
+        .order_by(AuditEntry::id.desc())
+        .first()
+        .await?
+        .expect("an entry");
+    assert_eq!(entry.action, AuditAction::AppDisconnected);
+    assert_eq!(
+        entry.sentence(),
+        format!(
+            "Unmissed disconnected {}'s app Unmissed CLI, since one of its old sign-ins was used again, which can mean someone copied it.",
+            user.email
+        )
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn access_tokens_expire_and_idle_grants_end(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let tokens = connect(&app, &user, Resource::Api, "write").await;
+
+    app.travel(61.minutes());
+    app.get("/api/v1/webhooks")
+        .token(access(&tokens))
+        .await
+        .assert_status(401);
+    let tokens = self::tokens(
+        &app,
+        refresh_form(tokens["refresh_token"].as_str().expect("a refresh token")),
+    )
+    .await;
+    app.get("/api/v1/webhooks").token(access(&tokens)).await.assert_ok();
+
+    app.travel(91.days());
+    app.post("/oauth/token")
+        .form(refresh_form(tokens["refresh_token"].as_str().expect("a refresh token")))
+        .await
+        .assert_status(400)
+        .assert_json_path("error", "invalid_grant");
+    app.get("/password/edit")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("apps", 0);
+
+    app::actions::oauth::prune().await?;
+    app.assert_database_count("oauth_grants", 0).await;
+    app.assert_database_count("oauth_tokens", 0).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn tokens_work_only_on_the_api_they_were_issued_for(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mcp = connect(&app, &user, Resource::Mcp, "write").await;
+
+    app.get("/api/v1/webhooks")
+        .token(access(&mcp))
+        .await
+        .assert_status(401)
+        .assert_header_contains("www-authenticate", r#"error="invalid_token""#);
+
+    let mut elsewhere = refresh_form(mcp["refresh_token"].as_str().expect("a refresh token"));
+    elsewhere.push(("resource", Resource::Api.uri()));
+    app.post("/oauth/token")
+        .form(elsewhere)
+        .await
+        .assert_status(400)
+        .assert_json_path("error", "invalid_target");
+
+    let api = connect(&app, &user, Resource::Api, "write").await;
+    app.get("/api/v1/webhooks").token(access(&api)).await.assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn read_only_apps_look_but_cant_change_anything(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/hooks")
+        .create()
+        .await?;
+    let webhook = webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
+    let _http = client::fake();
+
+    let tokens = connect(&app, &admin, Resource::Api, "read").await;
+    assert_eq!(tokens["scope"], "read");
+
+    app.get("/api/v1/sources").token(access(&tokens)).await.assert_ok();
+    app.get("/api/v1/webhooks").token(access(&tokens)).await.assert_ok();
+    app.get(format!("/api/v1/webhooks/{}", webhook.id))
+        .token(access(&tokens))
+        .await
+        .assert_ok();
+    for (method, uri) in [
+        ("POST", format!("/api/v1/webhooks/{}/resends", webhook.id)),
+        ("POST", "/api/v1/resends?status=failed".to_owned()),
+        ("GET", format!("/api/v1/sources/{}/stream", source.id)),
+    ] {
+        app.request(method.parse().expect("a method"), uri.clone())
+            .token(access(&tokens))
+            .await
+            .assert_forbidden()
+            .assert_header_contains("www-authenticate", r#"error="insufficient_scope""#)
+            .assert_header_contains("www-authenticate", r#"scope="write""#)
+            .assert_header_contains("www-authenticate", r#"resource_metadata="http"#)
+            .assert_json_path(
+                "message",
+                "This app has read-only access. Connect it again with full access to do that.",
+            );
+    }
+    app.assert_database_count("deliveries", 1).await;
+    app.assert_database_missing("audit_entries", json!({ "action": "webhook_resent" }))
+        .await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_read_only_app_still_gets_its_persons_own_refusals(app: Application) -> laravel::Result<()> {
+    let viewer = User::factory().viewer().create().await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/hooks")
+        .create()
+        .await?;
+    let webhook = webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
+
+    let tokens = connect(&app, &viewer, Resource::Api, "read").await;
+
+    // Full access wouldn't help a viewer, so there's no scope to ask for.
+    app.post(format!("/api/v1/webhooks/{}/resends", webhook.id))
+        .token(access(&tokens))
+        .await
+        .assert_forbidden()
+        .assert_header_missing("www-authenticate")
+        .assert_json_path("message", "Viewers can only look. Ask an admin to make you a member.");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn people_see_and_disconnect_their_apps(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let other = User::factory().create().await?;
+    let tokens = connect(&app, &user, Resource::Mcp, "read").await;
+    let grant = OauthGrant::first_where(OauthGrant::user_id.eq(user.id))
+        .await?
+        .expect("a grant");
+
+    app.get("/password/edit")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("apps", 1)
+        .equals("apps.0.name", "Unmissed CLI")
+        .equals("apps.0.scope", "read")
+        .equals("apps.0.api", "mcp")
+        .equals("apps.0.sends_back_to", "127.0.0.1");
+
+    app.delete(format!("/connected-apps/{}", grant.id))
+        .acting_as(&other)
+        .await
+        .assert_not_found();
+    app.delete(format!("/connected-apps/{}", grant.id))
+        .acting_as(&user)
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash("toast", "Disconnected. Unmissed CLI can no longer reach Unmissed.")
+        .has_count("apps", 0);
+
+    app.post("/oauth/token")
+        .form(refresh_form(tokens["refresh_token"].as_str().expect("a refresh token")))
+        .await
+        .assert_status(400);
+    let entry = AuditEntry::query()
+        .order_by(AuditEntry::id.desc())
+        .first()
+        .await?
+        .expect("an entry");
+    assert_eq!(entry.action, AuditAction::AppDisconnected);
+    assert_eq!(entry.sentence(), format!("{} disconnected Unmissed CLI.", user.email));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn becoming_a_viewer_makes_apps_read_only(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let sam = User::factory().member().create().await?;
+    let tokens = connect(&app, &sam, Resource::Api, "write").await;
+
+    app.patch(format!("/users/{}", sam.id))
+        .acting_as(&admin)
+        .form([("role", "viewer")])
+        .await
+        .assert_redirect();
+
+    let grant = OauthGrant::first_where(OauthGrant::user_id.eq(sam.id))
+        .await?
+        .expect("a grant");
+    assert_eq!(grant.scope, Scope::Read);
+    app.get("/api/v1/webhooks").token(access(&tokens)).await.assert_ok();
+    let entry = AuditEntry::first_where(AuditEntry::action.eq(AuditAction::AppLimited))
+        .await?
+        .expect("an entry");
+    assert_eq!(
+        entry.sentence(),
+        format!(
+            "{} made {}'s connected app Unmissed CLI read-only, since viewers can only look.",
+            admin.email, sam.email
+        )
+    );
+
+    // Becoming a member again doesn't bring full access back.
+    app.patch(format!("/users/{}", sam.id))
+        .acting_as(&admin)
+        .form([("role", "member")])
+        .await
+        .assert_redirect();
+    let refreshed = self::tokens(
+        &app,
+        refresh_form(tokens["refresh_token"].as_str().expect("a refresh token")),
+    )
+    .await;
+    assert_eq!(refreshed["scope"], "read");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn viewers_can_only_connect_apps_read_only(app: Application) -> laravel::Result<()> {
+    let viewer = User::factory().viewer().create().await?;
+
+    app.get(authorize_url(Resource::Api, &[]))
+        .acting_as(&viewer)
+        .await
+        .assert_inertia()
+        .equals("can_write", false);
+
+    let tokens = connect(&app, &viewer, Resource::Api, "write").await;
+    assert_eq!(tokens["scope"], "read");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_token_endpoint_is_rate_limited(app: Application) -> laravel::Result<()> {
+    app.freeze_time();
+    for _ in 0..60 {
+        app.post("/oauth/token")
+            .form([("grant_type", "refresh_token")])
+            .await
+            .assert_status(400);
+    }
+
+    app.post("/oauth/token")
+        .form([("grant_type", "refresh_token")])
+        .await
+        .assert_status(429);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn read_only_apps_see_sources_and_destinations_but_change_none(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/hooks")
+        .create()
+        .await?;
+    let destination = source.destinations().await?.remove(0);
+    let tokens = connect(&app, &admin, Resource::Api, "read").await;
+    let token = access(&tokens);
+
+    app.get("/api/v1/sources")
+        .token(&token)
+        .await
+        .assert_ok()
+        .assert_json_count(1);
+    app.get(format!("/api/v1/sources/{}", source.id))
+        .token(&token)
+        .await
+        .assert_ok();
+    app.get("/api/v1/destinations").token(&token).await.assert_ok();
+    app.get(format!("/api/v1/destinations/{}", destination.id))
+        .token(&token)
+        .await
+        .assert_ok();
+
+    // Its person is an admin, so each refusal asks the app for full access.
+    let writes = [
+        app.post("/api/v1/sources")
+            .token(&token)
+            .json(json!({ "name": "GitHub" }))
+            .await,
+        app.patch(format!("/api/v1/sources/{}", source.id))
+            .token(&token)
+            .json(json!({ "name": "Renamed" }))
+            .await,
+        app.delete(format!("/api/v1/sources/{}", source.id)).token(&token).await,
+        app.post("/api/v1/destinations")
+            .token(&token)
+            .json(json!({ "url": "https://other.test" }))
+            .await,
+        app.patch(format!("/api/v1/destinations/{}", destination.id))
+            .token(&token)
+            .json(json!({ "rate_limit": 1 }))
+            .await,
+        app.delete(format!("/api/v1/destinations/{}", destination.id))
+            .token(&token)
+            .await,
+        app.post(format!("/api/v1/sources/{}/destinations", source.id))
+            .token(&token)
+            .json(json!({ "destination_id": destination.id }))
+            .await,
+        app.patch(format!("/api/v1/sources/{}/destinations/{}", source.id, destination.id))
+            .token(&token)
+            .json(json!({ "filter_values": null }))
+            .await,
+        app.delete(format!("/api/v1/sources/{}/destinations/{}", source.id, destination.id))
+            .token(&token)
+            .await,
+    ];
+    for response in writes {
+        response
+            .assert_forbidden()
+            .assert_header_contains("www-authenticate", r#"error="insufficient_scope""#)
+            .assert_json_path(
+                "message",
+                "This app has read-only access. Connect it again with full access to do that.",
+            );
+    }
+    app.assert_database_count("sources", 1).await;
+    app.assert_database_count("destinations", 1).await;
+    app.assert_database_count("connections", 1).await;
+
+    // A member's app is refused as the member is, since full access wouldn't help.
+    let member = User::factory().member().create().await?;
+    let tokens = connect(&app, &member, Resource::Api, "read").await;
+    let response = app
+        .post("/api/v1/destinations")
+        .token(access(&tokens))
+        .json(json!({ "url": "https://other.test" }))
+        .await;
+    response
+        .assert_forbidden()
+        .assert_json_path("message", "Only admins can do that. Ask an admin on your team.");
+    assert!(response.header("www-authenticate").is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_full_access_app_sets_up_sources_as_its_person(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let tokens = connect(&app, &admin, Resource::Api, "write").await;
+
+    app.post("/api/v1/sources")
+        .token(access(&tokens))
+        .json(json!({ "name": "Stripe", "forward_url": "https://app.test/stripe" }))
+        .await
+        .assert_created()
+        .assert_json_path("name", "Stripe");
+
+    let entry = AuditEntry::query()
+        .order_by(AuditEntry::id.desc())
+        .first()
+        .await?
+        .expect("an entry");
+    assert_eq!(entry.action, AuditAction::SourceCreated);
+    assert_eq!(
+        (entry.via, entry.via_name.as_deref()),
+        (AuditVia::OauthClient, Some("Unmissed CLI"))
+    );
+
+    Ok(())
+}

@@ -4,10 +4,10 @@
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::validation::{Sometimes, Validate, invalid};
+use laravel::validation::{Sometimes, Validate, ValidatesRequest, invalid};
 use serde_json::json;
 
-use crate::actions::actor::Actor;
+use crate::actions::actor::{self, Actor};
 use crate::actions::audit::{self, Entry};
 use crate::actions::links;
 use crate::http::handlers::ingest;
@@ -16,7 +16,6 @@ use crate::models::{
 };
 
 #[laravel::input(fills = Source)]
-#[validate(authorize(TeamPolicy::manage))]
 #[derive(Clone)]
 pub struct SourceInput {
     #[validate(
@@ -60,6 +59,12 @@ pub struct SourceInput {
         invalid = "Enter a number of days, like 30."
     )]
     pub retention_days: Option<i32>,
+}
+
+impl ValidatesRequest for SourceInput {
+    async fn authorize(request: &Request) -> laravel::Result<bool> {
+        actor::may(request, TeamPolicy::manage).await
+    }
 }
 
 impl SourceInput {
@@ -149,7 +154,6 @@ impl SourceInput {
 
 /// Only the settings to change, as a `PATCH` sends them. Each one left out keeps its saved value.
 #[laravel::input]
-#[validate(authorize(TeamPolicy::manage))]
 #[derive(Clone)]
 pub struct SourceChanges {
     #[validate(required.message("Enter a name."))]
@@ -166,6 +170,12 @@ pub struct SourceChanges {
     pub dedupe_field: Sometimes<Option<String>>,
     #[validate(invalid = "Enter a number of days, like 30.")]
     pub retention_days: Sometimes<Option<i32>>,
+}
+
+impl ValidatesRequest for SourceChanges {
+    async fn authorize(request: &Request) -> laravel::Result<bool> {
+        actor::may(request, TeamPolicy::manage).await
+    }
 }
 
 impl SourceChanges {

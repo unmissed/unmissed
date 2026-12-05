@@ -4,17 +4,16 @@
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::validation::{Sometimes, Validate, invalid};
+use laravel::validation::{Sometimes, Validate, ValidatesRequest, invalid};
 use serde_json::json;
 
-use crate::actions::actor::Actor;
+use crate::actions::actor::{self, Actor};
 use crate::actions::audit::{self, Entry};
 use crate::actions::destinations::{connection, locked};
 use crate::actions::filters;
 use crate::models::{AuditAction, Connection, Destination, FilterOn, Source, TeamPolicy};
 
 #[laravel::input]
-#[validate(authorize(TeamPolicy::manage))]
 pub struct ConnectionInput {
     #[validate(
         required.message("Choose a destination."),
@@ -32,9 +31,14 @@ pub struct ConnectionInput {
     pub filter_values: Option<String>,
 }
 
+impl ValidatesRequest for ConnectionInput {
+    async fn authorize(request: &Request) -> laravel::Result<bool> {
+        actor::may(request, TeamPolicy::manage).await
+    }
+}
+
 /// A filter as a `PATCH` sends it. Each setting left out keeps its saved value.
 #[laravel::input]
-#[validate(authorize(TeamPolicy::manage))]
 #[derive(Clone)]
 pub struct FilterChanges {
     #[validate(invalid = "Choose the body or a header.")]
@@ -44,6 +48,12 @@ pub struct FilterChanges {
     /// `null` sends every webhook.
     #[validate(max_length(2000).message("Keep this under :max characters."))]
     pub filter_values: Sometimes<Option<String>>,
+}
+
+impl ValidatesRequest for FilterChanges {
+    async fn authorize(request: &Request) -> laravel::Result<bool> {
+        actor::may(request, TeamPolicy::manage).await
+    }
 }
 
 /// A connection's whole filter, checked as one.

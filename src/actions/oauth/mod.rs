@@ -1,0 +1,189 @@
+//! Unmissed as its own OAuth 2.1 authorization server, following the MCP authorization spec
+//! (2026-07-28). Apps like Claude, and the `unmissed` CLI, act for a person on `/mcp` and
+//! `/api/v1` with what that person agreed to on the consent screen: full access, or read-only,
+//! which acts as a viewer.
+
+pub mod authorizations;
+pub mod clients;
+pub mod tokens;
+
+use laravel::db;
+use laravel::model::update;
+use laravel::prelude::*;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::actions::actor::Actor;
+use crate::actions::audit::{self, Entry};
+use crate::models::{AuditAction, OauthGrant, Scope, User};
+
+/// What `scopes_supported` lists. `write` is full access and includes `read`.
+pub const SCOPES: [&str; 2] = ["read", "write"];
+/// What the challenge on a `401` asks for: full access, which the consent screen can narrow.
+pub const CHALLENGE_SCOPE: &str = "read write";
+
+/// The APIs a token can be for. A token works only on the one it was issued for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Resource {
+    Mcp,
+    Api,
+}
+
+impl Resource {
+    pub const ALL: [Self; 2] = [Self::Mcp, Self::Api];
+
+    pub fn path(self) -> &'static str {
+        match self {
+            Self::Mcp => "/mcp",
+            Self::Api => "/api/v1",
+        }
+    }
+
+    /// The canonical URI that tokens are bound to, like `https://unmissed.example.com/mcp`.
+    pub fn uri(self) -> String {
+        format!("{}{}", issuer(), self.path())
+    }
+
+    /// Its protected resource metadata (RFC 9728).
+    pub fn metadata_url(self) -> String {
+        format!("{}/.well-known/oauth-protected-resource{}", issuer(), self.path())
+    }
+
+    /// The resource a request to this path is for. The CLI's older `/api` paths are the API too.
+    pub fn for_path(path: &str) -> Self {
+        if path == "/mcp" || path.starts_with("/mcp/") {
+            Self::Mcp
+        } else {
+            Self::Api
+        }
+    }
+
+    /// A `resource` parameter as one of ours. Accepts an uppercase scheme or host and a trailing
+    /// slash, as the spec asks, but not a query or fragment.
+    pub fn parse(uri: &str) -> Option<Self> {
+        let uri = url::Url::parse(uri).ok()?;
+        let issuer = url::Url::parse(&issuer()).ok()?;
+        if uri.origin() != issuer.origin() || uri.query().is_some() || uri.fragment().is_some() {
+            return None;
+        }
+        let path = uri.path().trim_end_matches('/');
+        let base = issuer.path().trim_end_matches('/');
+
+        Self::ALL
+            .into_iter()
+            .find(|resource| path.strip_prefix(base) == Some(resource.path()))
+    }
+
+    /// The resource a grant's tokens are for.
+    pub fn of(grant: &OauthGrant) -> Option<Self> {
+        Self::ALL.into_iter().find(|resource| resource.uri() == grant.resource)
+    }
+
+    pub fn audit_name(self) -> &'static str {
+        match self {
+            Self::Mcp => "mcp",
+            Self::Api => "api",
+        }
+    }
+}
+
+/// This server's issuer identifier: `APP_URL`, without a trailing slash.
+pub fn issuer() -> String {
+    laravel::config().app.url.trim_end_matches('/').to_owned()
+}
+
+/// The `WWW-Authenticate` value for a request without a working token, pointing the app at how
+/// to get one. `invalid` says a token was sent but didn't work.
+pub fn challenge(resource: Resource, invalid: bool) -> String {
+    let error = if invalid { r#"error="invalid_token", "# } else { "" };
+
+    format!(
+        r#"Bearer {error}resource_metadata="{}", scope="{CHALLENGE_SCOPE}""#,
+        resource.metadata_url()
+    )
+}
+
+/// What a read-only app gets when it tries something only full access allows.
+pub fn insufficient_scope(resource: Resource) -> laravel::Error {
+    let message = "This app has read-only access. Connect it again with full access to do that.";
+    let header = format!(
+        r#"Bearer error="insufficient_scope", scope="write", resource_metadata="{}", error_description="{message}""#,
+        resource.metadata_url()
+    );
+
+    laravel::abort_with(403, message).with_header("www-authenticate", header)
+}
+
+/// The person's grants that still work, newest first.
+pub async fn connected(user: &User) -> laravel::Result<Vec<OauthGrant>> {
+    OauthGrant::query()
+        .filter(OauthGrant::user_id.eq(user.id))
+        .order_by(OauthGrant::id.desc())
+        .get()
+        .await
+        .map(|grants| grants.into_iter().filter(|grant| !grant.is_idle()).collect())
+}
+
+/// Disconnects an app. Its tokens stop working at once.
+pub async fn revoke(actor: &Actor, grant: &OauthGrant) -> laravel::Result<()> {
+    if grant.user_id != actor.user.id {
+        laravel::abort!(404);
+    }
+
+    db::transaction(async |_| {
+        if OauthGrant::query().filter(OauthGrant::id.eq(grant.id)).delete().await? == 0 {
+            return Ok(());
+        }
+
+        audit::record(
+            Some(actor),
+            Entry::new(AuditAction::AppDisconnected).on(grant.id, &grant.client_name),
+        )
+        .await
+    })
+    .await
+}
+
+/// Call when `user` becomes a viewer, in the same transaction: their apps keep reading, but lose
+/// full access for good, as their CLI tokens do.
+pub async fn limit_to_read(actor: &Actor, user: &User) -> laravel::Result<()> {
+    let limited = OauthGrant::query()
+        .filter(OauthGrant::user_id.eq(user.id))
+        .filter(OauthGrant::scope.eq(Scope::Write))
+        .get()
+        .await?;
+
+    for grant in limited {
+        update!(OauthGrant::query().filter(OauthGrant::id.eq(grant.id)) { scope: Scope::Read }).await?;
+        audit::record(
+            Some(actor),
+            Entry::new(AuditAction::AppLimited)
+                .on(grant.id, &grant.client_name)
+                .details(json!({ "owner": user.email })),
+        )
+        .await?;
+    }
+
+    Ok(())
+}
+
+/// Deletes grants gone [`OauthGrant::IDLE_DAYS`] unused, expired codes and access tokens, and
+/// refresh tokens used long enough ago that reuse no longer needs catching.
+pub async fn prune() -> laravel::Result<u64> {
+    let now = laravel::now().timestamp();
+    let idle = OauthGrant::idle_cutoff();
+    let used = now.minus((30 * 24).hours());
+
+    let grants = db::query!("DELETE FROM oauth_grants WHERE COALESCE(last_used_at, created_at) < {idle}")
+        .delete()
+        .await?;
+    db::query!("DELETE FROM oauth_codes WHERE expires_at < {now}")
+        .delete()
+        .await?;
+    db::query!("DELETE FROM oauth_tokens WHERE (kind = 'access' AND expires_at < {now}) OR used_at < {used}")
+        .delete()
+        .await?;
+
+    Ok(grants)
+}
