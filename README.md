@@ -107,6 +107,13 @@ Log in as `dev@unmissed.test` with `password`. The seed adds three sources with 
 
 Run the tests with `cargo test`. They use the database in `.env`, or in `.env.testing` if you create one. Running several checkouts? Give each its own `DB_SCHEMA` in `.env` and they can share one database.
 
+Builds share one cache under `~/.cargo/build`. To give a checkout its own, put this in `.cargo/config.local.toml`, which git ignores:
+
+```toml
+[build]
+build-dir = "target/build"
+```
+
 The public API is described in [`openapi.yaml`](openapi.yaml).
 
 ## Licence
