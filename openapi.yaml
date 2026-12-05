@@ -52,6 +52,8 @@ tags:
       description: Finding webhooks and seeing how their deliveries went.
     - name: Resends
       description: Sending webhooks again, one or many at once.
+    - name: Account
+      description: Who a token acts for.
     - name: CLI 0.1.0
       description: The paths `unmissed` CLI 0.1.0 calls. They keep working, but new code should use `/api/v1`.
     - name: Connecting apps
@@ -1095,6 +1097,45 @@ paths:
                     $ref: '#/components/responses/ApiServerError'
                 '503':
                     $ref: '#/components/responses/ApiServerError'
+    /api/v1/me:
+        get:
+            operationId: getMe
+            summary: Show who you are
+            description: |
+                The person the token acts for, their role, and how much the token may do. `unmissed whoami`
+                shows it.
+
+                `role` is the person's own role. `access` is `full` when the token can do everything that
+                role allows, or `read_only` for an app connected with read-only access, which acts as a
+                viewer. `via` says which token: an API token from the CLI page, or a connected app.
+            tags: [Account]
+            security:
+                - apiToken: []
+                - oauth: [read]
+            responses:
+                '200':
+                    description: You.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Me'
+                            example:
+                                name: Sam
+                                email: sam@example.com
+                                role: admin
+                                access: full
+                                via:
+                                    kind: oauth_client
+                                    id: 7
+                                    name: Unmissed CLI
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+                '429':
+                    $ref: '#/components/responses/TooManyRequests'
+                '500':
+                    $ref: '#/components/responses/ApiServerError'
+                '503':
+                    $ref: '#/components/responses/ApiServerError'
     /api/sources:
         get:
             operationId: listSourcesOld
@@ -1221,6 +1262,12 @@ paths:
                                         type: string
                                     token_endpoint:
                                         type: string
+                                    revocation_endpoint:
+                                        type: string
+                                    revocation_endpoint_auth_methods_supported:
+                                        type: array
+                                        items:
+                                            type: string
                                     response_types_supported:
                                         type: array
                                         items:
@@ -1249,6 +1296,8 @@ paths:
                                 issuer: https://unmissed.example.com
                                 authorization_endpoint: https://unmissed.example.com/oauth/authorize
                                 token_endpoint: https://unmissed.example.com/oauth/token
+                                revocation_endpoint: https://unmissed.example.com/oauth/revoke
+                                revocation_endpoint_auth_methods_supported: [none]
                                 response_types_supported: [code]
                                 grant_types_supported: [authorization_code, refresh_token]
                                 code_challenge_methods_supported: [S256]
@@ -1348,6 +1397,59 @@ paths:
                             example:
                                 error: invalid_grant
                                 error_description: This code was already used. Connect again.
+                '429':
+                    $ref: '#/components/responses/TooManyRequests'
+    /oauth/revoke:
+        post:
+            operationId: revokeToken
+            summary: Disconnect an app
+            description: |
+                Disconnects the app a token belongs to, as [RFC 7009](https://www.rfc-editor.org/rfc/rfc7009)
+                describes. Every token the app has stops working at once, as when its person disconnects it
+                on their Account page. `unmissed logout` calls it.
+
+                Send either the access token or the refresh token. The answer is `200` whether or not the
+                token still worked, since there's nothing left to revoke either way. A token for a
+                different `client_id` is left alone.
+
+                Each address gets 60 requests a minute.
+            tags: [Connecting apps]
+            security: []
+            requestBody:
+                required: true
+                content:
+                    application/x-www-form-urlencoded:
+                        schema:
+                            type: object
+                            required: [token, client_id]
+                            properties:
+                                token:
+                                    type: string
+                                token_type_hint:
+                                    type: string
+                                    enum: [access_token, refresh_token]
+                                    description: Optional, and not needed.
+                                client_id:
+                                    type: string
+            responses:
+                '200':
+                    description: The app is disconnected, or the token no longer worked.
+                '400':
+                    description: The request is missing `token` or `client_id`.
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                required: [error, error_description]
+                                properties:
+                                    error:
+                                        type: string
+                                        enum: [invalid_request]
+                                    error_description:
+                                        type: string
+                            example:
+                                error: invalid_request
+                                error_description: Send token and client_id as a form.
                 '429':
                     $ref: '#/components/responses/TooManyRequests'
     /metrics:
@@ -2621,6 +2723,39 @@ components:
             properties:
                 error:
                     type: string
+            additionalProperties: false
+        Me:
+            type: object
+            required: [name, email, role, access, via]
+            properties:
+                name:
+                    type: string
+                email:
+                    type: string
+                role:
+                    type: string
+                    enum: [admin, member, viewer]
+                    description: The person's own role.
+                access:
+                    type: string
+                    enum: [full, read_only]
+                    description: '`full` for everything the role allows, `read_only` for what a viewer can do.'
+                via:
+                    type: object
+                    description: The token the request came with.
+                    required: [kind, id, name]
+                    properties:
+                        kind:
+                            type: string
+                            enum: [api_token, oauth_client]
+                        id:
+                            type: integer
+                            format: int64
+                            description: The API token's id, or the connected app's.
+                        name:
+                            type: string
+                            description: The API token's name, or the app's, like `Unmissed CLI`.
+                    additionalProperties: false
             additionalProperties: false
         ErrorMessage:
             type: object

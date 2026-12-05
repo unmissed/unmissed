@@ -113,6 +113,7 @@ async fn apps_discover_the_server_from_its_metadata(app: Application) -> laravel
         .assert_json_path("issuer", issuer.as_str())
         .assert_json_path("authorization_endpoint", format!("{issuer}/oauth/authorize"))
         .assert_json_path("token_endpoint", format!("{issuer}/oauth/token"))
+        .assert_json_path("revocation_endpoint", format!("{issuer}/oauth/revoke"))
         .assert_json_path("code_challenge_methods_supported", json!(["S256"]))
         .assert_json_path("scopes_supported", json!(["read", "write"]))
         .assert_json_path("client_id_metadata_document_supported", true)
@@ -910,6 +911,82 @@ async fn only_the_cli_listens_and_only_while_its_token_lasts(app: Application) -
     stream
         .expect("the stream ends once its access token expires")
         .assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_cli_signs_out_by_revoking_its_token(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let other = connect(&app, &user, Resource::Api, "write").await;
+    let tokens = connect(&app, &user, Resource::Api, "write").await;
+    let refresh_token = tokens["refresh_token"].as_str().expect("a refresh token").to_owned();
+
+    app.post("/oauth/revoke")
+        .form([("token", "unm_rt_nope"), ("client_id", clients::CLI)])
+        .await
+        .assert_ok();
+    // Only the app a token was issued to can revoke it this way.
+    app.post("/oauth/revoke")
+        .form([("token", refresh_token.as_str()), ("client_id", APP_ID)])
+        .await
+        .assert_ok();
+    app.get("/api/v1/me").token(access(&tokens)).await.assert_ok();
+
+    app.post("/oauth/revoke")
+        .form([("token", refresh_token.as_str()), ("client_id", clients::CLI)])
+        .await
+        .assert_ok()
+        .assert_header("cache-control", "no-store");
+
+    app.get("/api/v1/me").token(access(&tokens)).await.assert_status(401);
+    app.post("/oauth/token")
+        .form(refresh_form(&refresh_token))
+        .await
+        .assert_status(400);
+    // Another sign-in of the same app goes on working.
+    app.get("/api/v1/me").token(access(&other)).await.assert_ok();
+    let entry = AuditEntry::query()
+        .order_by(AuditEntry::id.desc())
+        .first()
+        .await?
+        .expect("an entry");
+    assert_eq!(entry.action, AuditAction::AppDisconnected);
+    assert_eq!(entry.sentence(), format!("{} signed out of Unmissed CLI.", user.email));
+
+    app.post("/oauth/revoke")
+        .form([("client_id", clients::CLI)])
+        .await
+        .assert_status(400)
+        .assert_json_path("error", "invalid_request");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn whoami_says_who_a_token_acts_for_and_how_much_it_may_do(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let full = connect(&app, &admin, Resource::Api, "write").await;
+    let read = connect(&app, &admin, Resource::Api, "read").await;
+
+    app.get("/api/v1/me")
+        .token(access(&full))
+        .await
+        .assert_ok()
+        .assert_json_path("email", admin.email.as_str())
+        .assert_json_path("name", admin.name.as_str())
+        .assert_json_path("role", "admin")
+        .assert_json_path("access", "full")
+        .assert_json_path("via.kind", "oauth_client")
+        .assert_json_path("via.name", "Unmissed CLI");
+    // Read-only acts as a viewer, but the person is still an admin.
+    app.get("/api/v1/me")
+        .token(access(&read))
+        .await
+        .assert_ok()
+        .assert_json_path("role", "admin")
+        .assert_json_path("access", "read_only");
+    app.get("/api/v1/me").await.assert_status(401);
 
     Ok(())
 }

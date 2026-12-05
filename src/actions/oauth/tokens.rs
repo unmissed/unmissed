@@ -12,6 +12,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use super::Resource;
+use crate::actions::actor::{Actor, Via};
 use crate::actions::audit::{self, Entry};
 use crate::models::{AuditAction, OauthCode, OauthGrant, OauthToken, TokenKind, User};
 
@@ -93,6 +94,32 @@ pub async fn authenticate(token: &str, resource: Resource) -> laravel::Result<Op
     .await?;
 
     Ok(Some((grant, user)))
+}
+
+/// Disconnects the app a token belongs to (RFC 7009), as its person, when the token is
+/// `client_id`'s. A token that doesn't work has nothing left to revoke, so that isn't an error.
+pub async fn revoke(token: &str, client_id: &str) -> laravel::Result<()> {
+    let Some(found) = OauthToken::first_where(OauthToken::token_hash.eq(OauthToken::hash(token))).await? else {
+        return Ok(());
+    };
+    let Some(grant) = OauthGrant::find(found.grant_id).await? else {
+        return Ok(());
+    };
+    if grant.client_id != client_id {
+        return Ok(());
+    }
+    let Some(user) = User::find(grant.user_id).await? else {
+        return Ok(());
+    };
+    let actor = Actor::new(
+        user,
+        Via::OauthClient {
+            id: grant.id,
+            name: grant.client_name.clone(),
+        },
+    );
+
+    super::revoke(&actor, &grant).await
 }
 
 async fn from_code(params: &TokenParams) -> laravel::Result<Result<Tokens, TokenError>> {
