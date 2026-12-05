@@ -1,10 +1,12 @@
 use laravel::auth::{Auth, Authenticated};
+use laravel::db;
 use laravel::hash::Password;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 
+use crate::actions::audit::{self, Entry};
 use crate::actions::reset_links;
-use crate::models::User;
+use crate::models::{AuditAction, User};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -35,8 +37,16 @@ pub async fn update(
     Authenticated(me): Authenticated<User>,
     Valid(form): Valid<UpdatePassword>,
 ) -> laravel::Result<Redirect> {
-    auth.update_password(&form.password).await?;
-    reset_links::revoke(me.id).await?;
+    db::transaction(async |_| {
+        reset_links::revoke(me.id).await?;
+        auth.update_password(&form.password).await?;
+        audit::record(
+            Some(&me),
+            Entry::new(AuditAction::PasswordChanged).on(me.id as i64, &me.email),
+        )
+        .await
+    })
+    .await?;
 
     inertia::flash(
         "toast",

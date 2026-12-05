@@ -5,8 +5,9 @@ use laravel::inertia::{self, props};
 use laravel::model::create;
 use laravel::prelude::*;
 
+use crate::actions::audit::{self, Entry};
 use crate::http::handlers::{sessions, sources};
-use crate::models::{Role, User};
+use crate::models::{AuditAction, Role, User};
 
 #[laravel::input]
 #[validate(anyone)]
@@ -53,6 +54,7 @@ pub async fn store(auth: Auth<User>, Valid(form): Valid<NewAdmin>) -> laravel::R
             role: Role::Admin,
         })
         .await?;
+        audit::record(Some(&user), Entry::new(AuditAction::TeamCreated)).await?;
 
         Ok(Some(user))
     })

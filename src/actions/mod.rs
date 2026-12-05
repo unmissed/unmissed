@@ -1,4 +1,5 @@
 pub mod alerts;
+pub mod audit;
 pub mod dedupe;
 pub mod deliveries;
 pub mod filters;

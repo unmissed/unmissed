@@ -1,13 +1,16 @@
 use laravel::auth::{Auth, Passwords};
+use laravel::db;
 use laravel::hash::Password;
 use laravel::inertia::{self, Page, props};
 use laravel::mail::{self, Message};
 use laravel::prelude::*;
 use laravel::validation::{InvalidInput, invalid};
+use serde_json::json;
 
+use crate::actions::audit::{self, Entry};
 use crate::actions::{self, links};
 use crate::http::handlers::{password, sources};
-use crate::models::User;
+use crate::models::{AuditAction, User};
 
 #[laravel::input]
 #[validate(anyone)]
@@ -101,13 +104,24 @@ pub async fn update(
     Query(link): Query<ResetLink>,
     Valid(form): Valid<NewPassword>,
 ) -> laravel::Result<Redirect> {
-    let user = match passwords.reset(&link.email, &link.token, &form.password).await {
-        Err(error) if error.is::<InvalidInput>() => {
-            invalid!(email => "This reset link no longer works. Ask for a new one.")
-        }
-        user => user?,
-    };
+    let user = db::transaction(async |_| {
+        let user = match passwords.reset(&link.email, &link.token, &form.password).await {
+            Err(error) if error.is::<InvalidInput>() => {
+                invalid!(email => "This reset link no longer works. Ask for a new one.")
+            }
+            user => user?,
+        };
+        audit::record(
+            Some(&user),
+            Entry::new(AuditAction::PasswordChanged)
+                .on(user.id as i64, &user.email)
+                .details(json!({ "with": "reset_link" })),
+        )
+        .await?;
 
+        Ok(user)
+    })
+    .await?;
     auth.login(&user).await?;
     inertia::flash("toast", "Password changed. You're signed in.")?;
 

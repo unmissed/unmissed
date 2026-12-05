@@ -5,8 +5,8 @@ use laravel::rate_limit::Limit;
 use laravel::routing::{Action, resource};
 
 use crate::http::handlers::{
-    alerts, destinations, invites, joins, password, password_resets, sessions, setup, sources, team, tokens, users,
-    webhook_resends, webhooks,
+    alerts, audit_log, destinations, invites, joins, password, password_resets, sessions, setup, sources, team, tokens,
+    users, webhook_resends, webhooks,
 };
 
 pub fn routes(route: &mut Router) {
@@ -43,6 +43,7 @@ pub fn routes(route: &mut Router) {
         resource!(sources::replays::{store});
         resource!(alerts::{index, store, destroy});
         route.get("/team", team::index);
+        route.get("/audit-log", audit_log::index);
         resource!(invites::{store, destroy}).middleware_for(
             [Action::Store],
             // The day first, so a 429 waits for the limit that's actually blocking.

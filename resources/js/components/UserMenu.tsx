@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 const itemClass =
     'flex min-h-10 w-full items-center px-3 py-2 text-left text-sm text-ink -outline-offset-2 transition-colors duration-100 select-none data-highlighted:bg-paper aria-[current=page]:font-semibold pointer-coarse:min-h-11';
 
-export default function UserMenu({ email, url }: { email: string; url: string }) {
+export default function UserMenu({ email, url, admin = false }: { email: string; url: string; admin?: boolean }) {
     const [open, setOpen] = useState(false);
     const path = url.split(/[?#]/)[0];
     const current = (href: string) => (path === href || path.startsWith(`${href}/`) ? 'page' : undefined);
@@ -47,6 +47,16 @@ export default function UserMenu({ email, url }: { email: string; url: string })
                             >
                                 Team
                             </Menu.LinkItem>
+                            {admin && (
+                                <Menu.LinkItem
+                                    closeOnClick
+                                    aria-current={current('/audit-log')}
+                                    className={itemClass}
+                                    render={<Link href="/audit-log" />}
+                                >
+                                    Audit log
+                                </Menu.LinkItem>
+                            )}
                             <Menu.LinkItem
                                 closeOnClick
                                 aria-current={current('/password/edit')}

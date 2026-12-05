@@ -1,8 +1,10 @@
+use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::model::create;
 use laravel::prelude::*;
 
-use crate::models::{ApiToken, Source, TeamPolicy, User};
+use crate::actions::audit::{self, Entry};
+use crate::models::{ApiToken, AuditAction, Source, TeamPolicy, User};
 
 #[laravel::input]
 #[validate(authorize(TeamPolicy::resend))]
@@ -24,10 +26,19 @@ pub async fn index(Authenticated(me): Authenticated<User>) -> laravel::Result<Pa
 /// browser history, so Back can't bring it up again.
 pub async fn store(Authenticated(me): Authenticated<User>, Valid(form): Valid<TokenForm>) -> laravel::Result<Page> {
     let token = ApiToken::new_token();
-    create!(ApiToken {
-        user_id: me.id,
-        name: &form.name,
-        token_hash: ApiToken::hash(&token),
+    db::transaction(async |_| {
+        let api_token = create!(ApiToken {
+            user_id: me.id,
+            name: &form.name,
+            token_hash: ApiToken::hash(&token),
+        })
+        .await?;
+
+        audit::record(
+            Some(&me),
+            Entry::new(AuditAction::TokenCreated).on(api_token.id, &api_token.name),
+        )
+        .await
     })
     .await?;
 
@@ -51,7 +62,16 @@ pub async fn destroy(Authenticated(me): Authenticated<User>, token: ApiToken) ->
         laravel::abort!(404);
     }
 
-    token.delete().await?;
+    db::transaction(async |_| {
+        audit::record(
+            Some(&me),
+            Entry::new(AuditAction::TokenRevoked).on(token.id, &token.name),
+        )
+        .await?;
+
+        token.delete().await
+    })
+    .await?;
 
     inertia::flash("toast", "Token revoked. It no longer works.")?;
 

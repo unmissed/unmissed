@@ -1,5 +1,6 @@
 pub mod alerts;
 pub mod api;
+pub mod audit_log;
 pub mod destinations;
 pub mod ingest;
 pub mod invites;

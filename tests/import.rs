@@ -1,5 +1,5 @@
 use app::actions::hookdeck::{self, Connection};
-use app::models::{Destination, FilterOn, RatePer, SignatureScheme, Source};
+use app::models::{AuditEntry, Destination, FilterOn, RatePer, SignatureScheme, Source};
 use laravel::db;
 use laravel::http::client;
 use laravel::testing::prelude::*;
@@ -167,12 +167,18 @@ async fn the_import_command_creates_sources_once(app: Application) -> laravel::R
         Some("invoice.*")
     );
     assert_eq!(destinations[0].rate_limit, Some(10));
+    let logged = AuditEntry::query().first_or_fail().await?;
+    assert_eq!(
+        logged.sentence(),
+        "A command on the server imported 2 sources from Hookdeck."
+    );
 
     app.command("import hookdeck --api-key hk_test")
         .await
         .assert_successful()
         .assert_error_output_contains("Skipped Stripe: a source with that name already exists.");
     assert_eq!(Source::query().count().await?, 2);
+    app.assert_database_count("audit_entries", 1).await;
 
     Ok(())
 }

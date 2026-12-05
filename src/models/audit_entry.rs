@@ -1,0 +1,488 @@
+use laravel::db::Json;
+use laravel::model::model;
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// What someone did. Stored by name, so renaming a variant needs a migration.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum AuditAction {
+    SourceCreated,
+    SourceUpdated,
+    SourceDeleted,
+    SourcesImported,
+    DestinationAdded,
+    DestinationConnected,
+    DestinationUpdated,
+    DestinationDisconnected,
+    DestinationDeleted,
+    WebhookResent,
+    WebhooksResent,
+    RejectedWebhookForwarded,
+    RejectedWebhooksForwarded,
+    TeamCreated,
+    InviteSent,
+    InviteCancelled,
+    MemberJoined,
+    MemberRemoved,
+    RoleChanged,
+    ResetLinkMade,
+    PasswordChanged,
+    TokenCreated,
+    TokenRevoked,
+    AlertAdded,
+    AlertRemoved,
+    SignedIn,
+}
+
+/// How the person acted: signed in to the app, or through a credential that acts for them. A
+/// command run on the server has no person.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum AuditVia {
+    Session,
+    ApiToken,
+    OauthClient,
+    Console,
+}
+
+/// The groups the audit log page filters by.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum AuditKind {
+    Sources,
+    Destinations,
+    Resends,
+    Team,
+    Tokens,
+    Alerts,
+    SignIns,
+}
+
+impl AuditAction {
+    const ALL: [AuditAction; 26] = [
+        Self::SourceCreated,
+        Self::SourceUpdated,
+        Self::SourceDeleted,
+        Self::SourcesImported,
+        Self::DestinationAdded,
+        Self::DestinationConnected,
+        Self::DestinationUpdated,
+        Self::DestinationDisconnected,
+        Self::DestinationDeleted,
+        Self::WebhookResent,
+        Self::WebhooksResent,
+        Self::RejectedWebhookForwarded,
+        Self::RejectedWebhooksForwarded,
+        Self::TeamCreated,
+        Self::InviteSent,
+        Self::InviteCancelled,
+        Self::MemberJoined,
+        Self::MemberRemoved,
+        Self::RoleChanged,
+        Self::ResetLinkMade,
+        Self::PasswordChanged,
+        Self::TokenCreated,
+        Self::TokenRevoked,
+        Self::AlertAdded,
+        Self::AlertRemoved,
+        Self::SignedIn,
+    ];
+
+    pub fn kind(self) -> AuditKind {
+        match self {
+            Self::SourceCreated | Self::SourceUpdated | Self::SourceDeleted | Self::SourcesImported => {
+                AuditKind::Sources
+            }
+            Self::DestinationAdded
+            | Self::DestinationConnected
+            | Self::DestinationUpdated
+            | Self::DestinationDisconnected
+            | Self::DestinationDeleted => AuditKind::Destinations,
+            Self::WebhookResent
+            | Self::WebhooksResent
+            | Self::RejectedWebhookForwarded
+            | Self::RejectedWebhooksForwarded => AuditKind::Resends,
+            Self::TeamCreated
+            | Self::InviteSent
+            | Self::InviteCancelled
+            | Self::MemberJoined
+            | Self::MemberRemoved
+            | Self::RoleChanged
+            | Self::ResetLinkMade
+            | Self::PasswordChanged => AuditKind::Team,
+            Self::TokenCreated | Self::TokenRevoked => AuditKind::Tokens,
+            Self::AlertAdded | Self::AlertRemoved => AuditKind::Alerts,
+            Self::SignedIn => AuditKind::SignIns,
+        }
+    }
+}
+
+impl AuditKind {
+    pub fn actions(self) -> Vec<AuditAction> {
+        AuditAction::ALL
+            .into_iter()
+            .filter(|action| action.kind() == self)
+            .collect()
+    }
+}
+
+/// One setting before and after, as people read it. A secret's value is never kept: `from` and
+/// `to` only say whether there was one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Change {
+    pub field: String,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub secret: bool,
+}
+
+/// Something a person, or a command on the server, changed. Written only by
+/// [`crate::actions::audit::record`] and never edited. The delivery worker deletes entries older
+/// than [`AuditEntry::KEEP_DAYS`].
+#[model]
+pub struct AuditEntry {
+    pub id: i64,
+    pub actor_id: Option<u64>,
+    pub actor_email: Option<String>,
+    pub via: AuditVia,
+    /// The token or OAuth client, with its name as it was then.
+    pub via_id: Option<i64>,
+    pub via_name: Option<String>,
+    pub action: AuditAction,
+    pub subject_id: Option<i64>,
+    pub subject_name: Option<String>,
+    #[default]
+    pub changes: Json<Vec<Change>>,
+    #[default]
+    pub details: Value,
+    #[default]
+    pub created_at: Timestamp,
+}
+
+impl AuditEntry {
+    /// How long entries are kept before the delivery worker prunes them.
+    pub const KEEP_DAYS: i64 = 90;
+
+    /// The entry as one plain sentence, like "dana@example.com changed the retention on Stripe
+    /// from 30 days to 90 days."
+    pub fn sentence(&self) -> String {
+        let who = self.actor();
+        let name = self.subject_name.as_deref().unwrap_or("something since removed");
+        let source = self.detail("source").unwrap_or("a source");
+
+        let sentence = match self.action {
+            AuditAction::SourceCreated => format!("{who} created the source {name}."),
+            AuditAction::SourceUpdated => self.changed(&who, &format!("the source {name}"), name),
+            AuditAction::SourceDeleted => format!("{who} deleted the source {name}."),
+            AuditAction::SourcesImported => {
+                let count = self.details["sources"].as_array().map_or(0, Vec::len);
+                format!(
+                    "{who} imported {} from {}.",
+                    plural(count, "source"),
+                    self.detail("from").unwrap_or("another service")
+                )
+            }
+            AuditAction::DestinationAdded => format!("{who} added {} to {source}.", self.destination()),
+            AuditAction::DestinationConnected => format!("{who} connected {source} to {}.", self.destination()),
+            AuditAction::DestinationUpdated => {
+                let destination = self.destination();
+                self.changed(&who, &destination, &destination)
+            }
+            AuditAction::DestinationDisconnected => {
+                format!("{who} disconnected {source} from {}.", self.destination())
+            }
+            AuditAction::DestinationDeleted => format!("{who} deleted {}.", self.destination()),
+            AuditAction::WebhookResent => format!("{who} resent webhook #{} from {source}.", self.subject()),
+            AuditAction::RejectedWebhookForwarded => format!(
+                "{who} forwarded webhook #{} from {source} anyway, after it failed its signature check.",
+                self.subject()
+            ),
+            AuditAction::WebhooksResent => format!("{who} resent {} from {name}.", self.count()),
+            AuditAction::RejectedWebhooksForwarded => {
+                let (they, their) = if self.details["count"].as_u64() == Some(1) {
+                    ("it", "its")
+                } else {
+                    ("they", "their")
+                };
+                format!(
+                    "{who} forwarded {} from {name} anyway, after {they} failed {their} signature check.",
+                    self.count()
+                )
+            }
+            AuditAction::TeamCreated => format!("{who} set up Unmissed as its first admin."),
+            AuditAction::InviteSent => format!(
+                "{who} invited {name} to join as {}.",
+                with_article(self.detail("role").unwrap_or("member"))
+            ),
+            AuditAction::InviteCancelled => format!("{who} cancelled the invite for {name}."),
+            AuditAction::MemberJoined => format!(
+                "{who} joined the team as {}.",
+                with_article(self.detail("role").unwrap_or("member"))
+            ),
+            AuditAction::MemberRemoved => format!("{who} removed {name} from the team."),
+            AuditAction::RoleChanged => match self.changes.first() {
+                Some(change) => format!(
+                    "{who} changed {name}'s role from {} to {}.",
+                    change.from.as_deref().unwrap_or("none"),
+                    change.to.as_deref().unwrap_or("none")
+                ),
+                None => format!("{who} changed {name}'s role."),
+            },
+            AuditAction::ResetLinkMade => format!("{who} made a password reset link for {name}."),
+            AuditAction::PasswordChanged if self.actor_id.is_none() => {
+                format!("{who} changed the password for {name}.")
+            }
+            AuditAction::PasswordChanged if self.detail("with") == Some("reset_link") => {
+                format!("{who} reset their password with an emailed link.")
+            }
+            AuditAction::PasswordChanged => format!("{who} changed their password."),
+            AuditAction::TokenCreated => format!("{who} created the CLI token {name}."),
+            AuditAction::TokenRevoked => match self.detail("owner") {
+                Some(owner) => format!("{who} revoked {owner}'s CLI token {name}, since viewers can't use the CLI."),
+                None => format!("{who} revoked the CLI token {name}."),
+            },
+            AuditAction::AlertAdded => format!("{who} added {} alert for {name}.", with_article(self.alert_kind())),
+            AuditAction::AlertRemoved => format!("{who} removed the {} alert for {name}.", self.alert_kind()),
+            AuditAction::SignedIn => format!("{who} signed in."),
+        };
+
+        tidy(sentence)
+    }
+
+    /// What the sentence leaves out: each setting when several changed, and the filters a bulk
+    /// resend used.
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+
+        if self.creates() {
+            lines.extend(self.changes.iter().map(|change| {
+                let label = match change.field.as_str() {
+                    "filter" => "filter".to_owned(),
+                    field => self.label(field),
+                };
+                sentence_case(&format!("{label}: {}", change.to.as_deref().unwrap_or("none")))
+            }));
+        } else if self.changes.len() > 1 {
+            lines.extend(
+                self.changes
+                    .iter()
+                    .map(|change| sentence_case(&self.describe(change, None))),
+            );
+        }
+        match self.action {
+            AuditAction::SourceCreated => {
+                if let Some(destination) = self.sent_to() {
+                    lines.push(format!("Sends to {destination}."));
+                }
+            }
+            AuditAction::WebhookResent | AuditAction::RejectedWebhookForwarded => {
+                if let Some(destination) = self.sent_to() {
+                    lines.push(format!("Only to {destination}."));
+                }
+            }
+            AuditAction::WebhooksResent | AuditAction::RejectedWebhooksForwarded => {
+                let matching = self.matching();
+                if !matching.is_empty() {
+                    lines.push(format!("Matching {}.", matching.join(", ")));
+                }
+                let rejected = self.details["rejected"].as_u64().unwrap_or(0);
+                if self.action == AuditAction::WebhooksResent && rejected > 0 {
+                    lines.push(match rejected {
+                        1 => "1 of them had failed its signature check.".to_owned(),
+                        rejected => format!("{rejected} of them had failed their signature check."),
+                    });
+                }
+            }
+            AuditAction::SourcesImported => {
+                if let Some(names) = self.details["sources"].as_array() {
+                    let names: Vec<&str> = names.iter().filter_map(Value::as_str).collect();
+                    lines.push(format!("{}.", names.join(", ")));
+                }
+            }
+            _ => {}
+        }
+
+        lines.into_iter().map(tidy).collect()
+    }
+
+    /// Who acted, and how when it wasn't in the app itself: "dana@example.com, via My laptop,".
+    fn actor(&self) -> String {
+        let who = match &self.actor_email {
+            Some(email) => email.clone(),
+            None if self.actor_id.is_some() => "Someone since removed".to_owned(),
+            None => return "A command on the server".to_owned(),
+        };
+
+        match (self.via, &self.via_name) {
+            (AuditVia::Session | AuditVia::Console, _) => who,
+            (_, Some(name)) => format!("{who}, via {name},"),
+            (AuditVia::ApiToken, None) => format!("{who}, via a CLI token,"),
+            (AuditVia::OauthClient, None) => format!("{who}, via a connected app,"),
+        }
+    }
+
+    /// Entries for something new keep its first settings as changes from nothing, read as a list.
+    fn creates(&self) -> bool {
+        matches!(
+            self.action,
+            AuditAction::SourceCreated | AuditAction::DestinationAdded | AuditAction::DestinationConnected
+        )
+    }
+
+    /// A destination by its number and where it goes, since several can share a host.
+    fn destination(&self) -> String {
+        let url = self.subject_name.as_deref().unwrap_or("somewhere since removed");
+        format!("destination #{} ({url})", self.subject())
+    }
+
+    /// The destination named in the details, by number when the entry has it.
+    fn sent_to(&self) -> Option<String> {
+        let url = self.detail("destination")?;
+
+        Some(match self.details["destination_id"].as_i64() {
+            Some(id) => format!("destination #{id} ({url})"),
+            None => url.to_owned(),
+        })
+    }
+
+    fn detail(&self, key: &str) -> Option<&str> {
+        self.details.get(key).and_then(Value::as_str)
+    }
+
+    fn subject(&self) -> String {
+        self.subject_id.map(|id| id.to_string()).unwrap_or_default()
+    }
+
+    fn count(&self) -> String {
+        let count = self.details["count"].as_u64().unwrap_or(0) as usize;
+        let noun = match self.action {
+            AuditAction::RejectedWebhooksForwarded => "rejected webhook",
+            _ => "webhook",
+        };
+
+        plural(count, noun)
+    }
+
+    fn alert_kind(&self) -> &str {
+        match self.detail("kind") {
+            Some("webhook") => "webhook",
+            _ => "email",
+        }
+    }
+
+    /// The filters a bulk resend matched, in the words the webhook list uses.
+    fn matching(&self) -> Vec<String> {
+        let mut matching = Vec::new();
+
+        if let Some(status) = self.details["filters"]["status"].as_str() {
+            matching.push(format!("status {}", status.replace('_', " ")));
+        }
+        if let Some(q) = self.details["filters"]["q"].as_str() {
+            matching.push(format!("search “{q}”"));
+        }
+        if let Some(since) = self.details["filters"]["since"].as_str() {
+            let since = match since {
+                "1h" => "the last hour",
+                "24h" => "the last 24 hours",
+                "7d" => "the last 7 days",
+                "30d" => "the last 30 days",
+                other => other,
+            };
+            matching.push(format!("received in {since}"));
+        }
+
+        matching
+    }
+
+    /// `subject` names what changed in full, like "the source Stripe", and `name` as it reads
+    /// after "on".
+    fn changed(&self, who: &str, subject: &str, name: &str) -> String {
+        match self.changes.as_slice() {
+            [] => format!("{who} saved {subject}."),
+            [change] => format!("{who} {}.", self.describe(change, Some((subject, name)))),
+            changes => format!("{who} changed {} on {name}.", plural(changes.len(), "setting")),
+        }
+    }
+
+    /// One change as the middle of a sentence. With `on`, it names what changed, as the whole
+    /// sentence does; without, it's one line under a sentence that already does.
+    fn describe(&self, change: &Change, on: Option<(&str, &str)>) -> String {
+        let label = self.label(&change.field);
+        let from = change.from.as_deref().unwrap_or("none");
+        let to = change.to.as_deref().unwrap_or("none");
+
+        if change.secret {
+            return match (on, change.from.is_some(), change.to.is_some()) {
+                (Some((subject, _)), true, true) if change.field == "url" => format!("changed the URL of {subject}"),
+                (Some((_, name)), false, true) => format!("added a {label} to {name}"),
+                (Some((_, name)), true, false) => format!("removed the {label} from {name}"),
+                (Some((_, name)), _, _) => format!("changed the {label} on {name}"),
+                (None, false, true) => format!("added a {label}"),
+                (None, true, false) => format!("removed the {label}"),
+                (None, _, _) => format!("changed the {label}"),
+            };
+        }
+
+        match (change.field.as_str(), on) {
+            ("name", Some((subject, _))) => format!("renamed {subject} to {to}"),
+            ("name", None) => format!("renamed it to {to}"),
+            ("url", Some((subject, _))) => format!("changed the URL of {subject} to {to}"),
+            (_, Some((_, name))) => format!("changed the {label} on {name} from {from} to {to}"),
+            (_, None) => format!("changed the {label} from {from} to {to}"),
+        }
+    }
+
+    fn label(&self, field: &str) -> String {
+        match field {
+            "signature_scheme" => "signature check".to_owned(),
+            "signing_secret" => "signing secret".to_owned(),
+            "signature_header" => "signature header".to_owned(),
+            "dedupe" => "duplicate check".to_owned(),
+            "retention_days" => "retention".to_owned(),
+            "url" => "URL".to_owned(),
+            "rate_limit" => "rate limit".to_owned(),
+            "filter" => match self.detail("source") {
+                Some(source) => format!("filter for {source}"),
+                None => "filter".to_owned(),
+            },
+            other => other.replace('_', " "),
+        }
+    }
+}
+
+/// A masked URL already ends in "…", so a full stop after it is one too many.
+fn tidy(text: String) -> String {
+    match text.strip_suffix("….") {
+        Some(text) => format!("{text}…"),
+        None => text,
+    }
+}
+
+fn plural(count: usize, noun: &str) -> String {
+    match count {
+        1 => format!("1 {noun}"),
+        count => format!("{count} {noun}s"),
+    }
+}
+
+fn with_article(word: &str) -> String {
+    let article = if word.starts_with(['a', 'e', 'i', 'o', 'u']) {
+        "an"
+    } else {
+        "a"
+    };
+
+    format!("{article} {word}")
+}
+
+fn sentence_case(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => format!("{}{}.", first.to_uppercase(), chars.as_str()),
+        None => String::new(),
+    }
+}

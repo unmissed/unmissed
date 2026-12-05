@@ -48,7 +48,7 @@ export default function AppLayout({ title, children }: { title?: string; childre
                             </Link>
                         )}
                     </nav>
-                    {auth.user && <UserMenu email={auth.user.email} url={url} />}
+                    {auth.user && <UserMenu email={auth.user.email} url={url} admin={auth.user.role === 'admin'} />}
                 </div>
             </header>
 

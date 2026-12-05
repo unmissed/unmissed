@@ -2,6 +2,7 @@ use laravel::console::{Console, clap, command};
 use laravel::prelude::*;
 
 use crate::actions::hookdeck;
+use crate::actions::links::masked;
 use crate::http::handlers::ingest;
 use crate::models::Source;
 
@@ -93,41 +94,4 @@ pub async fn import(
     );
 
     Ok(0)
-}
-
-/// A destination URL as the dry run shows it: just where it goes. Paths, queries and credentials
-/// often hold secrets, and a dry run's output tends to get pasted into chats and tickets.
-pub fn masked(url: &str) -> String {
-    let Ok(parsed) = url::Url::parse(url) else {
-        return "(not a valid URL)".to_owned();
-    };
-
-    let port = parsed.port().map(|port| format!(":{port}")).unwrap_or_default();
-    let rest = if parsed.path() != "/" || parsed.query().is_some() {
-        "/…"
-    } else {
-        ""
-    };
-
-    format!(
-        "{}://{}{port}{rest}",
-        parsed.scheme(),
-        parsed.host_str().unwrap_or_default()
-    )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::masked;
-
-    #[test]
-    fn the_dry_run_shows_only_where_a_destination_goes() {
-        assert_eq!(
-            masked("https://user:pass@app.test:8443/hooks/token?key=secret"),
-            "https://app.test:8443/…"
-        );
-        assert_eq!(masked("https://app.test/?secret-token"), "https://app.test/…");
-        assert_eq!(masked("https://app.test"), "https://app.test");
-        assert_eq!(masked("not a url"), "(not a valid URL)");
-    }
 }

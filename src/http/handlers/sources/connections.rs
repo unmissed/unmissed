@@ -4,9 +4,12 @@ use laravel::model::create;
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
+use serde_json::json;
+
 use super::destinations::Filter;
+use crate::actions::audit::{self, Entry};
 use crate::http::handlers::sources;
-use crate::models::{Connection, Destination, FilterOn, Source, TeamPolicy};
+use crate::models::{AuditAction, Connection, Destination, FilterOn, Source, TeamPolicy, User};
 
 #[laravel::input]
 #[validate(authorize(TeamPolicy::manage))]
@@ -29,7 +32,11 @@ pub struct ConnectionForm {
 
 /// Sends this source's webhooks to a destination another source already uses, sharing its address,
 /// rate limit and alerts.
-pub async fn store(source: Source, Valid(form): Valid<ConnectionForm>) -> laravel::Result<Redirect> {
+pub async fn store(
+    Authenticated(me): Authenticated<User>,
+    source: Source,
+    Valid(form): Valid<ConnectionForm>,
+) -> laravel::Result<Redirect> {
     let filter = Filter::new(form.filter_on, form.filter_field, form.filter_values)?;
 
     db::transaction(async |_| {
@@ -38,9 +45,9 @@ pub async fn store(source: Source, Valid(form): Valid<ConnectionForm>) -> larave
             .scalar::<i64>()
             .await?
             .is_some();
-        if !exists {
+        let Some(destination) = Destination::find(form.destination_id).await?.filter(|_| exists) else {
             invalid!(destination_id => "That destination was removed. Choose another.");
-        }
+        };
 
         let connected = Connection::query()
             .filter(Connection::source_id.eq(source.id))
@@ -51,7 +58,7 @@ pub async fn store(source: Source, Valid(form): Valid<ConnectionForm>) -> larave
             invalid!(destination_id => "This source already sends there.");
         }
 
-        create!(Connection {
+        let connection = create!(Connection {
             source_id: source.id,
             destination_id: form.destination_id,
             filter_on: filter.on,
@@ -60,7 +67,14 @@ pub async fn store(source: Source, Valid(form): Valid<ConnectionForm>) -> larave
         })
         .await?;
 
-        Ok(())
+        audit::record(
+            Some(&me),
+            Entry::new(AuditAction::DestinationConnected)
+                .on(destination.id, audit::url(&destination.url))
+                .changes(audit::destination_settings(None, &connection, &source))
+                .details(json!({ "source": source.name })),
+        )
+        .await
     })
     .await?;
 

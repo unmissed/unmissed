@@ -5,10 +5,12 @@ use laravel::inertia::{self, props};
 use laravel::model::create;
 use laravel::prelude::*;
 use laravel::validation::invalid;
+use serde_json::json;
 
+use crate::actions::audit::{self, Entry};
 use crate::actions::links;
 use crate::http::handlers::sources;
-use crate::models::{Invite, User};
+use crate::models::{AuditAction, Invite, User};
 
 /// The invite's token rides in the query string, not the path, so it stays out of the access log
 /// and traces, which record only the path.
@@ -78,6 +80,13 @@ pub async fn store(
             role: invite.role,
             email_verified_at: invite.emailed_at.map(|_| laravel::now().timestamp()),
         })
+        .await?;
+        audit::record(
+            Some(&user),
+            Entry::new(AuditAction::MemberJoined)
+                .on(user.id as i64, &user.email)
+                .details(json!({ "role": user.role })),
+        )
         .await?;
 
         Ok(Joined::New(user))

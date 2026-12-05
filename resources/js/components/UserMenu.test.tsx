@@ -26,16 +26,16 @@ afterEach(async () => {
 
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 
-async function render(url = '/sources') {
-    await act(async () => root.render(<UserMenu email="sam@example.com" url={url} />));
+async function render(url = '/sources', admin = false) {
+    await act(async () => root.render(<UserMenu email="sam@example.com" url={url} admin={admin} />));
 }
 
 const trigger = () => container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
 const menu = () => document.querySelector('[role="menu"]');
 const items = () => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'));
 
-async function open(url?: string) {
-    await render(url);
+async function open(url?: string, admin?: boolean) {
+    await render(url, admin);
     await act(async () => trigger().click());
     await settle();
 }
@@ -66,6 +66,14 @@ describe('UserMenu', () => {
         expect(items().map((item) => item.textContent)).toEqual(['Team', 'Account', 'Log out']);
         expect(items().map((item) => item.tagName)).toEqual(['A', 'A', 'BUTTON']);
         expect(items().map((item) => item.getAttribute('href'))).toEqual(['/team', '/password/edit', null]);
+    });
+
+    it('shows admins the audit log next to Team', async () => {
+        await open('/audit-log', true);
+
+        expect(items().map((item) => item.textContent)).toEqual(['Team', 'Audit log', 'Account', 'Log out']);
+        expect(items()[1].getAttribute('href')).toBe('/audit-log');
+        expect(items()[1].getAttribute('aria-current')).toBe('page');
     });
 
     it('logs out with DELETE', async () => {

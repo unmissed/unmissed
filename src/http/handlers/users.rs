@@ -3,11 +3,13 @@ use laravel::db;
 use laravel::inertia;
 use laravel::model::update;
 use laravel::prelude::*;
+use serde_json::json;
 
 pub mod password_resets;
 
+use crate::actions::audit::{self, Entry};
 use crate::http::handlers::team;
-use crate::models::{ApiToken, Role, TeamPolicy, User};
+use crate::models::{AuditAction, Change, Role, TeamPolicy, User};
 
 #[laravel::input]
 #[validate(authorize(TeamPolicy::manage))]
@@ -46,7 +48,7 @@ fn refused(refusal: Refusal) -> laravel::Result<Redirect> {
 
 pub async fn update(
     Authenticated(me): Authenticated<User>,
-    mut user: User,
+    user: User,
     Valid(form): Valid<RoleForm>,
 ) -> laravel::Result<Redirect> {
     if user.id == me.id {
@@ -56,14 +58,31 @@ pub async fn update(
 
     let refusal = db::transaction(async |_| {
         User::lock_team().await?;
+        // Read again under the lock, so the log has the role this changed from.
+        let Some(mut user) = User::find(user.id).await? else {
+            laravel::abort!(404);
+        };
 
         let refusal = refusal(&me, &user).await?;
-        if refusal.is_none() {
+        if refusal.is_none() && user.role != form.role {
+            let from = audit::role(user.role);
             update!(user { role: form.role }).await?;
             // Viewers can't use the CLI, so tokens they made as a member stop working for good.
             if form.role == Role::Viewer {
-                ApiToken::query().filter(ApiToken::user_id.eq(user.id)).delete().await?;
+                revoke_tokens(&me, &user).await?;
             }
+            audit::record(
+                Some(&me),
+                Entry::new(AuditAction::RoleChanged)
+                    .on(user.id as i64, &user.email)
+                    .changes(vec![Change {
+                        field: "role".to_owned(),
+                        from: Some(from),
+                        to: Some(audit::role(user.role)),
+                        secret: false,
+                    }]),
+            )
+            .await?;
         }
 
         Ok(refusal)
@@ -77,6 +96,31 @@ pub async fn update(
     inertia::flash("toast", format!("{} is now {}.", user.email, form.role.with_article()))?;
 
     Ok(redirect!(team::index))
+}
+
+#[derive(db::FromRow)]
+struct Revoked {
+    id: i64,
+    name: String,
+}
+
+async fn revoke_tokens(me: &User, user: &User) -> laravel::Result<()> {
+    // The rows deleted, so a token revoked meanwhile isn't logged twice.
+    let tokens = db::query!("DELETE FROM api_tokens WHERE user_id = {user.id} RETURNING id, name")
+        .select_as::<Revoked>()
+        .await?;
+
+    for token in tokens {
+        audit::record(
+            Some(me),
+            Entry::new(AuditAction::TokenRevoked)
+                .on(token.id, &token.name)
+                .details(json!({ "owner": user.email })),
+        )
+        .await?;
+    }
+
+    Ok(())
 }
 
 pub async fn destroy(Authenticated(me): Authenticated<User>, user: User) -> laravel::Result<Redirect> {
@@ -93,6 +137,11 @@ pub async fn destroy(Authenticated(me): Authenticated<User>, user: User) -> lara
         let refusal = refusal(&me, &user).await?;
         if refusal.is_none() {
             User::query().filter(User::id.eq(user.id)).delete().await?;
+            audit::record(
+                Some(&me),
+                Entry::new(AuditAction::MemberRemoved).on(user.id as i64, &user.email),
+            )
+            .await?;
         }
 
         Ok(refusal)

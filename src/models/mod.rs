@@ -1,5 +1,6 @@
 mod alert;
 mod api_token;
+mod audit_entry;
 mod connection;
 mod delivery;
 mod destination;
@@ -10,6 +11,7 @@ mod webhook;
 
 pub use alert::{Alert, AlertKind};
 pub use api_token::ApiToken;
+pub use audit_entry::{AuditAction, AuditEntry, AuditKind, AuditVia, Change};
 pub use connection::Connection;
 pub use delivery::{Delivery, DeliveryAttempt, DeliveryStatus};
 pub use destination::{Destination, FilterOn, RatePer};
