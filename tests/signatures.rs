@@ -1,3 +1,4 @@
+use app::actions::deliveries;
 use app::actions::signatures::{
     CAL_COM_NO_SECRET, MISMATCH, MISSING, SECRET_HEADER_MISMATCH, SECRET_HEADER_MISSING, STALE, UNREADABLE,
 };
@@ -5,6 +6,7 @@ use app::models::{Delivery, Role, SignatureScheme, Source, User, Webhook};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use hmac::{Hmac, KeyInit, Mac};
+use laravel::http::client;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use sha2::Sha256;
@@ -823,6 +825,90 @@ async fn a_supabase_source_needs_a_header_name(app: Application) -> laravel::Res
     assert_eq!(
         rejection(&app, &source, &[("x-webhook-secret", "a-long-random-value".to_owned())]).await?,
         None
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_supabase_secret_is_hidden_on_the_webhook_but_still_forwarded(app: Application) -> laravel::Result<()> {
+    let http = client::fake().with("app.test/*", 200);
+    let mut source = signed_source(SignatureScheme::Supabase, "a-long-random-value").await?;
+    update!(source {
+        signature_header: Some("x-webhook-secret".to_owned())
+    })
+    .await?;
+
+    for value in ["a-long-random-value", "a-wrong-value"] {
+        app.post(format!("/in/{}", source.token))
+            .header("X-Webhook-Secret", value)
+            .body(BODY)
+            .await;
+
+        let webhook = latest_webhook(&source).await?;
+        let headers = serde_json::to_string(&webhook.headers)?;
+        assert!(!headers.contains(value), "{headers}");
+        assert!(
+            webhook
+                .header_pairs()
+                .iter()
+                .any(|(name, value)| name.eq_ignore_ascii_case("x-webhook-secret") && value == "hidden")
+        );
+    }
+
+    deliveries::work(10, 1).await?;
+
+    http.assert_sent(|request| request.has_header("x-webhook-secret", "a-long-random-value"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_supabase_source_needs_a_secret(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let message = "Enter a secret. Make up a long random value.";
+
+    app.post("/sources")
+        .acting_as(&user)
+        .form([
+            ("name", "Supabase"),
+            ("forward_url", "https://app.test/supabase"),
+            ("signature_scheme", "supabase"),
+            ("signing_secret", ""),
+            ("signature_header", "x-webhook-secret"),
+        ])
+        .await
+        .assert_invalid_messages(&[("signing_secret", message)]);
+    app.assert_database_empty("sources").await;
+
+    let github = signed_source(SignatureScheme::Github, "gh-secret").await?;
+    app.put(format!("/sources/{}", github.id))
+        .acting_as(&user)
+        .form([
+            ("name", github.name.as_str()),
+            ("signature_scheme", "supabase"),
+            ("signature_header", "x-webhook-secret"),
+        ])
+        .await
+        .assert_invalid_messages(&[("signing_secret", message)]);
+
+    let mut supabase = signed_source(SignatureScheme::Supabase, "a-long-random-value").await?;
+    update!(supabase {
+        signature_header: Some("x-webhook-secret".to_owned())
+    })
+    .await?;
+    app.put(format!("/sources/{}", supabase.id))
+        .acting_as(&user)
+        .form([
+            ("name", supabase.name.as_str()),
+            ("signature_scheme", "supabase"),
+            ("signature_header", "x-webhook-secret"),
+        ])
+        .await
+        .assert_redirect();
+    assert_eq!(
+        Source::find_or_fail(supabase.id).await?.secret().readable().as_deref(),
+        Some("a-long-random-value")
     );
 
     Ok(())

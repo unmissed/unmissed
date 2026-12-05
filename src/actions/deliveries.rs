@@ -9,7 +9,7 @@ use laravel::time::Timestamp;
 use tracing::Instrument;
 
 use crate::actions::{alerts, metrics};
-use crate::models::{Delivery, DeliveryAttempt, DeliveryStatus, Destination, Webhook};
+use crate::models::{Delivery, DeliveryAttempt, DeliveryStatus, Destination, Source, Webhook};
 
 const BACKOFF_SECONDS: [i64; 10] = [10, 30, 60, 300, 900, 1800, 3600, 7200, 14400, 28800];
 const RETRY_WINDOW_HOURS: i64 = 72;
@@ -118,9 +118,15 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
         return Ok(());
     };
 
+    // A Supabase secret isn't saved with the webhook, so it's put back for an app that checks it too.
+    let secret_header = Source::find(webhook.source_id).await?.and_then(|source| {
+        let name = source.secret_header()?.to_owned();
+        Some((name, source.secret().readable()?))
+    });
+
     let number = delivery.attempts_count + 1;
     let started_at = laravel::now().timestamp();
-    let outcome = send(&webhook, &destination.url, number).await;
+    let outcome = send(&webhook, secret_header.as_ref(), &destination.url, number).await;
 
     create!(DeliveryAttempt {
         delivery_id: delivery.id,
@@ -255,7 +261,7 @@ pub async fn work(batch: i64, concurrency: usize) -> laravel::Result<usize> {
     Ok(count)
 }
 
-async fn send(webhook: &Webhook, url: &str, attempt: i32) -> Outcome {
+async fn send(webhook: &Webhook, secret_header: Option<&(String, String)>, url: &str, attempt: i32) -> Outcome {
     let content_type = webhook
         .content_type
         .clone()
@@ -273,6 +279,10 @@ async fn send(webhook: &Webhook, url: &str, attempt: i32) -> Outcome {
     let forwarded: Vec<(String, String)> = headers
         .into_iter()
         .filter(|(name, _)| !SKIPPED_HEADERS.contains(&name.as_str()) && !hop_by_hop.contains(name))
+        .map(|(name, value)| match secret_header {
+            Some((header, secret)) if name.eq_ignore_ascii_case(header) => (name, secret.clone()),
+            _ => (name, value),
+        })
         .collect();
     for (name, value) in &forwarded {
         request = request.header(name, value);

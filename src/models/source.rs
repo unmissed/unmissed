@@ -114,6 +114,13 @@ impl Source {
             }
     }
 
+    /// The header a Supabase source's secret arrives in. Its value is never saved with the webhook.
+    pub fn secret_header(&self) -> Option<&str> {
+        self.signature_header
+            .as_deref()
+            .filter(|_| self.signature_scheme == Some(SignatureScheme::Supabase))
+    }
+
     pub fn new_token() -> String {
         str::random(32)
     }

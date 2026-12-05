@@ -68,8 +68,19 @@ impl SourceForm {
         self.dedupe_by == Some(DedupeBy::Id)
     }
 
-    /// Senders' secrets often start with `whsec_`, so pasting just that is an easy slip.
-    fn check_secret(&self) -> laravel::Result<()> {
+    /// Senders' secrets often start with `whsec_`, so pasting just that is an easy slip. A Supabase
+    /// secret is made up on the spot, so there's no reason to leave it for later.
+    fn check_secret(&self, saved: Option<&Source>) -> laravel::Result<()> {
+        let keeps_supabase_secret = saved.is_some_and(|source| {
+            source.signature_scheme == Some(SignatureScheme::Supabase) && source.signing_secret.is_some()
+        });
+        if self.signature_scheme == Some(SignatureScheme::Supabase)
+            && self.signing_secret.is_none()
+            && !keeps_supabase_secret
+        {
+            invalid!(signing_secret => "Enter a secret. Make up a long random value.");
+        }
+
         let Some(secret) = self
             .signing_secret
             .as_deref()
@@ -361,7 +372,7 @@ pub async fn create(Authenticated(me): Authenticated<User>) -> laravel::Result<P
 
 pub async fn store(Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> {
     form.check_name(None).await?;
-    form.check_secret()?;
+    form.check_secret(None)?;
     let signing_secret = form.sealed_secret(None)?;
     let Some(url) = form.forward_url.clone() else {
         invalid!(forward_url => "Enter where to forward webhooks.");
@@ -514,7 +525,7 @@ pub async fn edit(Authenticated(me): Authenticated<User>, source: Source) -> lar
 
 pub async fn update(mut source: Source, Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> {
     form.check_name(Some(source.id)).await?;
-    form.check_secret()?;
+    form.check_secret(Some(&source))?;
     let signing_secret = form.sealed_secret(Some(&source))?;
     let toast = match form.awaits_secret() {
         Some(scheme) if source.signature_scheme != Some(scheme) => format!(

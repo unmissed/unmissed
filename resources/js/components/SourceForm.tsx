@@ -210,6 +210,7 @@ export default function SourceForm({
                             type="password"
                             autoComplete="off"
                             placeholder={keepsSecret ? 'Saved. Leave blank to keep it.' : undefined}
+                            required={scheme === 'supabase' && !keepsSecret}
                             hint={secretHint(selected.value, selected.secretHint, keepsSecret)}
                             error={errors.signing_secret}
                         />

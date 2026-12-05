@@ -4,10 +4,13 @@ use laravel::model::{create, update};
 use crate::actions::{dedupe, filters, metrics, signatures};
 use crate::models::{Delivery, DeliveryStatus, Destination, Source, Webhook};
 
+/// What a secret header's value is saved as, so a team member can't read the secret from a webhook.
+pub const HIDDEN: &str = "hidden";
+
 pub async fn receive(
     source: &Source,
     method: &str,
-    headers: Vec<(String, String)>,
+    mut headers: Vec<(String, String)>,
     body: Vec<u8>,
 ) -> laravel::Result<Webhook> {
     let rejection = signatures::verify(source, &headers, &body).err();
@@ -34,6 +37,13 @@ pub async fn receive(
             )
         }
     };
+    if let Some(secret_header) = source.secret_header() {
+        for (name, value) in headers.iter_mut() {
+            if name.eq_ignore_ascii_case(secret_header) {
+                *value = HIDDEN.to_owned();
+            }
+        }
+    }
     let headers = serde_json::to_value(&headers)?;
 
     let webhook = db::transaction(async |_| {

@@ -415,3 +415,18 @@ async fn named_senders_keep_their_own_signature_check(_app: Application) -> lara
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_supabase_header_check_is_imported(_app: Application) -> laravel::Result<()> {
+    let plan = &hookdeck::plan(&[connection(
+        json!([]),
+        json!({ "url": "https://app.test/hooks" }),
+        json!({ "auth_type": "SUPABASE", "auth": { "header_key": "x-webhook-secret", "api_key": "a-long-random-value" } }),
+    )])[0];
+
+    assert_eq!(plan.signature_scheme, Some(SignatureScheme::Supabase));
+    assert_eq!(plan.signature_header.as_deref(), Some("x-webhook-secret"));
+    assert_eq!(plan.signing_secret.as_deref(), Some("a-long-random-value"));
+
+    Ok(())
+}

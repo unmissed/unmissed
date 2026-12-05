@@ -12,9 +12,10 @@ pub const UNREADABLE: &str =
     "The signing secret can't be read with this server's key. Enter it again on the source's page.";
 pub const SECRET_HEADER_MISSING: &str =
     "The secret header is missing. Add it to the webhook's HTTP headers in Supabase.";
-pub const SECRET_HEADER_MISMATCH: &str = "The secret header doesn't match. Check the secret here and in Supabase.";
+pub const SECRET_HEADER_MISMATCH: &str =
+    "The secret header doesn't match. Check that the secret on the source's page is the one in Supabase.";
 pub const CAL_COM_NO_SECRET: &str =
-    "This webhook has no secret in Cal.com. Add one to the webhook in Cal.com, then enter the same secret here.";
+    "Cal.com sent this without a secret. Add the secret from the source's page to the webhook in Cal.com.";
 
 const TOLERANCE_SECONDS: i64 = 5 * 60;
 
