@@ -5,8 +5,8 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::actions::actor::Actor;
-use crate::actions::audit::{self, Entry};
-use crate::models::{AuditAction, Connection, DeliveryStatus, Destination, Source, TeamPolicy};
+use crate::actions::destinations::{self, Deletion};
+use crate::models::{Connection, DeliveryStatus, Destination, Source};
 
 const DELIVERIES_PER_PAGE: i64 = 50;
 
@@ -56,8 +56,12 @@ struct Waiting {
     waiting: i64,
 }
 
-pub async fn index() -> laravel::Result<Page> {
-    let destinations = Destination::query().order_by(Destination::url).get().await?;
+pub async fn index(me: Actor) -> laravel::Result<Page> {
+    let destinations = destinations::list(&me)
+        .await?
+        .into_iter()
+        .map(|details| details.destination)
+        .collect();
     let health = health(destinations).await?;
 
     Ok(inertia::render("Destinations/Index", props! { destinations => health }))
@@ -96,43 +100,19 @@ pub async fn show(destination: Destination, Query(page): Query<DeliveryPage>) ->
 
 /// Deletes a destination no source sends to any more, with its history.
 pub async fn destroy(me: Actor, destination: Destination) -> laravel::Result<Redirect> {
-    me.authorize(TeamPolicy::manage, ()).await?;
-    let id = destination.id;
-
-    let deleted = db::transaction(async |_| {
-        // A connect locks the destination too, so it either lands first and stops this, or fails after.
-        db::query!("SELECT id FROM destinations WHERE id = {destination.id} FOR UPDATE")
-            .statement()
-            .await?;
-        let used = Connection::query()
-            .filter(Connection::destination_id.eq(destination.id))
-            .exists()
-            .await?;
-        if used {
-            return Ok(false);
+    match destinations::delete(&me, &destination).await? {
+        Deletion::InUse => {
+            inertia::flash(
+                "toast",
+                "A source still sends here. Disconnect it from that source's settings first.",
+            )?;
+            Ok(redirect!(show, &destination))
         }
-
-        audit::record(
-            Some(&me),
-            Entry::new(AuditAction::DestinationDeleted).on(destination.id, audit::url(&destination.url)),
-        )
-        .await?;
-        destination.delete().await?;
-        Ok(true)
-    })
-    .await?;
-
-    if !deleted {
-        inertia::flash(
-            "toast",
-            "A source still sends here. Disconnect it from that source's settings first.",
-        )?;
-        return Ok(redirect!(show, id));
+        Deletion::Deleted { .. } => {
+            inertia::flash("toast", "Destination deleted.")?;
+            Ok(redirect!(index))
+        }
     }
-
-    inertia::flash("toast", "Destination deleted.")?;
-
-    Ok(redirect!(index))
 }
 
 /// Each destination's sources and how many webhooks are waiting for it, from each of them.

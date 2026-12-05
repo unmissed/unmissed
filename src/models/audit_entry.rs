@@ -186,7 +186,10 @@ impl AuditEntry {
                     self.detail("from").unwrap_or("another service")
                 )
             }
-            AuditAction::DestinationAdded => format!("{who} added {} to {source}.", self.destination()),
+            AuditAction::DestinationAdded => match self.detail("source") {
+                Some(source) => format!("{who} added {} to {source}.", self.destination()),
+                None => format!("{who} added {}.", self.destination()),
+            },
             AuditAction::DestinationConnected => format!("{who} connected {source} to {}.", self.destination()),
             AuditAction::DestinationUpdated => {
                 let destination = self.destination();

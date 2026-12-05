@@ -1,0 +1,341 @@
+//! Destinations: the apps webhooks are sent to. A destination stands on its own, so any number of
+//! sources can send to it, and its address and rate limit apply to every one of them.
+
+use laravel::db;
+use laravel::model::{create, update};
+use laravel::prelude::*;
+use laravel::validation::{Validate, invalid};
+use serde_json::json;
+
+use crate::actions::actor::Actor;
+use crate::actions::audit::{self, Entry};
+use crate::actions::connections::{Filter, refilter};
+use crate::actions::deliveries;
+use crate::models::{AuditAction, Connection, Destination, FilterOn, RatePer, Source, TeamPolicy};
+
+#[laravel::input(fills = Destination)]
+#[validate(authorize(TeamPolicy::manage))]
+pub struct DestinationInput {
+    #[validate(
+        required.message("Enter a full URL, like https://your-app.com/webhooks."),
+        url.message("Enter a full URL, like https://your-app.com/webhooks."),
+        max_length(2048).message("Keep this under :max characters.")
+    )]
+    pub url: String,
+    /// The filter for the source it's added or saved through, if any.
+    #[fill(skip)]
+    #[validate(invalid = "Choose the body or a header.")]
+    pub filter_on: Option<FilterOn>,
+    #[fill(skip)]
+    #[validate(
+        required_with(filter_values).message("Enter the field to match on, like type."),
+        max_length(200).message("Keep this under :max characters.")
+    )]
+    pub filter_field: Option<String>,
+    #[fill(skip)]
+    #[validate(max_length(2000).message("Keep this under :max characters."))]
+    pub filter_values: Option<String>,
+    #[validate(
+        min_value(1).message("Enter at least 1, or clear it for no limit."),
+        max_value(100000).message("Enter 100,000 or less."),
+        invalid = "Enter a whole number, like 10."
+    )]
+    pub rate_limit: Option<i32>,
+    #[validate(invalid = "Choose per second or per minute.")]
+    pub rate_limit_per: Option<RatePer>,
+    /// The settings as the page showed them. Another source's page may have changed them since,
+    /// so a setting left as it was keeps its current value.
+    #[fill(skip)]
+    pub loaded_url: Option<String>,
+    #[fill(skip)]
+    pub loaded_rate_limit: Option<i32>,
+    #[fill(skip)]
+    pub loaded_rate_limit_per: Option<RatePer>,
+}
+
+impl DestinationInput {
+    /// The settings a destination has now, to change some of them. Any left as they are keep
+    /// whatever is saved when the change lands, even if someone else changed them meanwhile.
+    pub fn from(destination: &Destination) -> Self {
+        Self {
+            url: destination.url.clone(),
+            filter_on: None,
+            filter_field: None,
+            filter_values: None,
+            rate_limit: destination.rate_limit,
+            rate_limit_per: destination.rate_limit_per,
+            loaded_url: Some(destination.url.clone()),
+            loaded_rate_limit: destination.rate_limit,
+            loaded_rate_limit_per: destination.rate_limit_per,
+        }
+    }
+
+    fn normalized(mut self) -> laravel::Result<(Self, Filter)> {
+        self.rate_limit_per = per(self.rate_limit, self.rate_limit_per);
+        let filter = Filter::new(self.filter_on, self.filter_field.take(), self.filter_values.take())?;
+
+        Ok((self, filter))
+    }
+
+    /// Keeps the saved value of any setting this change left as it was.
+    fn over(mut self, destination: &Destination) -> Self {
+        let Some(loaded_url) = self.loaded_url.as_deref() else {
+            return self;
+        };
+
+        if self.url == loaded_url {
+            self.url = destination.url.clone();
+        }
+        let loaded_rate = (
+            self.loaded_rate_limit,
+            per(self.loaded_rate_limit, self.loaded_rate_limit_per),
+        );
+        if (self.rate_limit, self.rate_limit_per) == loaded_rate {
+            self.rate_limit = destination.rate_limit;
+            self.rate_limit_per = destination.rate_limit_per;
+        }
+
+        self
+    }
+}
+
+fn per(limit: Option<i32>, per: Option<RatePer>) -> Option<RatePer> {
+    limit.map(|_| per.unwrap_or(RatePer::Second))
+}
+
+/// A destination with the sources sending to it, each with its filter.
+pub struct Details {
+    pub destination: Destination,
+    pub sources: Vec<(Connection, Source)>,
+}
+
+pub struct Updated {
+    pub destination: Destination,
+    /// Held webhooks sent on to a new address.
+    pub released: u64,
+}
+
+pub enum Deletion {
+    Deleted {
+        destination: Destination,
+        deliveries: i64,
+    },
+    /// A source still sends there. It has to be disconnected first.
+    InUse,
+}
+
+/// Every destination, by URL.
+pub async fn list(actor: &Actor) -> laravel::Result<Vec<Details>> {
+    actor.authorize(TeamPolicy::view, ()).await?;
+
+    let destinations = Destination::query()
+        .order_by(Destination::url)
+        .order_by(Destination::id)
+        .get()
+        .await?;
+    details(destinations).await
+}
+
+pub async fn show(actor: &Actor, destination: Destination) -> laravel::Result<Details> {
+    actor.authorize(TeamPolicy::view, ()).await?;
+
+    Ok(details(vec![destination]).await?.remove(0))
+}
+
+async fn details(destinations: Vec<Destination>) -> laravel::Result<Vec<Details>> {
+    let ids: Vec<i64> = destinations.iter().map(|destination| destination.id).collect();
+    let connections = Connection::query()
+        .filter(Connection::destination_id.is_in(&ids))
+        .get()
+        .await?;
+    let source_ids: Vec<i64> = connections.iter().map(|connection| connection.source_id).collect();
+    let sources = Source::query()
+        .filter(Source::id.is_in(&source_ids))
+        .order_by(Source::name)
+        .get()
+        .await?;
+
+    Ok(destinations
+        .into_iter()
+        .map(|destination| Details {
+            sources: sources
+                .iter()
+                .filter_map(|source| {
+                    let connection = connections.iter().find(|connection| {
+                        connection.source_id == source.id && connection.destination_id == destination.id
+                    })?;
+                    Some((connection.clone(), source.clone()))
+                })
+                .collect(),
+            destination,
+        })
+        .collect())
+}
+
+/// Adds a destination. Through a source, that source's webhooks go there too, with the input's
+/// filter. Without one, it waits for a source to be connected.
+pub async fn create(actor: &Actor, input: DestinationInput, to: Option<&Source>) -> laravel::Result<Destination> {
+    actor.authorize(TeamPolicy::manage, ()).await?;
+    input.validate().await?;
+    let (input, filter) = input.normalized()?;
+    if to.is_none() && filter.any() {
+        invalid!(filter_values => "A filter belongs to a source. Connect a source to this destination with its filter instead.");
+    }
+
+    db::transaction(async |_| {
+        let destination = create!(Destination { ..&input }).await?;
+        let connection = match to {
+            Some(source) => Some(
+                create!(Connection {
+                    source_id: source.id,
+                    destination_id: destination.id,
+                    filter_on: filter.on,
+                    filter_field: filter.field.clone(),
+                    filter_values: filter.values.clone(),
+                })
+                .await?,
+            ),
+            None => None,
+        };
+
+        let filtered = to
+            .zip(connection.as_ref())
+            .map(|(source, connection)| (connection, source));
+        audit::record(
+            Some(actor),
+            Entry::new(AuditAction::DestinationAdded)
+                .on(destination.id, audit::url(&destination.url))
+                .changes(audit::destination_settings(Some(&destination), filtered))
+                .details(match to {
+                    Some(source) => json!({ "source": source.name }),
+                    None => json!({}),
+                }),
+        )
+        .await?;
+
+        Ok(destination)
+    })
+    .await
+}
+
+/// Saves a destination's own settings, which apply to every source sending there. Through a
+/// source, it saves that source's filter too.
+pub async fn update(
+    actor: &Actor,
+    destination: &Destination,
+    input: DestinationInput,
+    through: Option<&Source>,
+) -> laravel::Result<Updated> {
+    actor.authorize(TeamPolicy::manage, ()).await?;
+    input.validate().await?;
+    let (input, filter) = input.normalized()?;
+    if through.is_none() && filter.any() {
+        invalid!(filter_values => "A filter belongs to a source. Change it on that source's connection instead.");
+    }
+
+    // One transaction, so a failed release doesn't save the new address and leave its held webhooks waiting.
+    db::transaction(async |_| {
+        // Someone may be saving this destination through another source. Compare against what they saved.
+        let mut destination = locked(destination).await?;
+        let mut connection = match through {
+            Some(source) => Some(connection(source, &destination).await?),
+            None => None,
+        };
+        let input = input.over(&destination);
+        let moved = input.url != destination.url;
+        let before = destination.clone();
+        let filtered_before = connection.clone();
+
+        update!(destination { ..&input }).await?;
+        if let Some(connection) = connection.as_mut() {
+            refilter(connection, &filter).await?;
+        }
+
+        let mut changes = audit::destination_changes(&before, &destination);
+        if let (Some(source), Some(from), Some(to)) = (through, &filtered_before, &connection) {
+            changes.extend(audit::filter_changes(from, to, source));
+        }
+        if !changes.is_empty() {
+            audit::record(
+                Some(actor),
+                Entry::new(AuditAction::DestinationUpdated)
+                    .on(destination.id, audit::url(&before.url))
+                    .changes(changes)
+                    .details(match through {
+                        Some(source) => json!({ "source": source.name }),
+                        None => json!({}),
+                    }),
+            )
+            .await?;
+        }
+
+        let released = if moved {
+            deliveries::release_held(destination.id).await?
+        } else {
+            0
+        };
+
+        Ok(Updated { destination, released })
+    })
+    .await
+}
+
+/// Deletes a destination no source sends to any more, with its deliveries.
+pub async fn delete(actor: &Actor, destination: &Destination) -> laravel::Result<Deletion> {
+    actor.authorize(TeamPolicy::manage, ()).await?;
+
+    db::transaction(async |_| {
+        // A connect locks the destination too, so it either lands first and stops this, or fails after.
+        let destination = locked(destination).await?;
+        let used = Connection::query()
+            .filter(Connection::destination_id.eq(destination.id))
+            .exists()
+            .await?;
+        if used {
+            return Ok(Deletion::InUse);
+        }
+
+        let deliveries = db::query!("SELECT COUNT(*) FROM deliveries WHERE destination_id = {destination.id}")
+            .scalar::<i64>()
+            .await?
+            .unwrap_or(0);
+        audit::record(
+            Some(actor),
+            Entry::new(AuditAction::DestinationDeleted).on(destination.id, audit::url(&destination.url)),
+        )
+        .await?;
+        destination.clone().delete().await?;
+
+        Ok(Deletion::Deleted {
+            destination,
+            deliveries,
+        })
+    })
+    .await
+}
+
+/// The destination as saved now, locked until the transaction ends.
+pub(crate) async fn locked(destination: &Destination) -> laravel::Result<Destination> {
+    db::query!("SELECT id FROM destinations WHERE id = {destination.id} FOR UPDATE")
+        .statement()
+        .await?;
+
+    match Destination::find(destination.id).await? {
+        Some(destination) => Ok(destination),
+        None => laravel::abort!(404),
+    }
+}
+
+/// The source's connection to the destination, or a 404 when it doesn't send there.
+pub(crate) async fn connection(source: &Source, destination: &Destination) -> laravel::Result<Connection> {
+    let connection = Connection::query()
+        .filter(Connection::source_id.eq(source.id))
+        .filter(Connection::destination_id.eq(destination.id))
+        .first()
+        .await?;
+
+    match connection {
+        Some(connection) => Ok(connection),
+        None => laravel::abort!(404),
+    }
+}

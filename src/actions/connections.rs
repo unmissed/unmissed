@@ -1,0 +1,270 @@
+//! A source sending to a destination. Any number of sources can share a destination, each with
+//! its own filter, while the destination's address and rate limit apply to all of them.
+
+use laravel::db;
+use laravel::model::{create, update};
+use laravel::prelude::*;
+use laravel::validation::{Sometimes, Validate, invalid};
+use serde_json::json;
+
+use crate::actions::actor::Actor;
+use crate::actions::audit::{self, Entry};
+use crate::actions::destinations::{connection, locked};
+use crate::actions::filters;
+use crate::models::{AuditAction, Connection, Destination, FilterOn, Source, TeamPolicy};
+
+#[laravel::input]
+#[validate(authorize(TeamPolicy::manage))]
+pub struct ConnectionInput {
+    #[validate(
+        required.message("Choose a destination."),
+        exists(Destination::id).message("That destination was removed. Choose another.")
+    )]
+    pub destination_id: i64,
+    #[validate(invalid = "Choose the body or a header.")]
+    pub filter_on: Option<FilterOn>,
+    #[validate(
+        required_with(filter_values).message("Enter the field to match on, like type."),
+        max_length(200).message("Keep this under :max characters.")
+    )]
+    pub filter_field: Option<String>,
+    #[validate(max_length(2000).message("Keep this under :max characters."))]
+    pub filter_values: Option<String>,
+}
+
+/// A filter as a `PATCH` sends it. Each setting left out keeps its saved value.
+#[laravel::input]
+#[validate(authorize(TeamPolicy::manage))]
+#[derive(Clone)]
+pub struct FilterChanges {
+    #[validate(invalid = "Choose the body or a header.")]
+    pub filter_on: Sometimes<Option<FilterOn>>,
+    #[validate(max_length(200).message("Keep this under :max characters."))]
+    pub filter_field: Sometimes<Option<String>>,
+    /// `null` sends every webhook.
+    #[validate(max_length(2000).message("Keep this under :max characters."))]
+    pub filter_values: Sometimes<Option<String>>,
+}
+
+/// A connection's whole filter, checked as one.
+#[derive(Validate)]
+struct FilterInput {
+    filter_on: Option<FilterOn>,
+    #[validate(
+        required_with(filter_values).message("Enter the field to match on, like type."),
+        max_length(200).message("Keep this under :max characters.")
+    )]
+    filter_field: Option<String>,
+    #[validate(max_length(2000).message("Keep this under :max characters."))]
+    filter_values: Option<String>,
+}
+
+impl FilterChanges {
+    /// The whole filter: the settings sent, and the rest as `connection` has them.
+    fn over(&self, connection: &Connection) -> FilterInput {
+        let sent = |field: &Sometimes<Option<String>>, saved: &Option<String>| match field {
+            Sometimes::Present(value) => value.clone(),
+            Sometimes::Missing => saved.clone(),
+        };
+
+        FilterInput {
+            filter_on: match self.filter_on {
+                Sometimes::Present(on) => on,
+                Sometimes::Missing => connection.filter_on,
+            },
+            filter_field: sent(&self.filter_field, &connection.filter_field),
+            filter_values: sent(&self.filter_values, &connection.filter_values),
+        }
+    }
+}
+
+/// Which of a source's webhooks a destination gets.
+pub struct Filter {
+    pub on: Option<FilterOn>,
+    pub field: Option<String>,
+    pub values: Option<String>,
+}
+
+impl Filter {
+    /// Blank values mean the destination gets every webhook, whatever the field says...
+    pub fn new(on: Option<FilterOn>, field: Option<String>, values: Option<String>) -> laravel::Result<Self> {
+        let Some(values) = values else {
+            return Ok(Self {
+                on: None,
+                field: None,
+                values: None,
+            });
+        };
+
+        let patterns = filters::patterns(&values);
+        if patterns.is_empty() || patterns.contains(&"!") {
+            invalid!(filter_values => "Enter values to match, like invoice.*, or clear them to send everything.");
+        }
+
+        Ok(Self {
+            on: Some(on.unwrap_or(FilterOn::Body)),
+            field,
+            values: Some(values),
+        })
+    }
+
+    pub fn any(&self) -> bool {
+        self.values.is_some()
+    }
+}
+
+/// What stopped when a source was disconnected from a destination.
+pub struct Disconnected {
+    /// Webhooks waiting for their first try, which are dropped.
+    pub dropped: u64,
+    /// Webhooks already tried and still being retried, which are marked failed.
+    pub stopped: u64,
+}
+
+/// Sends this source's webhooks to a destination too, sharing its address, rate limit and alerts.
+pub async fn connect(actor: &Actor, source: &Source, input: ConnectionInput) -> laravel::Result<Connection> {
+    actor.authorize(TeamPolicy::manage, ()).await?;
+    input.validate().await?;
+    let filter = Filter::new(input.filter_on, input.filter_field, input.filter_values)?;
+
+    db::transaction(async |_| {
+        // Holds off a destination delete meanwhile, and queues a second connect of the same pair
+        // behind this one, so it finds this connection rather than failing on the unique index.
+        let exists = db::query!("SELECT id FROM destinations WHERE id = {input.destination_id} FOR NO KEY UPDATE")
+            .scalar::<i64>()
+            .await?
+            .is_some();
+        let Some(destination) = Destination::find(input.destination_id).await?.filter(|_| exists) else {
+            invalid!(destination_id => "That destination was removed. Choose another.");
+        };
+
+        let connected = Connection::query()
+            .filter(Connection::source_id.eq(source.id))
+            .filter(Connection::destination_id.eq(input.destination_id))
+            .exists()
+            .await?;
+        if connected {
+            invalid!(destination_id => "This source already sends there.");
+        }
+
+        let connection = create!(Connection {
+            source_id: source.id,
+            destination_id: input.destination_id,
+            filter_on: filter.on,
+            filter_field: filter.field.clone(),
+            filter_values: filter.values.clone(),
+        })
+        .await?;
+
+        audit::record(
+            Some(actor),
+            Entry::new(AuditAction::DestinationConnected)
+                .on(destination.id, audit::url(&destination.url))
+                .changes(audit::destination_settings(None, Some((&connection, source))))
+                .details(json!({ "source": source.name })),
+        )
+        .await?;
+
+        Ok(connection)
+    })
+    .await
+}
+
+/// Changes which of this source's webhooks a destination gets. Settings left out keep what's
+/// saved when this lands.
+pub async fn update(
+    actor: &Actor,
+    source: &Source,
+    destination: &Destination,
+    changes: FilterChanges,
+) -> laravel::Result<Connection> {
+    actor.authorize(TeamPolicy::manage, ()).await?;
+    changes.validate().await?;
+
+    db::transaction(async |_| {
+        let destination = locked(destination).await?;
+        let mut connection = connection(source, &destination).await?;
+        let input = changes.over(&connection);
+        input.validate().await?;
+        let filter = Filter::new(input.filter_on, input.filter_field, input.filter_values)?;
+
+        let before = connection.clone();
+        refilter(&mut connection, &filter).await?;
+
+        let changes = audit::filter_changes(&before, &connection, source);
+        if !changes.is_empty() {
+            audit::record(
+                Some(actor),
+                Entry::new(AuditAction::DestinationUpdated)
+                    .on(destination.id, audit::url(&destination.url))
+                    .changes(changes)
+                    .details(json!({ "source": source.name })),
+            )
+            .await?;
+        }
+
+        Ok(connection)
+    })
+    .await
+}
+
+pub(crate) async fn refilter(connection: &mut Connection, filter: &Filter) -> laravel::Result<()> {
+    update!(connection {
+        filter_on: filter.on,
+        filter_field: filter.field.clone(),
+        filter_values: filter.values.clone(),
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// Stops this source's webhooks going to the destination. The destination stays, with its history,
+/// even when no source sends there any more, so it can be connected again.
+pub async fn disconnect(actor: &Actor, source: &Source, destination: &Destination) -> laravel::Result<Disconnected> {
+    actor.authorize(TeamPolicy::manage, ()).await?;
+
+    db::transaction(async |_| {
+        // Locking the destination waits out a resend in flight, and holds off new ones until this is done.
+        let destination = locked(destination).await?;
+        let connection = connection(source, &destination).await?;
+
+        let now = laravel::now().timestamp();
+        // Ones already tried keep their attempts, as failed. Ones never tried have nothing to keep.
+        let dropped = db::query!(
+            "DELETE FROM deliveries d USING webhooks w
+             WHERE w.id = d.webhook_id AND w.source_id = {source.id} AND d.destination_id = {destination.id}
+               AND d.status IN ('pending', 'retrying') AND d.attempts_count = 0"
+        )
+        .delete()
+        .await?;
+        let stopped = db::query!(
+            "UPDATE deliveries d SET status = 'failed', locked_until = NULL,
+                    last_error = 'Stopped when this destination was disconnected.', updated_at = {now}
+             FROM webhooks w
+             WHERE w.id = d.webhook_id AND w.source_id = {source.id} AND d.destination_id = {destination.id}
+               AND d.status IN ('pending', 'retrying')"
+        )
+        .update()
+        .await?;
+        connection.delete().await?;
+        audit::record(
+            Some(actor),
+            Entry::new(AuditAction::DestinationDisconnected)
+                .on(destination.id, audit::url(&destination.url))
+                .details(json!({ "source": source.name })),
+        )
+        .await?;
+
+        // Nothing can be held for it now, so it isn't down for anyone.
+        db::query!(
+            "UPDATE destinations SET alerted_at = NULL
+             WHERE id = {destination.id} AND NOT EXISTS (SELECT 1 FROM connections WHERE destination_id = {destination.id})"
+        )
+        .statement()
+        .await?;
+
+        Ok(Disconnected { dropped, stopped })
+    })
+    .await
+}
