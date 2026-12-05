@@ -7,12 +7,24 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
 /// Admins change what Unmissed does with webhooks and who's on the team. Members see every webhook
-/// and can send them again.
+/// and can send them again. Viewers only look.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     Admin,
     Member,
+    Viewer,
+}
+
+impl Role {
+    /// How a toast names someone with this role, as in "sam@example.com is now a viewer."
+    pub fn with_article(self) -> &'static str {
+        match self {
+            Self::Admin => "an admin",
+            Self::Member => "a member",
+            Self::Viewer => "a viewer",
+        }
+    }
 }
 
 #[model]
@@ -68,6 +80,8 @@ pub struct TeamPolicy;
 impl TeamPolicy {
     /// What a member sees when they try something only admins can do.
     pub const ADMINS_ONLY: &str = "Only admins can do that. Ask an admin on your team.";
+    /// What a viewer sees when they try to send webhooks anywhere.
+    pub const VIEWERS_ONLY_LOOK: &str = "Viewers can only look. Ask an admin to make you a member.";
 }
 
 #[policy]
@@ -78,6 +92,15 @@ impl TeamPolicy {
             Access::allow()
         } else {
             Access::deny(Self::ADMINS_ONLY)
+        }
+    }
+
+    /// Resending webhooks, and the CLI, which sends them on to an app on someone's laptop.
+    pub fn resend(user: &User) -> Access {
+        if user.role == Role::Viewer {
+            Access::deny(Self::VIEWERS_ONLY_LOOK)
+        } else {
+            Access::allow()
         }
     }
 }
@@ -98,6 +121,10 @@ impl UserFactory {
 
     pub fn member(self) -> Self {
         self.state(|user, _| user.role(Role::Member))
+    }
+
+    pub fn viewer(self) -> Self {
+        self.state(|user, _| user.role(Role::Viewer))
     }
 
     pub fn unverified(self) -> Self {

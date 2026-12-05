@@ -1,4 +1,5 @@
 import { Form, router, usePage } from '@inertiajs/react';
+import { useState } from 'react';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { Button, Card, Chip, CopyField, FieldError, PageHeader, Section } from '@/components/ui';
 import { timeAgo } from '@/lib/format';
@@ -22,10 +23,24 @@ interface Invite {
 
 const selectClass = 'control control-select';
 
+const roles: Record<Role, { label: string; description: string }> = {
+    admin: { label: 'Admin', description: 'Admins manage sources, alerts and the team.' },
+    member: { label: 'Member', description: 'Members see every webhook and can send them again.' },
+    viewer: { label: 'Viewer', description: "Viewers see every webhook but can't resend or change anything." },
+};
+
+function RoleOptions() {
+    return (Object.keys(roles) as Role[]).map((role) => (
+        <option key={role} value={role}>
+            {roles[role].label}
+        </option>
+    ));
+}
+
 function RoleBadge({ role }: { role: Role }) {
     return (
         <Chip tone={role === 'admin' ? 'amber' : 'neutral'} dot={false}>
-            {role === 'admin' ? 'Admin' : 'Member'}
+            {roles[role].label}
         </Chip>
     );
 }
@@ -33,6 +48,7 @@ function RoleBadge({ role }: { role: Role }) {
 export default function Index({ users, invites }: { users: Member[]; invites: Invite[] }) {
     const { invite_link, invite_email, reset_link, reset_email } = usePage().flash;
     const admin = usePage().props.auth.user?.role === 'admin';
+    const [inviteRole, setInviteRole] = useState<Role>('member');
 
     function changeRole(member: Member, role: Role) {
         router.patch(`/users/${member.id}`, { role }, { preserveScroll: true });
@@ -53,7 +69,9 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
             <div className="mt-8 divide-y divide-ink/10 *:py-8 *:first:pt-0 *:last:pb-0">
                 <Section
                     title="Members"
-                    description="Admins manage sources, alerts and the team. Members see every webhook and can send them again."
+                    description={Object.values(roles)
+                        .map((role) => role.description)
+                        .join(' ')}
                 >
                     <Card className="px-6 py-2">
                         <ul className="divide-y divide-ink/8">
@@ -71,8 +89,7 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                                                 aria-label={`Role for ${member.email}`}
                                                 className={selectClass}
                                             >
-                                                <option value="member">Member</option>
-                                                <option value="admin">Admin</option>
+                                                <RoleOptions />
                                             </select>
                                             <Button variant="secondary" onClick={() => resetPassword(member)}>
                                                 Reset password
@@ -178,17 +195,21 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                                             />
                                             <select
                                                 name="role"
-                                                defaultValue="member"
+                                                value={inviteRole}
+                                                onChange={(event) => setInviteRole(event.target.value as Role)}
                                                 aria-label="Role"
+                                                aria-describedby="invite-role-description"
                                                 className={selectClass}
                                             >
-                                                <option value="member">Member</option>
-                                                <option value="admin">Admin</option>
+                                                <RoleOptions />
                                             </select>
                                             <Button type="submit" disabled={processing}>
                                                 Invite
                                             </Button>
                                         </div>
+                                        <p id="invite-role-description" className="mt-2 text-[13px] text-ink-subtle">
+                                            {roles[inviteRole].description}
+                                        </p>
                                         {errors.email && (
                                             <FieldError id={'invite-email-error'}>{errors.email}</FieldError>
                                         )}

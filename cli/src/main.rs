@@ -137,6 +137,7 @@ impl Api {
             StatusCode::UNAUTHORIZED => Err(Failure::permanent(
                 "That token doesn't work. Create a new one on the CLI page.",
             )),
+            StatusCode::FORBIDDEN => Err(Failure::permanent(refusal(response))),
             StatusCode::NOT_FOUND => Err(Failure::permanent(format!(
                 "{url} wasn't found. Is UNMISSED_URL your Unmissed server, and does the source still exist?"
             ))),
@@ -155,6 +156,24 @@ impl Api {
 
         serde_json::from_str(&body).map_err(|error| format!("Unexpected answer from {}: {error}", self.server))
     }
+}
+
+/// The server's reason for turning the token's owner away, such as being a viewer.
+fn refusal(mut response: ureq::http::Response<ureq::Body>) -> String {
+    #[derive(Deserialize)]
+    struct Refusal {
+        message: String,
+    }
+
+    response
+        .body_mut()
+        .read_to_string()
+        .ok()
+        .and_then(|body| serde_json::from_str::<Refusal>(&body).ok())
+        .map_or_else(
+            || "Your Unmissed server turned this token away. Ask an admin to check your role.".to_owned(),
+            |refusal| refusal.message,
+        )
 }
 
 /// Why a request failed, and whether trying again could help.

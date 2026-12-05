@@ -12,7 +12,8 @@ pub mod replays;
 
 use crate::http::handlers::ingest;
 use crate::models::{
-    Connection, DedupeBy, DeliveryStatus, Destination, FilterOn, Secret, SignatureScheme, Source, TeamPolicy, User,
+    Connection, DedupeBy, DeliveryStatus, Destination, FilterOn, Role, Secret, SignatureScheme, Source, TeamPolicy,
+    User,
 };
 
 #[laravel::input(fills = Source)]
@@ -181,7 +182,7 @@ impl EventFilters {
 struct SourceSummary {
     #[serde(flatten)]
     source: Source,
-    receiving_url: String,
+    receiving_url: Option<String>,
     destinations: Vec<String>,
     webhooks_count: i64,
     last_received_at: Option<Timestamp>,
@@ -387,8 +388,17 @@ async fn source_stats() -> laravel::Result<Vec<SourceStats>> {
     Ok(stats)
 }
 
+/// Anyone with a receiving URL can send webhooks on to the app, so viewers don't get it.
+fn receiving_url(me: &User, source: &Source) -> laravel::Result<Option<String>> {
+    if me.role == Role::Viewer {
+        return Ok(None);
+    }
+
+    route!(ingest::store, source).map(Some)
+}
+
 #[laravel::auth::page(home)]
-pub async fn index() -> laravel::Result<Page> {
+pub async fn index(Authenticated(me): Authenticated<User>) -> laravel::Result<Page> {
     let sources = Source::query().order_by(Source::name).get().await?;
     let connections = Connection::query().order_by(Connection::destination_id).get().await?;
     let destinations = Destination::query().order_by(Destination::id).get().await?;
@@ -406,7 +416,7 @@ pub async fn index() -> laravel::Result<Page> {
             let down = destinations.clone().any(|destination| destination.alerted_at.is_some());
 
             Ok(SourceSummary {
-                receiving_url: route!(ingest::store, &source)?,
+                receiving_url: receiving_url(&me, &source)?,
                 destinations: destinations.map(|destination| destination.url.clone()).collect(),
                 webhooks_count: stats.map_or(0, |stats| stats.webhooks_count),
                 last_received_at: stats.and_then(|stats| stats.last_received_at),
@@ -521,7 +531,11 @@ async fn events(
     Ok(events)
 }
 
-pub async fn show(source: Source, Query(filters): Query<EventFilters>) -> laravel::Result<Page> {
+pub async fn show(
+    Authenticated(me): Authenticated<User>,
+    source: Source,
+    Query(filters): Query<EventFilters>,
+) -> laravel::Result<Page> {
     let before = filters.before.unwrap_or(i64::MAX);
     let mut events = events(source.id, &filters, before, EVENTS_PER_PAGE + 1, false).await?;
 
@@ -532,7 +546,7 @@ pub async fn show(source: Source, Query(filters): Query<EventFilters>) -> larave
         None
     };
 
-    let receiving_url = route!(ingest::store, &source)?;
+    let receiving_url = receiving_url(&me, &source)?;
     let destinations = connected_destinations(&source).await?;
     let paged = filters.before.is_some();
     let filtered = filters.any();

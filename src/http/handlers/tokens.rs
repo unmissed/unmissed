@@ -2,10 +2,10 @@ use laravel::inertia::{self, Page, props};
 use laravel::model::create;
 use laravel::prelude::*;
 
-use crate::models::{ApiToken, Source, User};
+use crate::models::{ApiToken, Source, TeamPolicy, User};
 
 #[laravel::input]
-#[validate(authenticated)]
+#[validate(authorize(TeamPolicy::resend))]
 pub struct TokenForm {
     #[validate(
         required.message("Enter a name."),
@@ -15,6 +15,8 @@ pub struct TokenForm {
 }
 
 pub async fn index(Authenticated(me): Authenticated<User>) -> laravel::Result<Page> {
+    me.authorize(TeamPolicy::resend, ()).await?;
+
     page(&me).await
 }
 

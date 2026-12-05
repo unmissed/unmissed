@@ -22,7 +22,7 @@ import mark from '../../../images/unmissed-mark-on-light.svg';
 
 interface Props {
     source: Source;
-    receiving_url: string;
+    receiving_url: string | null;
     destinations: ConnectedDestination[];
     events: EventRow[];
     older: number | null;
@@ -323,7 +323,9 @@ export default function Show({
 }: Props) {
     // A function, because usePoll keeps plain options from mount and filters change without remounting.
     usePoll(3000, () => ({ only: filtered ? ['events', 'older', 'matching'] : ['events', 'older'] }));
-    const admin = usePage().props.auth.user?.role === 'admin';
+    const role = usePage().props.auth.user?.role;
+    const admin = role === 'admin';
+    const viewer = role === 'viewer';
     const [q, setQ] = useState(filters.q ?? '');
     const [visits, setVisits] = useState(0);
     const [failed, setFailed] = useState(false);
@@ -352,9 +354,15 @@ export default function Show({
             <Card className="mt-6 grid gap-x-8 gap-y-5 p-5 md:grid-cols-2">
                 <div className="min-w-0">
                     <div className={labelClass}>Receiving URL</div>
-                    <div className="mt-2">
-                        <CopyField value={receiving_url} label="Copy receiving URL" />
-                    </div>
+                    {receiving_url ? (
+                        <div className="mt-2">
+                            <CopyField value={receiving_url} label="Copy receiving URL" />
+                        </div>
+                    ) : (
+                        <p className="mt-2 text-sm text-ink-muted">
+                            Hidden from viewers, since anyone with it can send webhooks.
+                        </p>
+                    )}
                 </div>
                 <div className="min-w-0">
                     <div className={labelClass}>Forwards to</div>
@@ -442,7 +450,10 @@ export default function Show({
                                 </Link>
                             )}
                             <Deferred data="matching" fallback={<span aria-hidden className="w-0" />}>
-                                {matching && destinations.length > 0 && (admin || filters.status !== 'rejected') ? (
+                                {matching &&
+                                destinations.length > 0 &&
+                                !viewer &&
+                                (admin || filters.status !== 'rejected') ? (
                                     <span className="sm:ml-auto">
                                         <ResendMatching
                                             source={source}
@@ -490,17 +501,25 @@ export default function Show({
                                     <img src={mark} alt="" className="relative h-12 w-auto" />
                                 </div>
                                 <h3 className="mt-5 font-bold text-ink">Watching for the first webhook</h3>
-                                <p className="mx-auto mt-2 max-w-md text-sm text-pretty text-ink-muted">
-                                    Paste the receiving URL into your provider, or send a test. It shows up here by
-                                    itself.
-                                </p>
-                                <div className="mx-auto mt-5 max-w-xl">
-                                    <CodeBlock
-                                        label="Copy test command"
-                                        note="Terminal"
-                                        code={`curl -X POST ${receiving_url} \\\n  -H 'content-type: application/json' \\\n  -d '{"hello":"world"}'`}
-                                    />
-                                </div>
+                                {receiving_url ? (
+                                    <>
+                                        <p className="mx-auto mt-2 max-w-md text-sm text-pretty text-ink-muted">
+                                            Paste the receiving URL into your provider, or send a test. It shows up here
+                                            by itself.
+                                        </p>
+                                        <div className="mx-auto mt-5 max-w-xl">
+                                            <CodeBlock
+                                                label="Copy test command"
+                                                note="Terminal"
+                                                code={`curl -X POST ${receiving_url} \\\n  -H 'content-type: application/json' \\\n  -d '{"hello":"world"}'`}
+                                            />
+                                        </div>
+                                    </>
+                                ) : (
+                                    <p className="mx-auto mt-2 max-w-md text-sm text-pretty text-ink-muted">
+                                        It shows up here by itself.
+                                    </p>
+                                )}
                             </>
                         )}
                     </Card>

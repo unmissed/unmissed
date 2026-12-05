@@ -7,7 +7,7 @@ use laravel::task;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use crate::models::{ApiToken, Source, Webhook};
+use crate::models::{ApiToken, Role, Source, TeamPolicy, User, Webhook};
 
 // Bodies can be up to 25 MB each, so a catch-up never holds more than a few in memory...
 const BATCH: u64 = 10;
@@ -209,8 +209,28 @@ impl Cursor {
     }
 }
 
+/// Whether the stream's token still works, for someone who may still listen.
+async fn still_listening(token_hash: &str) -> laravel::Result<bool> {
+    let Some(token) = ApiToken::first_where(ApiToken::token_hash.eq(token_hash)).await? else {
+        return Ok(false);
+    };
+
+    User::query()
+        .filter(User::id.eq(token.user_id))
+        .filter(User::role.ne(Role::Viewer))
+        .exists()
+        .await
+}
+
 /// Streams webhooks to the `unmissed listen` CLI as they arrive.
-pub async fn show(source: Source, Query(from): Query<StreamFrom>, request: Request) -> laravel::Result<EventStream> {
+pub async fn show(
+    Authenticated(me): Authenticated<User>,
+    source: Source,
+    Query(from): Query<StreamFrom>,
+    request: Request,
+) -> laravel::Result<EventStream> {
+    me.authorize(TeamPolicy::resend, ()).await?;
+
     let source_id = source.id;
     let token_hash = request.bearer_token().map(ApiToken::hash).unwrap_or_default();
     let mut cursor = match from.after {
@@ -239,14 +259,10 @@ pub async fn show(source: Source, Query(from): Query<StreamFrom>, request: Reque
             if !more {
                 idle += 1;
 
-                // A revoked token stops getting webhooks, and a ping notices a client that left,
-                // so a quiet source isn't polled for nobody...
+                // A revoked token, or one whose owner is now a viewer, stops getting webhooks, and a
+                // ping notices a client that left, so a quiet source isn't polled for nobody...
                 if idle % CHECK_EVERY == 0 {
-                    if !ApiToken::query()
-                        .filter(ApiToken::token_hash.eq(&token_hash))
-                        .exists()
-                        .await?
-                    {
+                    if !still_listening(&token_hash).await? {
                         return Ok(());
                     }
                     sender.send(Event::new("ping", "")).await?;

@@ -46,7 +46,9 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
         return !deliveries.slice(index + 1).some((other) => other.destination_id === delivery.destination_id);
     }
 
-    const admin = usePage().props.auth.user?.role === 'admin';
+    const role = usePage().props.auth.user?.role;
+    const admin = role === 'admin';
+    const viewer = role === 'viewer';
     const pretty = body && webhook.content_type?.includes('json') ? prettyBody(body, webhook.content_type) : null;
 
     usePoll(3000, { only: ['deliveries'] });
@@ -77,7 +79,7 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                     </span>
                 }
             >
-                {webhook.rejection && !admin ? (
+                {viewer ? null : webhook.rejection && !admin ? (
                     <p className="text-sm text-ink-muted">Ask an admin to forward it.</p>
                 ) : destinations.length === 0 ? (
                     deliveries.length === 0 && (
@@ -120,7 +122,9 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                                 <div className="font-semibold text-red-700">Rejected: {webhook.rejection}</div>
                                 {!latest && (
                                     <p className="mt-1 text-ink-muted">
-                                        It wasn't sent to your app. If you trust it, forward it anyway.
+                                        {viewer
+                                            ? "It wasn't sent to your app."
+                                            : "It wasn't sent to your app. If you trust it, forward it anyway."}
                                     </p>
                                 )}
                             </Card>
@@ -155,20 +159,22 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                                             : "Not sent here: it doesn't match this destination's filter."}
                                     </div>
                                 </div>
-                                <Form action={`/webhooks/${webhook.id}/resends`} method="post">
-                                    {({ processing }) => (
-                                        <>
-                                            <input type="hidden" name="destination_id" value={destination.id} />
-                                            <button
-                                                type="submit"
-                                                disabled={processing}
-                                                className={cn(linkClass, 'text-xs disabled:opacity-60')}
-                                            >
-                                                {destination.matches ? 'Send' : 'Send anyway'}
-                                            </button>
-                                        </>
-                                    )}
-                                </Form>
+                                {!viewer && (
+                                    <Form action={`/webhooks/${webhook.id}/resends`} method="post">
+                                        {({ processing }) => (
+                                            <>
+                                                <input type="hidden" name="destination_id" value={destination.id} />
+                                                <button
+                                                    type="submit"
+                                                    disabled={processing}
+                                                    className={cn(linkClass, 'text-xs disabled:opacity-60')}
+                                                >
+                                                    {destination.matches ? 'Send' : 'Send anyway'}
+                                                </button>
+                                            </>
+                                        )}
+                                    </Form>
+                                )}
                             </Card>
                         ))}
                         {deliveries.map((delivery, index) => (
@@ -196,7 +202,8 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                                         </div>
                                     </div>
                                     <div className="flex shrink-0 items-center gap-2">
-                                        {multiple &&
+                                        {!viewer &&
+                                            multiple &&
                                             latestPerDestination.includes(delivery) &&
                                             destinations.some(
                                                 (destination) => destination.id === delivery.destination_id,

@@ -20,7 +20,7 @@ pub struct InviteForm {
         max_length(255).message("Keep this under :max characters.")
     )]
     pub email: String,
-    #[validate(invalid = "Choose admin or member.")]
+    #[validate(invalid = "Choose admin, member or viewer.")]
     pub role: Option<Role>,
 }
 

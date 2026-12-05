@@ -47,7 +47,7 @@ function rank(source: SourceSummary) {
 
 function SourceCard({ source }: { source: SourceSummary }) {
     const health = source.health ? describe(source.health) : null;
-    const { state, copy } = useCopy(source.receiving_url);
+    const { state, copy } = useCopy(source.receiving_url ?? '');
 
     return (
         <li className="min-w-0">
@@ -112,15 +112,17 @@ function SourceCard({ source }: { source: SourceSummary }) {
                     </div>
                 </div>
                 <div className="mt-3.5 flex items-center justify-between gap-3 border-t border-ink/8 pt-2.5 -mb-2">
-                    <CopyButton
-                        value={source.receiving_url}
-                        label={`Copy receiving URL for ${source.name}`}
-                        idle="Copy receiving URL"
-                        state={state}
-                        onCopy={copy}
-                        className="relative z-10 -ml-2 min-h-8 min-w-0 rounded-md px-2 text-[13px] text-ink-muted! hover:bg-paper hover:text-ink! pointer-coarse:min-h-11"
-                    />
-                    <span className="flex items-center gap-1 text-[13px] font-semibold text-ink-muted transition-colors duration-150 group-hover:text-kingfisher-deep">
+                    {source.receiving_url && (
+                        <CopyButton
+                            value={source.receiving_url}
+                            label={`Copy receiving URL for ${source.name}`}
+                            idle="Copy receiving URL"
+                            state={state}
+                            onCopy={copy}
+                            className="relative z-10 -ml-2 min-h-8 min-w-0 rounded-md px-2 text-[13px] text-ink-muted! hover:bg-paper hover:text-ink! pointer-coarse:min-h-11"
+                        />
+                    )}
+                    <span className="ml-auto flex items-center gap-1 text-[13px] font-semibold text-ink-muted transition-colors duration-150 group-hover:text-kingfisher-deep">
                         View webhooks
                         <CaretRightIcon
                             weight="bold"

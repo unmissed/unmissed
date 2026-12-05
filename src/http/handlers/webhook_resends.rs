@@ -7,7 +7,7 @@ use crate::http::handlers::webhooks;
 use crate::models::{Delivery, Source, TeamPolicy, User, Webhook};
 
 #[laravel::input]
-#[validate(authenticated)]
+#[validate(authorize(TeamPolicy::resend))]
 pub struct ResendForm {
     pub destination_id: Option<i64>,
 }
