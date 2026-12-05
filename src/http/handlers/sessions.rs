@@ -5,6 +5,7 @@ use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
 use laravel::validation::{ValidRequest, invalid};
 
+use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
 use crate::http::handlers::{setup, sources};
 use crate::models::{AuditAction, User};
@@ -46,7 +47,7 @@ pub async fn store(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Res
 
     rate_limit::clear(&key).await?;
     auth.login(&user).remember(login.remember).await?;
-    audit::record(Some(&user), Entry::new(AuditAction::SignedIn)).await?;
+    audit::record(Some(&Actor::session(user.clone())), Entry::new(AuditAction::SignedIn)).await?;
 
     Ok(Redirect::intended(sources::index, ()))
 }

@@ -1,20 +1,19 @@
 //! The audit log: who changed what, and who resent which webhooks. Every entry goes through
 //! [`record`], so the log stays one table written from one place.
 
-use laravel::context;
 use laravel::db::{self, Json};
 use laravel::model::create;
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
+use crate::actions::actor::Actor;
 use crate::actions::links;
 use crate::actions::retention::Pruned;
 use crate::models::{
     AuditAction, AuditEntry, AuditVia, Change, Connection, DedupeBy, Destination, FilterOn, RatePer, Role, Secret,
-    SignatureScheme, Source, User,
+    SignatureScheme, Source,
 };
 
-const VIA: &str = "audit.via";
 const PRUNE_BATCH: i64 = 1000;
 
 /// What happened, and to what. The person who did it is passed to [`record`].
@@ -43,6 +42,12 @@ impl Entry {
         self
     }
 
+    /// What it was done to, when that's no one thing with an id, like "every source".
+    pub fn named(mut self, name: impl Into<String>) -> Self {
+        self.subject_name = Some(name.into());
+        self
+    }
+
     pub fn changes(mut self, changes: Vec<Change>) -> Self {
         self.changes = changes;
         self
@@ -54,23 +59,19 @@ impl Entry {
     }
 }
 
-/// Adds an entry to the audit log. `actor` is `None` for a command run on the server. A request
-/// signed in some other way than the app's session, like a CLI token, says so with [`acting_via`],
-/// so a change through the API reads like one in the app, naming how it came in. Call it in the
-/// same transaction as the change, so neither is saved without the other.
-pub async fn record(actor: Option<&User>, entry: Entry) -> laravel::Result<()> {
+/// Adds an entry to the audit log. `actor` is `None` for a command run on the server. The actor
+/// says how the person came in, like a CLI token, so a change through the API reads like one in
+/// the app, naming how it came in. Call it in the same transaction as the change, so neither is
+/// saved without the other.
+pub async fn record(actor: Option<&Actor>, entry: Entry) -> laravel::Result<()> {
     let (via, via_id, via_name) = match actor {
         None => (AuditVia::Console, None, None),
-        Some(_) => context::get_hidden::<(AuditVia, Option<i64>, Option<String>)>(VIA).unwrap_or((
-            AuditVia::Session,
-            None,
-            None,
-        )),
+        Some(actor) => actor.via.audit(),
     };
 
     create!(AuditEntry {
-        actor_id: actor.map(|user| user.id),
-        actor_email: actor.map(|user| user.email.clone()),
+        actor_id: actor.map(|actor| actor.user.id),
+        actor_email: actor.map(|actor| actor.user.email.clone()),
         via: via,
         via_id: via_id,
         via_name: via_name,
@@ -83,12 +84,6 @@ pub async fn record(actor: Option<&User>, entry: Entry) -> laravel::Result<()> {
     .await?;
 
     Ok(())
-}
-
-/// Called once a request is signed in with something other than the app's session, with that
-/// credential's id and its name as people know it.
-pub fn acting_via(via: AuditVia, id: Option<i64>, name: &str) {
-    context::add_hidden(VIA, (via, id, name));
 }
 
 /// A role as the log keeps it, by the name it's stored under, so a new role needs nothing here.

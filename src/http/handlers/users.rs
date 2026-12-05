@@ -1,4 +1,3 @@
-use laravel::auth::Authenticated;
 use laravel::db;
 use laravel::inertia;
 use laravel::model::update;
@@ -7,6 +6,7 @@ use serde_json::json;
 
 pub mod password_resets;
 
+use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
 use crate::http::handlers::team;
 use crate::models::{AuditAction, Change, Role, TeamPolicy, User};
@@ -46,11 +46,7 @@ fn refused(refusal: Refusal) -> laravel::Result<Redirect> {
     Ok(redirect!(team::index))
 }
 
-pub async fn update(
-    Authenticated(me): Authenticated<User>,
-    user: User,
-    Valid(form): Valid<RoleForm>,
-) -> laravel::Result<Redirect> {
+pub async fn update(me: Actor, user: User, Valid(form): Valid<RoleForm>) -> laravel::Result<Redirect> {
     if user.id == me.id {
         inertia::flash("toast", "You can't change your own role. Ask another admin to do it.")?;
         return Ok(redirect!(team::index));
@@ -104,7 +100,7 @@ struct Revoked {
     name: String,
 }
 
-async fn revoke_tokens(me: &User, user: &User) -> laravel::Result<()> {
+async fn revoke_tokens(me: &Actor, user: &User) -> laravel::Result<()> {
     // The rows deleted, so a token revoked meanwhile isn't logged twice.
     let tokens = db::query!("DELETE FROM api_tokens WHERE user_id = {user.id} RETURNING id, name")
         .select_as::<Revoked>()
@@ -123,7 +119,7 @@ async fn revoke_tokens(me: &User, user: &User) -> laravel::Result<()> {
     Ok(())
 }
 
-pub async fn destroy(Authenticated(me): Authenticated<User>, user: User) -> laravel::Result<Redirect> {
+pub async fn destroy(me: Actor, user: User) -> laravel::Result<Redirect> {
     me.authorize(TeamPolicy::manage, ()).await?;
 
     if user.id == me.id {

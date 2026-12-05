@@ -85,8 +85,10 @@ function ResendMatching({
         <ConfirmDialog
             title={`Resend ${upTo}${webhooks}?`}
             description={`${capped ? `Only the newest ${count.toLocaleString()} matching webhooks are checked. ` : ''}${
-                count === 1 ? 'It goes' : 'Each one goes'
-            } to the destinations it was sent to before or, if it was never sent, to those whose filters it matches. Filters: ${applied.join(', ')}.`}
+                count === 1
+                    ? 'It goes to the destinations that didn’t get it, or to all of them again if every one did. If it was never sent, it goes'
+                    : 'Each one goes to the destinations that didn’t get it, or to all of them again if every one did. One that was never sent goes'
+            } to those whose filters it matches. Filters: ${applied.join(', ')}.`}
             action={`Resend ${upTo}${webhooks}`}
             disabled={disabled}
             onConfirm={(visit) =>

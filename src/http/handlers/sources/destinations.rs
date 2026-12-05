@@ -6,10 +6,11 @@ use laravel::validation::invalid;
 
 use serde_json::json;
 
+use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
 use crate::actions::{deliveries, filters};
 use crate::http::handlers::sources;
-use crate::models::{AuditAction, Connection, Destination, FilterOn, RatePer, Source, TeamPolicy, User};
+use crate::models::{AuditAction, Connection, Destination, FilterOn, RatePer, Source, TeamPolicy};
 
 #[laravel::input(fills = Destination)]
 #[validate(authorize(TeamPolicy::manage))]
@@ -115,11 +116,7 @@ fn per(limit: Option<i32>, per: Option<RatePer>) -> Option<RatePer> {
     limit.map(|_| per.unwrap_or(RatePer::Second))
 }
 
-pub async fn store(
-    Authenticated(me): Authenticated<User>,
-    source: Source,
-    Valid(form): Valid<DestinationForm>,
-) -> laravel::Result<Redirect> {
+pub async fn store(me: Actor, source: Source, Valid(form): Valid<DestinationForm>) -> laravel::Result<Redirect> {
     let (form, filter) = form.normalized()?;
 
     db::transaction(async |_| {
@@ -152,7 +149,7 @@ pub async fn store(
 /// Saves the destination's own settings, which apply to every source sending there, and this
 /// source's filter.
 pub async fn update(
-    Authenticated(me): Authenticated<User>,
+    me: Actor,
     source: Source,
     destination: Destination,
     Valid(form): Valid<DestinationForm>,
@@ -208,11 +205,7 @@ pub async fn update(
 
 /// Stops this source's webhooks going to the destination. The destination stays, with its history,
 /// even when no source sends there any more, so it can be connected again.
-pub async fn destroy(
-    Authenticated(me): Authenticated<User>,
-    source: Source,
-    destination: Destination,
-) -> laravel::Result<Redirect> {
+pub async fn destroy(me: Actor, source: Source, destination: Destination) -> laravel::Result<Redirect> {
     me.authorize(TeamPolicy::manage, ()).await?;
 
     db::transaction(async |_| {

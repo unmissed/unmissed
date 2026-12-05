@@ -1,0 +1,638 @@
+use app::actions::{deliveries, webhooks};
+use app::models::{
+    ApiToken, AuditAction, AuditEntry, AuditVia, Delivery, DeliveryStatus, Destination, SignatureScheme, Source, User,
+    Webhook,
+};
+use laravel::http::client;
+use laravel::model::{create, update};
+use laravel::testing::prelude::*;
+use serde_json::json;
+
+async fn token_for(user: &User) -> laravel::Result<String> {
+    let token = ApiToken::new_token();
+    create!(ApiToken {
+        user_id: user.id,
+        name: "My laptop",
+        token_hash: ApiToken::hash(&token),
+    })
+    .await?;
+
+    Ok(token)
+}
+
+/// A source sending to `app.test`, which fails, and `other.test`, which works.
+async fn two_destinations() -> laravel::Result<(Source, Destination, Destination)> {
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks?key=abc")
+        .create()
+        .await?;
+    let failing = source.destinations().await?.remove(0);
+    let working = source.add_destination("https://other.test/hooks").await?;
+
+    Ok((source, failing, working))
+}
+
+async fn receive(source: &Source, body: &[u8]) -> laravel::Result<Webhook> {
+    webhooks::receive(
+        source,
+        "POST",
+        vec![
+            ("content-type".to_owned(), "application/json".to_owned()),
+            ("authorization".to_owned(), "Bearer sk_live_123".to_owned()),
+            ("stripe-signature".to_owned(), "t=1,v1=abc".to_owned()),
+        ],
+        body.to_vec(),
+    )
+    .await
+}
+
+fn fake_apps() -> client::HttpFake {
+    client::fake()
+        .with(
+            "app.test/*",
+            client::response().status(500).body("Undefined index: customer"),
+        )
+        .with("other.test/*", 200)
+}
+
+#[laravel::test]
+async fn the_api_moved_to_v1_and_the_cli_paths_still_work(app: Application) -> laravel::Result<()> {
+    let user = User::factory().member().create().await?;
+    let token = token_for(&user).await?;
+    Source::factory().create().await?;
+
+    app.get("/api/v1/sources")
+        .token(&token)
+        .await
+        .assert_ok()
+        .assert_json_count(1);
+    app.get("/api/sources")
+        .token(&token)
+        .await
+        .assert_ok()
+        .assert_json_count(1);
+    app.get("/api/v1/webhooks").await.assert_status(401);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn webhooks_are_listed_across_sources_without_bodies(app: Application) -> laravel::Result<()> {
+    let _http = fake_apps();
+    let user = User::factory().member().create().await?;
+    let token = token_for(&user).await?;
+    let (stripe, failing, _) = two_destinations().await?;
+    let github = Source::factory()
+        .forwarding_to("https://other.test/github")
+        .create()
+        .await?;
+    let failed = receive(&stripe, br#"{"type":"invoice.paid"}"#).await?;
+    receive(&github, br#"{"action":"opened"}"#).await?;
+    deliveries::work(10, 1).await?;
+
+    app.get("/api/v1/webhooks")
+        .token(&token)
+        .await
+        .assert_ok()
+        .assert_json_count_at("webhooks", 2)
+        .assert_json_path("webhooks.0.source.name", github.name.as_str())
+        .assert_json_path("webhooks.1.status", "retrying")
+        .assert_json_path("webhooks.1.last_status_code", 500)
+        .assert_json_missing_path("webhooks.0.body")
+        .assert_json_missing_path("webhooks.0.headers")
+        .assert_json_path("next_before", serde_json::Value::Null);
+
+    // A source by name, a destination by id, and a status narrow it down...
+    app.get(format!(
+        "/api/v1/webhooks?source={}&destination={}&status=retrying",
+        stripe.name.to_lowercase().replace(' ', "%20"),
+        failing.id
+    ))
+    .token(&token)
+    .await
+    .assert_ok()
+    .assert_json_count_at("webhooks", 1)
+    .assert_json_path("webhooks.0.id", failed.id);
+
+    app.get("/api/v1/webhooks?limit=1")
+        .token(&token)
+        .await
+        .assert_json_count_at("webhooks", 1)
+        .assert_json_path_where("next_before", |before: i64| before > failed.id);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn webhooks_are_found_between_exact_times(app: Application) -> laravel::Result<()> {
+    let user = User::factory().member().create().await?;
+    let token = token_for(&user).await?;
+    let source = Source::factory().create().await?;
+    let start = laravel::now().timestamp();
+    receive(&source, b"early").await?;
+    app.travel(2.hours());
+    let late = receive(&source, b"late").await?;
+    let middle = start.plus(1.hours());
+
+    app.get(format!("/api/v1/webhooks?since={middle}"))
+        .token(&token)
+        .await
+        .assert_json_count_at("webhooks", 1)
+        .assert_json_path("webhooks.0.id", late.id);
+    app.get(format!("/api/v1/webhooks?until={middle}"))
+        .token(&token)
+        .await
+        .assert_json_count_at("webhooks", 1);
+    app.get("/api/v1/webhooks?since=90m")
+        .token(&token)
+        .await
+        .assert_json_count_at("webhooks", 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_filter_that_doesnt_parse_is_an_error_not_ignored(app: Application) -> laravel::Result<()> {
+    let user = User::factory().member().create().await?;
+    let token = token_for(&user).await?;
+
+    app.get("/api/v1/webhooks?status=broken")
+        .token(&token)
+        .await
+        .assert_status(422)
+        .assert_json_path(
+            "errors.status.0",
+            "Use failed, retrying, pending, delivered, rejected, duplicate or skipped.",
+        );
+    app.get("/api/v1/webhooks?since=yesterday")
+        .token(&token)
+        .await
+        .assert_status(422)
+        .assert_json_path_where("errors.since.0", |message: String| message.contains("1h"));
+    app.get("/api/v1/webhooks?source=Nope")
+        .token(&token)
+        .await
+        .assert_status(422)
+        .assert_json_path("errors.source.0", "There's no source with that name or id.");
+    app.get("/api/v1/webhooks?since=2026-12-05T10:00:00Z&until=2026-12-05T09:00:00Z")
+        .token(&token)
+        .await
+        .assert_status(422)
+        .assert_json_path("errors.until.0", "Make until later than since.");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_webhook_shows_a_short_body_and_hides_credentials(app: Application) -> laravel::Result<()> {
+    let _http = fake_apps();
+    let user = User::factory().member().create().await?;
+    let token = token_for(&user).await?;
+    let (source, failing, _) = two_destinations().await?;
+    let long = "x".repeat(10_000);
+    let webhook = receive(&source, long.as_bytes()).await?;
+    deliveries::work(10, 1).await?;
+
+    let response = app.get(format!("/api/v1/webhooks/{}", webhook.id)).token(&token).await;
+    response
+        .assert_ok()
+        .assert_json_path("source.name", source.name.as_str())
+        .assert_json_path("body.encoding", "text")
+        .assert_json_path("body.size", 10_000)
+        .assert_json_path("body.truncated", true)
+        .assert_json_path(
+            "headers",
+            json!([
+                ["content-type", "application/json"],
+                ["authorization", "hidden"],
+                ["stripe-signature", "hidden"],
+            ]),
+        )
+        .assert_json_fragment(json!({
+            "id": failing.id,
+            "url": "https://app.test/webhooks?…",
+            "matches": true,
+        }))
+        .assert_json_fragment(json!({
+            "status_code": 500,
+            "response_body": "Undefined index: customer",
+        }))
+        .assert_json_missing_path("signing_secret")
+        .assert_json_missing_path("source.signing_secret");
+    assert_eq!(response.json()["body"]["content"].as_str().map(str::len), Some(4096));
+
+    app.get(format!("/api/v1/webhooks/{}?body=full", webhook.id))
+        .token(&token)
+        .await
+        .assert_json_path("body.truncated", false)
+        .assert_json_path("body.content", long.as_str());
+
+    let binary = receive(&source, &[0xff, 0x00, 0xfe]).await?;
+    app.get(format!("/api/v1/webhooks/{}", binary.id))
+        .token(&token)
+        .await
+        .assert_json_path("body.encoding", "base64")
+        .assert_json_path("body.content", "/wD+");
+
+    app.get("/api/v1/webhooks/999999")
+        .token(&token)
+        .await
+        .assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn failures_are_grouped_by_destination_and_response(app: Application) -> laravel::Result<()> {
+    let _http = fake_apps();
+    let user = User::factory().member().create().await?;
+    let token = token_for(&user).await?;
+    let (source, failing, _) = two_destinations().await?;
+    let mut newest = None;
+    for _ in 0..3 {
+        newest = Some(receive(&source, b"{}").await?);
+    }
+    deliveries::work(10, 1).await?;
+
+    app.get("/api/v1/failures?since=1h")
+        .token(&token)
+        .await
+        .assert_ok()
+        .assert_json_count_at("failures", 1)
+        .assert_json(json!({
+            "failures": [{
+                "destination_id": failing.id,
+                "url": "https://app.test/webhooks?…",
+                "status_code": 500,
+                "error": null,
+                "count": 3,
+                "retrying": 3,
+                "gave_up": 0,
+                "sample_webhook_id": newest.map(|webhook| webhook.id),
+                "sample_response": "Undefined index: customer",
+            }],
+        }));
+
+    app.travel(2.hours());
+    app.get("/api/v1/failures?since=1h")
+        .token(&token)
+        .await
+        .assert_json_count_at("failures", 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn resending_a_webhook_goes_only_where_it_failed(app: Application) -> laravel::Result<()> {
+    let _http = fake_apps();
+    let user = User::factory().member().create().await?;
+    let token = token_for(&user).await?;
+    let (source, failing, working) = two_destinations().await?;
+    let webhook = receive(&source, b"{}").await?;
+    deliveries::work(10, 1).await?;
+
+    app.post(format!("/api/v1/webhooks/{}/resends", webhook.id))
+        .token(&token)
+        .await
+        .assert_status(202)
+        .assert_json(json!({ "destination_ids": [failing.id], "message": "Resend queued." }));
+    assert_eq!(
+        Delivery::query()
+            .filter(Delivery::destination_id.eq(working.id))
+            .count()
+            .await?,
+        1,
+        "the app that got it doesn't get it again"
+    );
+
+    // Once every destination has it, a resend goes to all of them again.
+    for mut delivery in Delivery::query().get().await? {
+        update!(delivery {
+            status: DeliveryStatus::Delivered
+        })
+        .await?;
+    }
+    app.post(format!("/api/v1/webhooks/{}/resends", webhook.id))
+        .token(&token)
+        .await
+        .assert_status(202)
+        .assert_json_path("destination_ids", json!([failing.id, working.id]));
+
+    app.post(format!(
+        "/api/v1/webhooks/{}/resends?destination={}",
+        webhook.id, working.id
+    ))
+    .token(&token)
+    .await
+    .assert_status(202)
+    .assert_json_path("destination_ids", json!([working.id]));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_webhook_with_nowhere_to_go_says_so(app: Application) -> laravel::Result<()> {
+    let user = User::factory().member().create().await?;
+    let token = token_for(&user).await?;
+    let source = Source::factory().create().await?;
+    let webhook = receive(&source, b"{}").await?;
+
+    app.post(format!("/api/v1/webhooks/{}/resends", webhook.id))
+        .token(&token)
+        .await
+        .assert_status(422)
+        .assert_json_path_where("message", |message: String| message.starts_with("Nothing to resend"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_bulk_resend_through_the_api_needs_a_status(app: Application) -> laravel::Result<()> {
+    let user = User::factory().member().create().await?;
+    let token = token_for(&user).await?;
+
+    app.post("/api/v1/resends?since=1h")
+        .token(&token)
+        .await
+        .assert_status(422)
+        .assert_json_path(
+            "errors.status.0",
+            "Choose a status, like failed, before resending webhooks.",
+        );
+    for (query, field, error) in [
+        ("dry_run=maybe", "dry_run", "Use true or false."),
+        ("dry_run=", "dry_run", "Use true or false."),
+        ("dry_run[]=true", "dry_run", "Send dry_run once."),
+        ("dry_run=false&dry_run=true", "dry_run", "Send dry_run once."),
+        (
+            "destination=",
+            "destination",
+            "Use a destination's id, or leave destination out.",
+        ),
+        (
+            "before=",
+            "before",
+            "Use a capped resend's next_before, or leave before out.",
+        ),
+    ] {
+        app.post(format!("/api/v1/resends?status=failed&{query}"))
+            .token(&token)
+            .await
+            .assert_status(422)
+            .assert_json_path(&format!("errors.{field}.0"), error);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_dry_run_counts_without_sending(app: Application) -> laravel::Result<()> {
+    let _http = fake_apps();
+    let user = User::factory().member().create().await?;
+    let token = token_for(&user).await?;
+    let (source, failing, working) = two_destinations().await?;
+    receive(&source, b"a").await?;
+    receive(&source, b"b").await?;
+    deliveries::work(10, 1).await?;
+
+    app.post("/api/v1/resends?status=retrying&since=1h&dry_run=true")
+        .token(&token)
+        .await
+        .assert_ok()
+        .assert_json(json!({
+            "dry_run": true,
+            "matched": 2,
+            "resent": 0,
+            "capped": false,
+            "limit": 1000,
+            "next_before": null,
+            "message": "2 webhooks match. A resend sends each to the destinations that didn't get it.",
+        }));
+    app.assert_database_count("deliveries", 4).await;
+    app.assert_database_count("audit_entries", 0).await;
+
+    app.post("/api/v1/resends?status=retrying&since=1h")
+        .token(&token)
+        .await
+        .assert_status(202)
+        .assert_json_path("resent", 2)
+        .assert_json_path("message", "Matched 2 webhooks, resent 2.");
+    // The two still retrying are sent now; the destination that has them gets nothing new.
+    app.assert_database_count("deliveries", 4).await;
+    assert_eq!(
+        Delivery::query()
+            .filter(Delivery::destination_id.eq(failing.id))
+            .filter(Delivery::next_attempt_at.le(laravel::now().timestamp()))
+            .count()
+            .await?,
+        2
+    );
+    assert_eq!(
+        Delivery::query()
+            .filter(Delivery::destination_id.eq(working.id))
+            .filter(Delivery::status.eq(DeliveryStatus::Delivered))
+            .count()
+            .await?,
+        2
+    );
+
+    let entry = AuditEntry::query()
+        .order_by(AuditEntry::id.desc())
+        .first_or_fail()
+        .await?;
+    assert_eq!(entry.action, AuditAction::WebhooksResent);
+    assert_eq!(entry.actor_id, Some(user.id));
+    assert_eq!(
+        (entry.via, entry.via_name.as_deref()),
+        (AuditVia::ApiToken, Some("My laptop"))
+    );
+    assert_eq!(
+        entry.sentence(),
+        format!("{}, via My laptop, resent 2 webhooks from every source.", user.email)
+    );
+    assert_eq!(entry.lines(), ["Matching status retrying, received in the last hour."]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_bulk_resend_to_one_destination_goes_only_there(app: Application) -> laravel::Result<()> {
+    let _http = fake_apps();
+    let user = User::factory().member().create().await?;
+    let token = token_for(&user).await?;
+    let (source, failing, working) = two_destinations().await?;
+    receive(&source, b"{}").await?;
+    deliveries::work(10, 1).await?;
+    let url = format!("/api/v1/resends?destination={}&status=delivered&since=1h", working.id);
+
+    app.post(format!("{url}&dry_run=true"))
+        .token(&token)
+        .await
+        .assert_json_path("message", "1 webhook matches. A resend sends it to this destination.");
+    app.post(url)
+        .token(&token)
+        .await
+        .assert_status(202)
+        .assert_json_path("resent", 1);
+
+    let sent = |destination: &Destination| {
+        Delivery::query()
+            .filter(Delivery::destination_id.eq(destination.id))
+            .count()
+    };
+    assert_eq!(sent(&working).await?, 2, "the picked destination gets it again");
+    assert_eq!(sent(&failing).await?, 1, "the other is left alone");
+
+    // Once the source stops sending there, there's nothing to resend to it.
+    let working_id = working.id;
+    laravel::db::query!("DELETE FROM connections WHERE destination_id = {working_id}")
+        .statement()
+        .await?;
+    app.post(format!(
+        "/api/v1/resends?destination={working_id}&status=pending&since=1h&dry_run=true"
+    ))
+    .token(&token)
+    .await
+    .assert_json_path("matched", 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_sources_own_signature_header_is_hidden(app: Application) -> laravel::Result<()> {
+    let user = User::factory().member().create().await?;
+    let token = token_for(&user).await?;
+    let mut source = Source::factory().create().await?;
+    update!(source {
+        signature_scheme: Some(SignatureScheme::Hmac),
+        signature_header: Some("X-Verify".to_owned()),
+    })
+    .await?;
+    let webhook = webhooks::receive(
+        &source,
+        "POST",
+        vec![("x-verify".to_owned(), "abc123".to_owned())],
+        b"{}".to_vec(),
+    )
+    .await?;
+
+    app.get(format!("/api/v1/webhooks/{}", webhook.id))
+        .token(&token)
+        .await
+        .assert_json_path("headers", json!([["x-verify", "hidden"]]));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_capped_bulk_resend_says_how_many_matched(app: Application) -> laravel::Result<()> {
+    let user = User::factory().member().create().await?;
+    let token = token_for(&user).await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    let source_id = source.id;
+    let now = laravel::now().timestamp();
+    laravel::db::query!(
+        "INSERT INTO webhooks (source_id, method, headers, body, size, created_at, updated_at)
+         SELECT {source_id}, 'POST', '[]'::jsonb, ''::bytea, 0, {now}, {now} FROM generate_series(1, 1204)"
+    )
+    .insert()
+    .await?;
+
+    app.post(format!("/api/v1/resends?status=skipped&source={source_id}&dry_run=1"))
+        .token(&token)
+        .await
+        .assert_json_path("matched", 1204)
+        .assert_json_path("capped", true)
+        .assert_json_path("message", "Matched 1,204 webhooks. A resend sends the newest 1,000.");
+
+    let newest: i64 = laravel::db::query!("SELECT max(id) FROM webhooks")
+        .scalar()
+        .await?
+        .expect("webhooks");
+    let next_before = newest - 999;
+    app.post(format!("/api/v1/resends?status=skipped&source={source_id}"))
+        .token(&token)
+        .await
+        .assert_status(202)
+        .assert_json_path("resent", 1000)
+        .assert_json_path("next_before", next_before)
+        .assert_json_path(
+            "message",
+            format!(
+                "Matched 1,204 webhooks, resent 1,000, the newest first. To resend the rest, send this again with before={next_before}."
+            ),
+        );
+    app.assert_database_count("deliveries", 1000).await;
+
+    app.post(format!(
+        "/api/v1/resends?status=skipped&source={source_id}&before={next_before}"
+    ))
+    .token(&token)
+    .await
+    .assert_status(202)
+    .assert_json_path("next_before", json!(null))
+    .assert_json_path("message", "Matched 204 webhooks, resent 204.");
+    app.assert_database_count("deliveries", 1204).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn viewers_tokens_look_but_dont_resend(app: Application) -> laravel::Result<()> {
+    let viewer = User::factory().viewer().create().await?;
+    // Made before they were a viewer, in case one slips past the role change.
+    let token = token_for(&viewer).await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    let webhook = receive(&source, b"{}").await?;
+
+    app.get("/api/v1/webhooks").token(&token).await.assert_ok();
+    app.post(format!("/api/v1/webhooks/{}/resends", webhook.id))
+        .token(&token)
+        .await
+        .assert_forbidden()
+        .assert_json_path("message", "Viewers can only look. Ask an admin to make you a member.");
+    app.post("/api/v1/resends?status=pending")
+        .token(&token)
+        .await
+        .assert_forbidden();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_api_is_rate_limited_per_person(app: Application) -> laravel::Result<()> {
+    let user = User::factory().member().create().await?;
+    let other = User::factory().member().create().await?;
+    let token = token_for(&user).await?;
+    let other_token = token_for(&other).await?;
+
+    for _ in 0..10 {
+        app.post("/api/v1/resends?status=failed&dry_run=true")
+            .token(&token)
+            .await
+            .assert_ok();
+    }
+    app.post("/api/v1/resends?status=failed&dry_run=true")
+        .token(&token)
+        .await
+        .assert_status(429)
+        .assert_header_present("retry-after")
+        .assert_json_path_where("message", |message: String| {
+            message.starts_with("Too many requests. Wait ") && message.ends_with(" and try again.")
+        });
+
+    for _ in 0..109 {
+        app.get("/api/v1/sources").token(&token).await.assert_ok();
+    }
+    app.get("/api/v1/sources").token(&token).await.assert_status(429);
+    app.get("/api/sources").token(&token).await.assert_status(429);
+    app.get("/api/v1/sources").token(&other_token).await.assert_ok();
+
+    Ok(())
+}

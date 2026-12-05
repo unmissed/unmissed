@@ -1,3 +1,4 @@
+use app::actions::actor::{Actor, Via};
 use app::actions::audit::{self, Entry};
 use app::actions::webhooks;
 use app::models::{ApiToken, AuditAction, AuditEntry, AuditVia, Destination, Invite, SignatureScheme, Source, User};
@@ -605,7 +606,7 @@ async fn tokens_and_alerts_are_logged(app: Application) -> laravel::Result<()> {
 #[laravel::test]
 async fn a_change_through_a_cli_token_names_it(_app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    audit::record(Some(&user), Entry::new(AuditAction::SignedIn)).await?;
+    audit::record(Some(&Actor::session(user.clone())), Entry::new(AuditAction::SignedIn)).await?;
     assert_eq!(last().await?.via, AuditVia::Session);
 
     let token = create!(ApiToken {
@@ -614,8 +615,14 @@ async fn a_change_through_a_cli_token_names_it(_app: Application) -> laravel::Re
         token_hash: ApiToken::hash("unm_test"),
     })
     .await?;
-    audit::acting_via(AuditVia::ApiToken, Some(token.id), &token.name);
-    audit::record(Some(&user), Entry::new(AuditAction::SourceDeleted).on(1, "Stripe")).await?;
+    let via_token = Actor::new(
+        user.clone(),
+        Via::ApiToken {
+            id: token.id,
+            name: token.name.clone(),
+        },
+    );
+    audit::record(Some(&via_token), Entry::new(AuditAction::SourceDeleted).on(1, "Stripe")).await?;
 
     let entry = last().await?;
     assert_eq!(entry.actor_id, Some(user.id));
@@ -656,12 +663,12 @@ async fn admins_page_through_the_log_newest_first_and_filter_it(app: Application
     let dana = User::factory().create().await?;
     for index in 0..55 {
         audit::record(
-            Some(&admin),
+            Some(&Actor::session(admin.clone())),
             Entry::new(AuditAction::SourceCreated).on(index, format!("Source {index}")),
         )
         .await?;
     }
-    audit::record(Some(&dana), Entry::new(AuditAction::SignedIn)).await?;
+    audit::record(Some(&Actor::session(dana.clone())), Entry::new(AuditAction::SignedIn)).await?;
 
     let response = app.get("/audit-log").acting_as(&admin).await;
     let page = response.assert_inertia();
@@ -720,7 +727,7 @@ async fn only_admins_see_the_log(app: Application) -> laravel::Result<()> {
 #[laravel::test]
 async fn the_log_has_no_way_to_change_it(app: Application) -> laravel::Result<()> {
     let admin = User::factory().create().await?;
-    audit::record(Some(&admin), Entry::new(AuditAction::SignedIn)).await?;
+    audit::record(Some(&Actor::session(admin.clone())), Entry::new(AuditAction::SignedIn)).await?;
     let entry = last().await?;
 
     for response in [
@@ -738,9 +745,9 @@ async fn the_log_has_no_way_to_change_it(app: Application) -> laravel::Result<()
 #[laravel::test]
 async fn entries_are_kept_for_90_days(app: Application) -> laravel::Result<()> {
     let admin = User::factory().create().await?;
-    audit::record(Some(&admin), Entry::new(AuditAction::SignedIn)).await?;
+    audit::record(Some(&Actor::session(admin.clone())), Entry::new(AuditAction::SignedIn)).await?;
     app.travel(60.days());
-    audit::record(Some(&admin), Entry::new(AuditAction::SignedIn)).await?;
+    audit::record(Some(&Actor::session(admin.clone())), Entry::new(AuditAction::SignedIn)).await?;
 
     app.travel(31.days());
     let pruned = audit::prune(10).await?;

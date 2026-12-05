@@ -1,9 +1,10 @@
-use laravel::auth::{Auth, Authenticated};
+use laravel::auth::Auth;
 use laravel::db;
 use laravel::hash::Password;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 
+use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
 use crate::actions::reset_links;
 use crate::models::{AuditAction, User};
@@ -32,11 +33,7 @@ pub async fn edit() -> Page {
     inertia::render("Password/Edit", props! {})
 }
 
-pub async fn update(
-    auth: Auth<User>,
-    Authenticated(me): Authenticated<User>,
-    Valid(form): Valid<UpdatePassword>,
-) -> laravel::Result<Redirect> {
+pub async fn update(auth: Auth<User>, me: Actor, Valid(form): Valid<UpdatePassword>) -> laravel::Result<Redirect> {
     db::transaction(async |_| {
         reset_links::revoke(me.id).await?;
         auth.update_password(&form.password).await?;

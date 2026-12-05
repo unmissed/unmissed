@@ -30,6 +30,14 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
     const active = latestPerDestination.some(
         (delivery) => delivery.status === 'pending' || delivery.status === 'retrying',
     );
+    // A resend goes only where it didn't get through, unless it got through everywhere. Only
+    // destinations the source still sends to count, as it can't go anywhere else.
+    const connectedLatest = latestPerDestination.filter((delivery) =>
+        destinations.some((destination) => destination.id === delivery.destination_id),
+    );
+    const partlyDelivered =
+        connectedLatest.some((delivery) => delivery.status === 'delivered') &&
+        connectedLatest.some((delivery) => delivery.status !== 'delivered');
     const multiple = destinations.length > 1;
     // Its source no longer sends where it went, so it can only go out through the cards below, one destination at a time.
     const sentOnlyToDisconnected =
@@ -96,9 +104,11 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                                     : active
                                       ? 'Send now'
                                       : latest
-                                        ? latestPerDestination.length > 1
-                                            ? 'Resend to all'
-                                            : 'Resend'
+                                        ? partlyDelivered
+                                            ? 'Resend where it failed'
+                                            : connectedLatest.length > 1
+                                              ? 'Resend to all'
+                                              : 'Resend'
                                         : webhook.rejection
                                           ? 'Forward anyway'
                                           : 'Send anyway'}

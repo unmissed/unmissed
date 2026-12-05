@@ -7,6 +7,7 @@ use laravel::prelude::*;
 use laravel::validation::invalid;
 use serde_json::json;
 
+use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
 use crate::actions::links;
 use crate::http::handlers::sources;
@@ -82,7 +83,7 @@ pub async fn store(
         })
         .await?;
         audit::record(
-            Some(&user),
+            Some(&Actor::session(user.clone())),
             Entry::new(AuditAction::MemberJoined)
                 .on(user.id as i64, &user.email)
                 .details(json!({ "role": user.role })),
