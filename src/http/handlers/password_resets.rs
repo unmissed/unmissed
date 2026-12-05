@@ -1,4 +1,5 @@
 use laravel::auth::{Auth, Passwords};
+use laravel::db;
 use laravel::hash::Password;
 use laravel::inertia::{self, Page, props};
 use laravel::mail::{self, Message};
@@ -103,19 +104,23 @@ pub async fn update(
     Query(link): Query<ResetLink>,
     Valid(form): Valid<NewPassword>,
 ) -> laravel::Result<Redirect> {
-    let user = match passwords.reset(&link.email, &link.token, &form.password).await {
-        Err(error) if error.is::<InvalidInput>() => {
-            invalid!(email => "This reset link no longer works. Ask for a new one.")
-        }
-        user => user?,
-    };
+    let user = db::transaction(async |_| {
+        let user = match passwords.reset(&link.email, &link.token, &form.password).await {
+            Err(error) if error.is::<InvalidInput>() => {
+                invalid!(email => "This reset link no longer works. Ask for a new one.")
+            }
+            user => user?,
+        };
+        audit::record(
+            Some(&user),
+            Entry::new(AuditAction::PasswordChanged)
+                .on(user.id as i64, &user.email)
+                .details(json!({ "with": "reset_link" })),
+        )
+        .await?;
 
-    audit::record(
-        Some(&user),
-        Entry::new(AuditAction::PasswordChanged)
-            .on(user.id as i64, &user.email)
-            .details(json!({ "with": "reset_link" })),
-    )
+        Ok(user)
+    })
     .await?;
     auth.login(&user).await?;
     inertia::flash("toast", "Password changed. You're signed in.")?;

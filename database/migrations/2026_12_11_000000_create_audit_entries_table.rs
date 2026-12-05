@@ -20,6 +20,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 
             table.index(["actor_id", "id"]);
             table.index(["action", "id"]);
+            table.index(["created_at"]);
         })
         .await
 }

@@ -58,7 +58,7 @@ pub async fn store(
             invalid!(destination_id => "This source already sends there.");
         }
 
-        create!(Connection {
+        let connection = create!(Connection {
             source_id: source.id,
             destination_id: form.destination_id,
             filter_on: filter.on,
@@ -71,6 +71,7 @@ pub async fn store(
             Some(&me),
             Entry::new(AuditAction::DestinationConnected)
                 .on(destination.id, audit::url(&destination.url))
+                .changes(audit::destination_settings(None, &connection, &source))
                 .details(json!({ "source": source.name })),
         )
         .await

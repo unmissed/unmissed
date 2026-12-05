@@ -82,9 +82,10 @@ pub async fn index(
     .select_as::<Person>()
     .await?;
     let paged = filters.before.is_some();
+    let keep_days = AuditEntry::KEEP_DAYS;
 
     Ok(inertia::render(
         "AuditLog/Index",
-        props! { entries, people, filters, older, paged },
+        props! { entries, people, filters, older, paged, keep_days },
     ))
 }

@@ -1,4 +1,5 @@
 use laravel::auth::{Auth, Authenticated};
+use laravel::db;
 use laravel::hash::Password;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
@@ -36,12 +37,15 @@ pub async fn update(
     Authenticated(me): Authenticated<User>,
     Valid(form): Valid<UpdatePassword>,
 ) -> laravel::Result<Redirect> {
-    auth.update_password(&form.password).await?;
-    reset_links::revoke(me.id).await?;
-    audit::record(
-        Some(&me),
-        Entry::new(AuditAction::PasswordChanged).on(me.id as i64, &me.email),
-    )
+    db::transaction(async |_| {
+        auth.update_password(&form.password).await?;
+        reset_links::revoke(me.id).await?;
+        audit::record(
+            Some(&me),
+            Entry::new(AuditAction::PasswordChanged).on(me.id as i64, &me.email),
+        )
+        .await
+    })
     .await?;
 
     inertia::flash(

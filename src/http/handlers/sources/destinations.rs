@@ -124,7 +124,7 @@ pub async fn store(
 
     db::transaction(async |_| {
         let destination = create!(Destination { ..&form }).await?;
-        create!(Connection {
+        let connection = create!(Connection {
             source_id: source.id,
             destination_id: destination.id,
             filter_on: filter.on,
@@ -137,6 +137,7 @@ pub async fn store(
             Some(&me),
             Entry::new(AuditAction::DestinationAdded)
                 .on(destination.id, audit::url(&destination.url))
+                .changes(audit::destination_settings(Some(&destination), &connection, &source))
                 .details(json!({ "source": source.name })),
         )
         .await
@@ -175,7 +176,7 @@ pub async fn update(
         })
         .await?;
 
-        let changes = audit::destination_changes((&before.0, &before.1), (&destination, &connection));
+        let changes = audit::destination_changes((&before.0, &before.1), (&destination, &connection), &source);
         if !changes.is_empty() {
             audit::record(
                 Some(&me),

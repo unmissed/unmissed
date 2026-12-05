@@ -1,4 +1,5 @@
 use laravel::console::{Console, command};
+use laravel::db;
 use laravel::model::update;
 
 use crate::actions::audit::{self, Entry};
@@ -35,12 +36,15 @@ pub async fn users_password(
         return Ok(1);
     }
 
-    update!(user { password: &password }).await?;
-    reset_links::revoke(user.id).await?;
-    audit::record(
-        None,
-        Entry::new(AuditAction::PasswordChanged).on(user.id as i64, &user.email),
-    )
+    db::transaction(async |_| {
+        update!(user { password: &password }).await?;
+        reset_links::revoke(user.id).await?;
+        audit::record(
+            None,
+            Entry::new(AuditAction::PasswordChanged).on(user.id as i64, &user.email),
+        )
+        .await
+    })
     .await?;
 
     console.success(format!(

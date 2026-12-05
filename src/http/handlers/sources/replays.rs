@@ -42,6 +42,7 @@ pub async fn store(
     // One transaction, so the log's count is what actually went out...
     let resent = db::transaction(async |_| {
         let mut resent: u64 = 0;
+        let mut rejected: u64 = 0;
 
         // Rejected and duplicate webhooks only go out in bulk when that status is picked on purpose...
         // The cap keeps the newest, but they're queued oldest first so apps see them roughly in order.
@@ -62,18 +63,21 @@ pub async fn store(
 
             if !targets.is_empty() && actions::webhooks::resend(&webhook, &targets).await? {
                 resent += 1;
+                rejected += u64::from(webhook.rejection.is_some());
             }
         }
 
         if resent > 0 {
-            let action = match filters.status {
-                Some(EventStatus::Rejected) => AuditAction::RejectedWebhooksForwarded,
-                _ => AuditAction::WebhooksResent,
+            let action = if rejected == resent {
+                AuditAction::RejectedWebhooksForwarded
+            } else {
+                AuditAction::WebhooksResent
             };
             audit::record(
                 Some(&me),
                 Entry::new(action).on(source.id, &source.name).details(json!({
                     "count": resent,
+                    "rejected": rejected,
                     "filters": { "status": filters.status, "q": filters.search(), "since": filters.since },
                 })),
             )

@@ -2,17 +2,20 @@
 //! [`record`], so the log stays one table written from one place.
 
 use laravel::context;
-use laravel::db::Json;
+use laravel::db::{self, Json};
 use laravel::model::create;
+use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use crate::actions::links;
+use crate::actions::retention::Pruned;
 use crate::models::{
     AuditAction, AuditEntry, AuditVia, Change, Connection, DedupeBy, Destination, FilterOn, RatePer, Role, Secret,
     SignatureScheme, Source, User,
 };
 
 const VIA: &str = "audit.via";
+const PRUNE_BATCH: i64 = 1000;
 
 /// What happened, and to what. The person who did it is passed to [`record`].
 pub struct Entry {
@@ -96,6 +99,72 @@ pub fn role(role: Role) -> String {
         .unwrap_or_default()
 }
 
+/// Deletes entries older than [`AuditEntry::KEEP_DAYS`], at most `batches` small batches at a time.
+/// Nothing that receives or sends webhooks reads this table, so a delete never holds them up.
+pub async fn prune(batches: usize) -> laravel::Result<Pruned> {
+    let cutoff = laravel::now().timestamp().minus((AuditEntry::KEEP_DAYS * 24).hours());
+    let mut deleted = 0;
+
+    for _ in 0..batches {
+        let batch = db::query!(
+            "DELETE FROM audit_entries WHERE id IN (
+                 SELECT id FROM audit_entries WHERE created_at < {cutoff} ORDER BY id LIMIT {PRUNE_BATCH}
+             )"
+        )
+        .delete()
+        .await?;
+        deleted += batch;
+
+        if batch < PRUNE_BATCH as u64 {
+            return Ok(Pruned { deleted, more: false });
+        }
+    }
+
+    Ok(Pruned { deleted, more: true })
+}
+
+/// A new source's settings, as changes from nothing, so they can be read after it's deleted.
+pub fn source_settings(source: &Source) -> Vec<Change> {
+    let mut settings = vec![setting(
+        "signature_scheme",
+        source.signature_scheme.map_or("off".to_owned(), scheme),
+    )];
+    if source.signing_secret.is_some() {
+        settings.push(Change {
+            field: "signing_secret".to_owned(),
+            from: None,
+            to: Some("set".to_owned()),
+            secret: true,
+        });
+    }
+    if let Some(header) = &source.signature_header {
+        settings.push(setting("signature_header", header.clone()));
+    }
+    settings.push(setting("dedupe", dedupe(source)));
+    settings.push(setting("retention_days", retention(source.retention_days)));
+
+    settings
+}
+
+/// A destination's settings for one source, as changes from nothing. Only what's set, since an
+/// unlimited, unfiltered destination is the usual case.
+pub fn destination_settings(
+    destination: Option<&Destination>,
+    connection: &Connection,
+    source: &Source,
+) -> Vec<Change> {
+    let mut settings = Vec::new();
+
+    if let Some(destination) = destination.filter(|destination| destination.rate_limit.is_some()) {
+        settings.push(setting("rate_limit", rate(destination)));
+    }
+    if connection.filter_values.is_some() {
+        settings.push(setting("filter", filter(connection, source)));
+    }
+
+    settings
+}
+
 /// The settings that differ between two versions of a source.
 pub fn source_changes(before: &Source, after: &Source) -> Vec<Change> {
     let mut changes = Vec::new();
@@ -139,7 +208,11 @@ pub fn source_changes(before: &Source, after: &Source) -> Vec<Change> {
 
 /// The settings that differ between two versions of a destination, and of one source's filter
 /// for it.
-pub fn destination_changes(before: (&Destination, &Connection), after: (&Destination, &Connection)) -> Vec<Change> {
+pub fn destination_changes(
+    before: (&Destination, &Connection),
+    after: (&Destination, &Connection),
+    source: &Source,
+) -> Vec<Change> {
     let mut changes = Vec::new();
 
     let (from, to) = (url(&before.0.url), url(&after.0.url));
@@ -154,28 +227,29 @@ pub fn destination_changes(before: (&Destination, &Connection), after: (&Destina
         differ(&mut changes, "url", Some(from), Some(to));
     }
     differ(&mut changes, "rate_limit", Some(rate(before.0)), Some(rate(after.0)));
-    differ(&mut changes, "filter", Some(filter(before.1)), Some(filter(after.1)));
+    differ(
+        &mut changes,
+        "filter",
+        Some(filter(before.1, source)),
+        Some(filter(after.1, source)),
+    );
 
     changes
 }
 
-/// A destination's URL as the log keeps it. Passwords and query strings often hold tokens, and
-/// the log outlives them.
+/// A destination's URL as the log keeps it: just where it goes. Paths and queries often hold
+/// tokens, like a Slack incoming webhook's, and the log outlives them. The destination's number
+/// tells apart two on the same host.
 pub fn url(url: &str) -> String {
-    let Ok(mut parsed) = url::Url::parse(url) else {
-        return links::masked(url);
-    };
+    links::masked(url)
+}
 
-    let _ = parsed.set_password(None);
-    let _ = parsed.set_username("");
-    let query = parsed.query().is_some();
-    parsed.set_query(None);
-    parsed.set_fragment(None);
-
-    if query {
-        format!("{parsed}?…")
-    } else {
-        parsed.to_string()
+fn setting(field: &str, to: String) -> Change {
+    Change {
+        field: field.to_owned(),
+        from: None,
+        to: Some(to),
+        secret: false,
     }
 }
 
@@ -228,6 +302,7 @@ fn dedupe(source: &Source) -> String {
 fn retention(days: Option<i32>) -> String {
     match days {
         None => "forever".to_owned(),
+        Some(1) => "1 day".to_owned(),
         Some(days) => format!("{days} days"),
     }
 }
@@ -243,14 +318,24 @@ fn rate(destination: &Destination) -> String {
     }
 }
 
-fn filter(connection: &Connection) -> String {
+/// Headers whose values are credentials, so a filter on one keeps its value out of the log.
+const SECRET_HEADERS: [&str; 4] = ["authorization", "proxy-authorization", "cookie", "x-api-key"];
+
+fn filter(connection: &Connection, source: &Source) -> String {
     let Some(values) = &connection.filter_values else {
         return "every webhook".to_owned();
     };
     let field = connection.filter_field.as_deref().unwrap_or_default();
 
     match connection.filter_on {
-        Some(FilterOn::Header) => format!("the {field} header matching {values}"),
+        Some(FilterOn::Header) => {
+            let secret = SECRET_HEADERS.contains(&field.to_lowercase().as_str())
+                || source
+                    .secret_header()
+                    .is_some_and(|header| header.eq_ignore_ascii_case(field));
+            let values = if secret { "a hidden value" } else { values };
+            format!("the {field} header matching {values}")
+        }
         _ => format!("the body's {field} matching {values}"),
     }
 }

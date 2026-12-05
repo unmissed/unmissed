@@ -1,6 +1,6 @@
 use app::actions::audit::{self, Entry};
 use app::actions::webhooks;
-use app::models::{ApiToken, AuditAction, AuditEntry, AuditVia, Invite, SignatureScheme, Source, User};
+use app::models::{ApiToken, AuditAction, AuditEntry, AuditVia, Destination, Invite, SignatureScheme, Source, User};
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
@@ -76,7 +76,16 @@ async fn source_changes_are_logged_as_sentences(app: Application) -> laravel::Re
     let created = AuditEntry::query().order_by(AuditEntry::id).first_or_fail().await?;
     assert_eq!(created.actor_id, Some(admin.id));
     assert_eq!(created.subject_id, Some(source.id));
-    assert_eq!(created.lines(), ["Sends to https://app.test/hooks?…."]);
+    assert_eq!(
+        created.lines(),
+        [
+            "Signature check: off.",
+            "Duplicate check: off.",
+            "Retention: forever.",
+            "Sends to https://app.test/…"
+        ],
+        "a new source's settings stay readable after it's deleted"
+    );
     let both = AuditEntry::query()
         .filter(AuditEntry::action.eq(AuditAction::SourceUpdated))
         .order_by(AuditEntry::id.desc())
@@ -188,17 +197,24 @@ async fn destination_changes_are_logged(app: Application) -> laravel::Result<()>
         .await
         .assert_redirect();
 
-    let (who, name, other) = (&admin.email, &source.name, &github.name);
+    let added = Destination::query()
+        .filter(Destination::url.eq("https://audit.test/in"))
+        .first_or_fail()
+        .await?
+        .id;
+    let (who, name, other, id) = (&admin.email, &source.name, &github.name, destination.id);
     assert_eq!(
         sentences().await?,
         [
-            format!("{who} changed the rate limit on https://app.test/webhooks from no limit to 10 per minute."),
-            format!("{who} changed 2 settings on https://app.test/webhooks."),
-            format!("{who} connected {other} to the destination https://new.test/webhooks."),
-            format!("{who} added the destination https://audit.test/in to {name}."),
-            format!("{who} disconnected {name} from the destination https://new.test/webhooks."),
-            format!("{who} disconnected {other} from the destination https://new.test/webhooks."),
-            format!("{who} deleted the destination https://new.test/webhooks."),
+            format!(
+                "{who} changed the rate limit on destination #{id} (https://app.test/…) from no limit to 10 per minute."
+            ),
+            format!("{who} changed 2 settings on destination #{id} (https://app.test/…)."),
+            format!("{who} connected {other} to destination #{id} (https://new.test/…)."),
+            format!("{who} added destination #{added} (https://audit.test/…) to {name}."),
+            format!("{who} disconnected {name} from destination #{id} (https://new.test/…)."),
+            format!("{who} disconnected {other} from destination #{id} (https://new.test/…)."),
+            format!("{who} deleted destination #{id} (https://new.test/…)."),
         ]
     );
     let moved = AuditEntry::query()
@@ -209,9 +225,80 @@ async fn destination_changes_are_logged(app: Application) -> laravel::Result<()>
     assert_eq!(
         moved.lines(),
         [
-            "Changed the URL from https://app.test/webhooks to https://new.test/webhooks.".to_owned(),
+            "Changed the URL from https://app.test/… to https://new.test/…".to_owned(),
             format!("Changed the filter for {name} from every webhook to the body's type matching invoice.*."),
         ]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn destination_urls_and_secret_filters_stay_out_of_the_log(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let source = Source::factory()
+        .forwarding_to("https://hooks.slack.test/services/T0/B0/first-secret")
+        .create()
+        .await?;
+    let destination = source.destinations().await?.remove(0);
+    let github = Source::factory().create().await?;
+
+    app.put(format!("/sources/{}/destinations/{}", source.id, destination.id))
+        .acting_as(&admin)
+        .form([("url", "https://hooks.slack.test/services/T0/B0/second-secret")])
+        .await
+        .assert_redirect();
+    app.post(format!("/sources/{}/destinations", source.id))
+        .acting_as(&admin)
+        .form([
+            ("url", "https://app.test/in?token=third-secret"),
+            ("rate_limit", "5"),
+            ("filter_on", "header"),
+            ("filter_field", "X-GitHub-Event"),
+            ("filter_values", "push"),
+        ])
+        .await
+        .assert_redirect();
+    let connecting = destination.id.to_string();
+    app.post(format!("/sources/{}/connections", github.id))
+        .acting_as(&admin)
+        .form([
+            ("destination_id", connecting.as_str()),
+            ("filter_on", "header"),
+            ("filter_field", "Authorization"),
+            ("filter_values", "Bearer fourth-secret"),
+        ])
+        .await
+        .assert_redirect();
+
+    let entries = AuditEntry::query().order_by(AuditEntry::id).get().await?;
+    let (who, id) = (&admin.email, destination.id);
+    assert_eq!(
+        entries[0].sentence(),
+        format!("{who} changed the URL of destination #{id} (https://hooks.slack.test/…)."),
+        "a new path on the same host is a change, without saying what"
+    );
+    assert_eq!(
+        entries[1].lines(),
+        [
+            "Rate limit: 5 per second.",
+            "Filter: the X-GitHub-Event header matching push."
+        ]
+    );
+    assert_eq!(
+        entries[2].lines(),
+        ["Filter: the Authorization header matching a hidden value."]
+    );
+
+    let stored = db::query!(
+        "SELECT string_agg(coalesce(subject_name, '') || changes::text || details::text, '') FROM audit_entries"
+    )
+    .scalar::<String>()
+    .await?
+    .unwrap_or_default();
+    assert!(
+        !stored.contains("-secret"),
+        "no URL path, query or credential is stored: {stored}"
     );
 
     Ok(())
@@ -266,7 +353,20 @@ async fn team_changes_are_logged(app: Application) -> laravel::Result<()> {
         .await
         .assert_redirect_to("/sources");
 
-    let (who, dana) = (&admin.email, &dana.email);
+    let pat = User::factory().member().create().await?;
+    create!(ApiToken {
+        user_id: pat.id,
+        name: "Laptop",
+        token_hash: ApiToken::hash("unm_pat"),
+    })
+    .await?;
+    app.patch(format!("/users/{}", pat.id))
+        .acting_as(&admin)
+        .form([("role", "viewer")])
+        .await
+        .assert_redirect();
+
+    let (who, dana, pat) = (&admin.email, &dana.email, &pat.email);
     assert_eq!(
         sentences().await?,
         [
@@ -276,6 +376,8 @@ async fn team_changes_are_logged(app: Application) -> laravel::Result<()> {
             format!("{who} made a password reset link for {dana}."),
             format!("{who} removed {dana} from the team."),
             "lee@example.com joined the team as a member.".to_owned(),
+            format!("{who} revoked {pat}'s CLI token Laptop, since viewers can't use the CLI."),
+            format!("{who} changed {pat}'s role from member to viewer."),
         ],
         "a role set to what it already was isn't logged"
     );
@@ -361,7 +463,7 @@ async fn resends_are_logged_with_their_filter_and_count(app: Application) -> lar
             .first_or_fail()
             .await?
             .lines(),
-        ["Only to https://app.test/webhooks."]
+        ["Only to https://app.test/…"]
     );
 
     let mut signed = stripe().await?;
@@ -391,8 +493,21 @@ async fn resends_are_logged_with_their_filter_and_count(app: Application) -> lar
                 "{who} forwarded webhook #{} from {name} anyway, after it failed its signature check.",
                 forged.id
             ),
-            format!("{who} forwarded 1 rejected webhook from {name} anyway, after they failed their signature check."),
+            format!("{who} forwarded 1 rejected webhook from {name} anyway, after it failed its signature check."),
         ]
+    );
+
+    audit::record(
+        Some(&admin),
+        Entry::new(AuditAction::WebhooksResent)
+            .on(signed.id, &signed.name)
+            .details(json!({ "count": 3, "rejected": 1, "filters": { "status": "failed" } })),
+    )
+    .await?;
+    assert_eq!(
+        last().await?.lines(),
+        ["Matching status failed.", "1 of them had failed its signature check."],
+        "a resend that mixes rejected webhooks in says so"
     );
 
     Ok(())
@@ -427,7 +542,7 @@ async fn tokens_and_alerts_are_logged(app: Application) -> laravel::Result<()> {
         [
             format!("{who} created the CLI token My laptop."),
             format!("{who} revoked the CLI token My laptop."),
-            format!("{who} added a webhook alert to https://hooks.slack.test/…."),
+            format!("{who} added a webhook alert for https://hooks.slack.test/…"),
         ]
     );
 
@@ -540,9 +655,11 @@ async fn admins_page_through_the_log_newest_first_and_filter_it(app: Application
 #[laravel::test]
 async fn only_admins_see_the_log(app: Application) -> laravel::Result<()> {
     let member = User::factory().member().create().await?;
+    let viewer = User::factory().viewer().create().await?;
 
     app.get("/audit-log").await.assert_redirect_to("/login");
     app.get("/audit-log").acting_as(&member).await.assert_forbidden();
+    app.get("/audit-log").acting_as(&viewer).await.assert_forbidden();
 
     Ok(())
 }
@@ -561,6 +678,27 @@ async fn the_log_has_no_way_to_change_it(app: Application) -> laravel::Result<()
         assert!(response.status().is_client_error());
     }
     app.assert_database_count("audit_entries", 1).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn entries_are_kept_for_90_days(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    audit::record(Some(&admin), Entry::new(AuditAction::SignedIn)).await?;
+    app.travel(60.days());
+    audit::record(Some(&admin), Entry::new(AuditAction::SignedIn)).await?;
+
+    app.travel(31.days());
+    let pruned = audit::prune(10).await?;
+
+    assert_eq!((pruned.deleted, pruned.more), (1, false));
+    app.assert_database_count("audit_entries", 1).await;
+    app.get("/audit-log")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("keep_days", AuditEntry::KEEP_DAYS);
 
     Ok(())
 }

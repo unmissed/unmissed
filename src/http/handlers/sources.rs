@@ -464,6 +464,7 @@ pub async fn store(
             Some(&me),
             Entry::new(AuditAction::SourceCreated)
                 .on(source.id, &source.name)
+                .changes(audit::source_settings(&source))
                 .details(json!({ "destination": audit::url(&url) })),
         )
         .await?;
@@ -625,7 +626,14 @@ pub async fn update(
     };
 
     db::transaction(async |_| {
-        let before = source.clone();
+        // Read it again under a lock, so the log says what this save changed, not an earlier one.
+        // Not FOR UPDATE, which would wait on every webhook being received for it.
+        db::query!("SELECT id FROM sources WHERE id = {source.id} FOR NO KEY UPDATE")
+            .statement()
+            .await?;
+        let Some(before) = Source::find(source.id).await? else {
+            laravel::abort!(404);
+        };
         update!(source {
             signing_secret: signing_secret.clone(),
             dedupe_on: form.dedupe_on.filter(|_| form.dedupes_by_id()),
