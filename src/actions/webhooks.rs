@@ -37,9 +37,14 @@ pub async fn receive(
             )
         }
     };
+    // Any header holding the secret is hidden too, like one still sent under a header's old name.
     if let Some(secret_header) = source.secret_header() {
+        let secret = source.secret().readable().filter(|secret| !secret.is_empty());
         for (name, value) in headers.iter_mut() {
-            if name.eq_ignore_ascii_case(secret_header) {
+            let holds_secret = secret
+                .as_deref()
+                .is_some_and(|secret| signatures::same_secret(secret, value.trim()));
+            if name.eq_ignore_ascii_case(secret_header) || holds_secret {
                 *value = HIDDEN.to_owned();
             }
         }

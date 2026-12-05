@@ -2,7 +2,7 @@ use app::actions::deliveries;
 use app::actions::signatures::{
     CAL_COM_NO_SECRET, MISMATCH, MISSING, SECRET_HEADER_MISMATCH, SECRET_HEADER_MISSING, STALE, UNREADABLE,
 };
-use app::models::{Delivery, Role, SignatureScheme, Source, User, Webhook};
+use app::models::{Delivery, DeliveryAttempt, Role, SignatureScheme, Source, User, Webhook};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use hmac::{Hmac, KeyInit, Mac};
@@ -832,33 +832,69 @@ async fn a_supabase_source_needs_a_header_name(app: Application) -> laravel::Res
 
 #[laravel::test]
 async fn a_supabase_secret_is_hidden_on_the_webhook_but_still_forwarded(app: Application) -> laravel::Result<()> {
-    let http = client::fake().with("app.test/*", 200);
-    let mut source = signed_source(SignatureScheme::Supabase, "a-long-random-value").await?;
+    let secret = "a-long-random-value";
+    let http = client::fake().with("app.test/*", format!("Got x-webhook-secret: {secret}"));
+    let user = User::factory().create().await?;
+    let mut source = signed_source(SignatureScheme::Supabase, secret).await?;
     update!(source {
         signature_header: Some("x-webhook-secret".to_owned())
     })
     .await?;
 
-    for value in ["a-long-random-value", "a-wrong-value"] {
-        app.post(format!("/in/{}", source.token))
-            .header("X-Webhook-Secret", value)
-            .body(BODY)
-            .await;
+    // A header still sent under an old name holds the secret too.
+    app.post(format!("/in/{}", source.token))
+        .header("X-Webhook-Secret", secret)
+        .header("x-old-secret", secret)
+        .body(BODY)
+        .await
+        .assert_ok();
+    let accepted = latest_webhook(&source).await?;
 
-        let webhook = latest_webhook(&source).await?;
+    app.post(format!("/in/{}", source.token))
+        .header("x-webhook-secret", "a-forged-value")
+        .body(BODY)
+        .await
+        .assert_unauthorized();
+    let forged = latest_webhook(&source).await?;
+
+    for webhook in [&accepted, &forged] {
         let headers = serde_json::to_string(&webhook.headers)?;
-        assert!(!headers.contains(value), "{headers}");
         assert!(
-            webhook
-                .header_pairs()
-                .iter()
-                .any(|(name, value)| name.eq_ignore_ascii_case("x-webhook-secret") && value == "hidden")
+            !headers.contains(secret) && !headers.contains("a-forged-value"),
+            "{headers}"
         );
     }
+    assert!(
+        accepted
+            .header_pairs()
+            .iter()
+            .any(|(name, value)| name.eq_ignore_ascii_case("x-webhook-secret") && value == "hidden")
+    );
 
+    app.post(format!("/webhooks/{}/resends", forged.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
     deliveries::work(10, 1).await?;
 
-    http.assert_sent(|request| request.has_header("x-webhook-secret", "a-long-random-value"));
+    let sent_for = |webhook: &Webhook, value: &str| {
+        let (id, value) = (webhook.id.to_string(), value.to_owned());
+        move |request: &client::Request| {
+            request.has_header("x-unmissed-webhook-id", &id) && request.has_header("x-webhook-secret", &value)
+        }
+    };
+    http.assert_sent(sent_for(&accepted, secret));
+    http.assert_sent(sent_for(&forged, "hidden"));
+    http.assert_not_sent(sent_for(&forged, secret));
+
+    // The app echoed the secret back, and that's not shown to the team either.
+    let delivery = Delivery::first_where(Delivery::webhook_id.eq(accepted.id))
+        .await?
+        .unwrap();
+    let attempt = DeliveryAttempt::first_where(DeliveryAttempt::delivery_id.eq(delivery.id))
+        .await?
+        .unwrap();
+    assert_eq!(attempt.response_body.as_deref(), Some("Got x-webhook-secret: hidden"));
 
     Ok(())
 }

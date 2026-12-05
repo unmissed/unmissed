@@ -13,9 +13,8 @@ pub const UNREADABLE: &str =
 pub const SECRET_HEADER_MISSING: &str =
     "The secret header is missing. Add it to the webhook's HTTP headers in Supabase.";
 pub const SECRET_HEADER_MISMATCH: &str =
-    "The secret header doesn't match. Check that the secret on the source's page is the one in Supabase.";
-pub const CAL_COM_NO_SECRET: &str =
-    "Cal.com sent this without a secret. Add the secret from the source's page to the webhook in Cal.com.";
+    "The secret header doesn't match. Enter the secret from Supabase again on the source's page.";
+pub const CAL_COM_NO_SECRET: &str = "Cal.com sent this without a secret. Set a secret on the webhook in Cal.com and enter the same one on the source's page.";
 
 const TOLERANCE_SECONDS: i64 = 5 * 60;
 
@@ -121,10 +120,14 @@ fn hex_of_body(secret: &str, value: Option<&str>, body: &[u8]) -> Result<(), &'s
 fn secret_header(secret: &str, value: Option<&str>) -> Result<(), &'static str> {
     let value = value.ok_or(SECRET_HEADER_MISSING)?;
 
-    // Comparing digests takes the same time however much of the value matches, and hides its length.
+    same_secret(secret, value).then_some(()).ok_or(SECRET_HEADER_MISMATCH)
+}
+
+/// Comparing digests takes the same time however much of the value matches, and hides its length.
+pub fn same_secret(secret: &str, value: &str) -> bool {
     mac(b"secret-header", &[value.as_bytes()])
         .verify_slice(&mac(b"secret-header", &[secret.as_bytes()]).finalize().into_bytes())
-        .map_err(|_| SECRET_HEADER_MISMATCH)
+        .is_ok()
 }
 
 fn github(secret: &str, headers: Headers, body: &[u8]) -> Result<(), &'static str> {
