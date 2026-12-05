@@ -1,9 +1,10 @@
 import { Form, Link, router } from '@inertiajs/react';
+import { PlusIcon } from '@phosphor-icons/react/dist/ssr/Plus';
 import { type Ref, useRef, useState } from 'react';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { LocalhostHint } from '@/components/LocalhostHint';
 import SourceForm from '@/components/SourceForm';
-import { Button, Card, CopyField, PageHeader } from '@/components/ui';
+import { Button, Card, CopyField, FieldError, PageHeader, Section } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import type { Destination, FilterOn, SignatureScheme, Source } from '@/types';
 
@@ -33,77 +34,75 @@ export default function Edit({
                 title="Edit source"
             />
 
-            <div className="mt-6 max-w-2xl space-y-6">
-                <Card className="p-6">
-                    <div className="mb-5">
-                        <div className="text-sm font-semibold text-ink">Receiving URL</div>
-                        <div className="mt-1.5">
-                            <CopyField value={receiving_url} label="Copy receiving URL" />
-                        </div>
-                    </div>
-                    {unreadable_secret && (
-                        <p role="alert" className="mb-5 rounded-lg bg-amber/15 px-3 py-2 text-sm text-amber-ink">
-                            This server's key can't read the signing secret, so webhooks to this source are being
-                            rejected. Enter the secret from the sender again and save.
-                        </p>
-                    )}
-                    <SourceForm source={source} hasSigningSecret={has_signing_secret} submitLabel="Save" />
-                </Card>
+            <div className="mt-8 divide-y divide-ink/10 *:py-8 *:first:pt-0 *:last:pb-0">
+                <Section title="Receiving URL" description="Give this URL to the service that sends the webhooks.">
+                    <CopyField value={receiving_url} label="Copy receiving URL" />
+                </Section>
 
-                <Card className="p-6">
-                    <div className="text-sm font-semibold text-ink">Destinations</div>
-                    <p className="mt-1 text-sm text-ink/65">
-                        Every webhook is sent to each of these, and each one is retried on its own.
-                    </p>
-                    <div className="mt-4 space-y-3">
-                        {destinations.map((destination) => (
-                            <DestinationRow
-                                key={destination.id}
-                                destination={destination}
-                                scheme={source.signature_scheme}
-                                removable={destinations.length > 1}
-                            />
-                        ))}
-                    </div>
-                    <Form
-                        action={`/sources/${source.id}/destinations`}
-                        method="post"
-                        errorBag="new-destination"
-                        resetOnSuccess
-                        className="mt-5 border-t border-ink/10 pt-5"
-                    >
-                        {({ errors, processing }) => (
-                            <>
-                                <input type="hidden" name="_form" value="new-destination" />
-                                <label className="text-sm font-semibold text-ink" htmlFor="new-destination-url">
-                                    Add a destination
-                                </label>
-                                <div className="mt-1.5 flex gap-2">
-                                    <UrlInput
-                                        ref={newUrl}
-                                        id="new-destination-url"
-                                        placeholder="https://analytics.example.com/hooks"
-                                    />
-                                    <Button type="submit" disabled={processing}>
-                                        Add
-                                    </Button>
-                                </div>
-                                <LocalhostHint input={newUrl} />
-                                {errors.url && <FieldError message={errors.url} />}
-                                <FilterFields scheme={source.signature_scheme} errors={errors} />
-                                <RateFields key={destinations.length} errors={errors} />
-                            </>
+                <Section title="Settings" description="How webhooks to this source are checked and kept.">
+                    <Card className="p-6">
+                        {unreadable_secret && (
+                            <p role="alert" className="mb-5 rounded-lg bg-amber/15 px-3 py-2 text-sm text-amber-ink">
+                                This server's key can't read the signing secret, so webhooks to this source are being
+                                rejected. Enter the secret from the sender again and save.
+                            </p>
                         )}
-                    </Form>
-                </Card>
+                        <SourceForm source={source} hasSigningSecret={has_signing_secret} submitLabel="Save changes" />
+                    </Card>
+                </Section>
 
-                <Card className="flex flex-wrap items-center justify-between gap-4 p-6">
-                    <div>
-                        <div className="text-sm font-semibold text-ink">Delete this source</div>
-                        <p className="mt-1 text-sm text-ink/65">
-                            The receiving URL stops working and its webhooks are deleted.
-                        </p>
-                    </div>
+                <Section
+                    title="Destinations"
+                    description="Every webhook is sent to each of these, and each one is retried on its own."
+                >
+                    <Card className="p-6">
+                        <div className="space-y-5">
+                            {destinations.map((destination) => (
+                                <DestinationRow
+                                    key={destination.id}
+                                    destination={destination}
+                                    scheme={source.signature_scheme}
+                                    removable={destinations.length > 1}
+                                />
+                            ))}
+                        </div>
+                        <Form
+                            action={`/sources/${source.id}/destinations`}
+                            method="post"
+                            errorBag="new-destination"
+                            resetOnSuccess
+                            className="mt-5 border-t border-ink/10 pt-5"
+                        >
+                            {({ errors, processing }) => (
+                                <>
+                                    <input type="hidden" name="_form" value="new-destination" />
+                                    <label className="text-sm font-semibold text-ink" htmlFor="new-destination-url">
+                                        Add a destination
+                                    </label>
+                                    <div className="mt-1.5 flex gap-2">
+                                        <UrlInput
+                                            ref={newUrl}
+                                            id="new-destination-url"
+                                            placeholder="https://analytics.example.com/hooks"
+                                        />
+                                        <Button type="submit" disabled={processing}>
+                                            Add
+                                        </Button>
+                                    </div>
+                                    <LocalhostHint input={newUrl} />
+                                    {errors.url && <FieldError>{errors.url}</FieldError>}
+                                    <FilterFields scheme={source.signature_scheme} errors={errors} />
+                                    <RateFields key={destinations.length} errors={errors} />
+                                </>
+                            )}
+                        </Form>
+                    </Card>
+                </Section>
+
+                <Section
+                    title="Delete this source"
+                    description="The receiving URL stops working and its webhooks are deleted."
+                >
                     <ConfirmDialog
                         destructive
                         title={`Delete ${source.name}?`}
@@ -113,7 +112,7 @@ export default function Edit({
                     >
                         Delete source
                     </ConfirmDialog>
-                </Card>
+                </Section>
             </div>
         </AppLayout>
     );
@@ -142,7 +141,7 @@ function DestinationRow({
             {({ errors, processing, isDirty }) => (
                 <>
                     <input type="hidden" name="_form" value={bag} />
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                         <UrlInput
                             ref={url}
                             defaultValue={destination.url}
@@ -168,7 +167,7 @@ function DestinationRow({
                         )}
                     </div>
                     <LocalhostHint input={url} />
-                    {errors.url && <FieldError message={errors.url} />}
+                    {errors.url && <FieldError>{errors.url}</FieldError>}
                     <FilterFields destination={destination} scheme={scheme} errors={errors} />
                     <RateFields destination={destination} errors={errors} />
                 </>
@@ -176,6 +175,9 @@ function DestinationRow({
         </Form>
     );
 }
+
+const disclosureClass =
+    'mt-2 mr-4 inline-flex min-h-6 items-center gap-1 rounded-sm text-xs font-semibold text-kingfisher-deep hover:underline pointer-coarse:min-h-11';
 
 const suggestedFilters: Partial<Record<SignatureScheme, { on: FilterOn; field: string; example: string }>> = {
     stripe: { on: 'body', field: 'type', example: 'invoice.*' },
@@ -200,12 +202,9 @@ function FilterFields({
 
     if (!open) {
         return (
-            <button
-                type="button"
-                onClick={() => setOpen(true)}
-                className="mt-2 text-xs font-semibold text-kingfisher-deep hover:underline"
-            >
-                Only send some webhooks here…
+            <button type="button" onClick={() => setOpen(true)} className={disclosureClass}>
+                <PlusIcon weight="bold" aria-hidden className="size-3" />
+                Only send some webhooks here
             </button>
         );
     }
@@ -217,7 +216,7 @@ function FilterFields({
                     name="filter_on"
                     defaultValue={destination?.filter_on ?? suggestion.on}
                     aria-label="Match on"
-                    className="rounded-lg border border-ink/20 bg-white px-2 py-2 text-sm text-ink"
+                    className="control control-select"
                 >
                     <option value="body">JSON body field</option>
                     <option value="header">Header</option>
@@ -227,29 +226,29 @@ function FilterFields({
                     defaultValue={destination?.filter_field ?? (hasFilter ? '' : suggestion.field)}
                     placeholder={suggestion.field}
                     aria-label="Field"
-                    className="block min-w-0 flex-1 rounded-lg border border-ink/20 bg-white px-3 py-2 font-mono text-[13px] text-ink"
+                    className="control min-w-0 flex-1 font-mono text-[13px]"
                 />
             </div>
-            {errors.filter_field && <FieldError message={errors.filter_field} />}
+            {errors.filter_field && <FieldError>{errors.filter_field}</FieldError>}
             <textarea
                 name="filter_values"
                 defaultValue={destination?.filter_values ?? ''}
                 placeholder={suggestion.example}
                 rows={2}
                 aria-label="Matching values"
-                className="block w-full rounded-lg border border-ink/20 bg-white px-3 py-2 font-mono text-[13px] text-ink"
+                className="control w-full font-mono text-[13px]"
             />
-            {errors.filter_values && <FieldError message={errors.filter_values} />}
+            {errors.filter_values && <FieldError>{errors.filter_values}</FieldError>}
             {!hasFilter && (
                 <button
                     type="button"
                     onClick={() => setOpen(false)}
-                    className="text-xs font-semibold text-ink/60 hover:text-ink"
+                    className="rounded-sm text-xs font-semibold text-ink-subtle underline-offset-2 hover:text-ink hover:underline"
                 >
                     Cancel, send every webhook
                 </button>
             )}
-            <p className="text-xs text-ink/60">
+            <p className="text-xs text-ink-subtle">
                 Only webhooks whose value matches are sent here, like {suggestion.example}. One per line, * matches
                 anything, and a line starting with ! leaves matches out. Clear the values to send everything.
             </p>
@@ -271,12 +270,9 @@ function RateFields({
 
     if (!open) {
         return (
-            <button
-                type="button"
-                onClick={() => setOpen(true)}
-                className="mt-2 block text-xs font-semibold text-kingfisher-deep hover:underline"
-            >
-                Limit how fast webhooks arrive here…
+            <button type="button" onClick={() => setOpen(true)} className={disclosureClass}>
+                <PlusIcon weight="bold" aria-hidden className="size-3" />
+                Limit how fast webhooks arrive here
             </button>
         );
     }
@@ -294,19 +290,19 @@ function RateFields({
                     onChange={(event) => setLimit(event.target.value)}
                     placeholder="10"
                     aria-label="Most webhooks"
-                    className="block w-24 rounded-lg border border-ink/20 bg-white px-3 py-2 text-sm text-ink"
+                    className="control w-24"
                 />
                 <select
                     name="rate_limit_per"
                     defaultValue={destination?.rate_limit_per ?? 'second'}
                     aria-label="Per"
-                    className="rounded-lg border border-ink/20 bg-white px-2 py-2 text-sm text-ink"
+                    className="control control-select"
                 >
                     <option value="second">{webhooks} per second</option>
                     <option value="minute">{webhooks} per minute</option>
                 </select>
             </div>
-            {errors.rate_limit && <FieldError message={errors.rate_limit} />}
+            {errors.rate_limit && <FieldError>{errors.rate_limit}</FieldError>}
             {!hasLimit && (
                 <button
                     type="button"
@@ -314,12 +310,12 @@ function RateFields({
                         setLimit('');
                         setOpen(false);
                     }}
-                    className="text-xs font-semibold text-ink/60 hover:text-ink"
+                    className="rounded-sm text-xs font-semibold text-ink-subtle underline-offset-2 hover:text-ink hover:underline"
                 >
                     Cancel, no limit
                 </button>
             )}
-            <p className="text-xs text-ink/60">
+            <p className="text-xs text-ink-subtle">
                 Extra webhooks wait their turn. None are dropped. Leave blank for no limit.
             </p>
         </div>
@@ -338,12 +334,8 @@ function UrlInput(props: {
             name="url"
             type="url"
             required
-            className="block min-w-0 flex-1 rounded-lg border border-ink/20 bg-white px-3 py-2 font-mono text-[13px] text-ink shadow-xs outline-none placeholder:text-ink/35 focus:border-kingfisher focus:ring-2 focus:ring-kingfisher/25"
+            className="control min-w-0 flex-1 basis-56 font-mono text-[13px]"
             {...props}
         />
     );
-}
-
-function FieldError({ message }: { message: string }) {
-    return <span className="mt-1.5 block text-xs font-medium text-red-700">{message}</span>;
 }

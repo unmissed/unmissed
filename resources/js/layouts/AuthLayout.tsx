@@ -14,12 +14,12 @@ export default function AuthLayout({
     const { status } = usePage().props;
 
     return (
-        <div className="flex min-h-screen flex-col items-center justify-center bg-ink px-4 py-12">
+        <div className="on-ink flex min-h-screen flex-col items-center justify-center bg-ink bg-[radial-gradient(60rem_32rem_at_50%_-8rem,rgb(46_155_255/0.16),transparent)] px-4 py-12">
             <Head title={`${title} · Unmissed`} />
             <img src={logo} alt="Unmissed" className="mb-10 h-10 w-auto" />
-            <div className="w-full max-w-sm rounded-2xl bg-paper p-6 shadow-2xl sm:p-8">
+            <div className="auth-card w-full max-w-sm animate-rise rounded-2xl bg-paper p-6 shadow-2xl ring-1 ring-white/10 sm:p-8">
                 <h1 className="text-xl font-bold tracking-tight text-ink">{title}</h1>
-                <p className="mt-1 text-sm text-ink/65">{subtitle}</p>
+                <p className="mt-1 text-sm text-ink-muted">{subtitle}</p>
                 {status && (
                     <p
                         role="status"

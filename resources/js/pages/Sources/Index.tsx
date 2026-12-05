@@ -1,26 +1,20 @@
 import { Link, usePage } from '@inertiajs/react';
+import { CaretRightIcon } from '@phosphor-icons/react/dist/ssr/CaretRight';
 import { cn } from 'cn';
-import { buttonClass, Card, CopyField, PageHeader } from '@/components/ui';
+import { buttonClass, Card, Chip, CopyButton, PageHeader, type Tone } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
-import { timeAgo } from '@/lib/format';
+import { dateTime, timeAgo } from '@/lib/format';
 import type { SourceHealth, SourceSummary } from '@/types';
 import mark from '../../../images/unmissed-mark-on-light.svg';
 
-const chipClass = 'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold';
-
-const tones = {
-    red: { className: 'bg-red-600/10 text-red-700 hover:bg-red-600/15', dot: 'bg-red-600' },
-    amber: { className: 'bg-amber/15 text-amber-ink hover:bg-amber/25', dot: 'bg-amber' },
-    good: { className: 'bg-kingfisher/12 text-kingfisher-deep hover:bg-kingfisher/20', dot: 'bg-kingfisher' },
-};
-
-function describe(health: SourceHealth): { label: string; tone: keyof typeof tones; query: string } {
+function describe(health: SourceHealth): { label: string; tone: Tone; query: string; live?: boolean } {
     switch (health.state) {
         case 'down':
             return {
                 label: health.count > 0 ? `App down · ${health.count.toLocaleString()} waiting` : 'App down',
                 tone: 'red',
                 query: '',
+                live: true,
             };
         case 'gave_up':
             return { label: `${health.count.toLocaleString()} gave up`, tone: 'red', query: '?status=failed&since=7d' };
@@ -33,29 +27,113 @@ function describe(health: SourceHealth): { label: string; tone: keyof typeof ton
                 query: '?status=rejected&since=24h',
             };
         case 'sending':
-            return { label: `${health.count.toLocaleString()} sending`, tone: 'good', query: '?status=pending' };
+            return { label: `${health.count.toLocaleString()} sending`, tone: 'neutral', query: '?status=pending' };
         case 'healthy':
             return { label: 'All delivered', tone: 'good', query: '' };
     }
 }
 
-function HealthBadge({ source, health }: { source: SourceSummary; health: SourceHealth }) {
-    const { label, tone, query } = describe(health);
+const edges: Partial<Record<Tone, string>> = { red: 'before:bg-red-600', amber: 'before:bg-amber' };
+
+function needsAttention(source: SourceSummary) {
+    const tone = source.health && describe(source.health).tone;
+
+    return tone === 'red' || tone === 'amber';
+}
+
+function SourceCard({ source }: { source: SourceSummary }) {
+    const health = source.health ? describe(source.health) : null;
 
     return (
-        <Link href={`/sources/${source.id}${query}`} className={cn(chipClass, tones[tone].className)}>
-            <span className={cn('size-1.5 rounded-full', tones[tone].dot)} />
-            {label}
-        </Link>
+        <li>
+            <Card
+                className={cn(
+                    'group relative min-w-0 overflow-hidden p-5 transition-[box-shadow] duration-150 ease-out before:absolute before:inset-y-0 before:left-0 before:w-1 hover:shadow-[0_2px_8px_rgb(14_20_40/0.08)] hover:ring-ink/25 has-[a.cover:focus-visible]:ring-2 has-[a.cover:focus-visible]:ring-kingfisher-deep',
+                    health && edges[health.tone],
+                )}
+            >
+                <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
+                    <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                            <h2 className="text-lg font-bold break-words text-ink">
+                                <Link
+                                    href={`/sources/${source.id}`}
+                                    className="cover outline-hidden after:absolute after:inset-0 group-hover:text-kingfisher-deep"
+                                >
+                                    {source.name}
+                                </Link>
+                            </h2>
+                            {health && (
+                                <Link
+                                    href={`/sources/${source.id}${health.query}`}
+                                    className="relative z-10 rounded-full transition-opacity duration-150 hover:opacity-80"
+                                >
+                                    <Chip tone={health.tone} live={health.live}>
+                                        {health.label}
+                                    </Chip>
+                                </Link>
+                            )}
+                            {source.signatures_unchecked && (
+                                <Chip tone="amber" dot={false}>
+                                    Signatures not checked
+                                </Chip>
+                            )}
+                        </div>
+                        <div className="mt-1.5 truncate text-sm text-ink-subtle">
+                            Forwards to{' '}
+                            <span className="font-mono text-[13px] text-ink-muted">{source.destinations[0]}</span>
+                            {source.destinations.length > 1 && ` and ${source.destinations.length - 1} more`}
+                        </div>
+                    </div>
+                    <div className="text-sm tabular-nums sm:text-right">
+                        <div className="font-semibold text-ink">
+                            {source.webhooks_count.toLocaleString()} webhook
+                            {source.webhooks_count === 1 ? '' : 's'}
+                        </div>
+                        <div
+                            className="text-ink-subtle"
+                            title={source.last_received_at ? dateTime(source.last_received_at) : undefined}
+                        >
+                            {source.last_received_at ? `Last ${timeAgo(source.last_received_at)}` : 'None yet'}
+                        </div>
+                    </div>
+                </div>
+                <div className="mt-3.5 flex items-center justify-between gap-3 border-t border-ink/8 pt-2.5 -mb-2">
+                    <CopyButton
+                        value={source.receiving_url}
+                        label={`Copy receiving URL for ${source.name}`}
+                        idle="Copy receiving URL"
+                        className="relative z-10 -ml-2 min-h-8 min-w-0 rounded-md px-2 hover:bg-paper pointer-coarse:min-h-11"
+                    />
+                    <span className="flex items-center gap-1 text-sm font-semibold text-ink-muted transition-colors duration-150 group-hover:text-kingfisher-deep">
+                        View webhooks
+                        <CaretRightIcon
+                            weight="bold"
+                            aria-hidden
+                            className="size-3.5 transition-transform duration-150 ease-out group-hover:translate-x-0.5"
+                        />
+                    </span>
+                </div>
+            </Card>
+        </li>
     );
 }
 
 export default function Index({ sources }: { sources: SourceSummary[] }) {
     const admin = usePage().props.auth.user?.role === 'admin';
+    const troubled = sources.filter(needsAttention).length;
 
     return (
         <AppLayout title="Sources">
-            <PageHeader title="Sources">
+            <PageHeader
+                title="Sources"
+                description={
+                    sources.length > 0 &&
+                    (troubled > 0
+                        ? `${troubled} of ${sources.length} ${troubled === 1 ? 'needs' : 'need'} attention.`
+                        : `${sources.length === 1 ? 'Your source is' : `All ${sources.length} sources are`} delivering.`)
+                }
+            >
                 {admin && sources.length > 0 && (
                     <Link href="/sources/create" className={buttonClass()}>
                         New source
@@ -69,7 +147,7 @@ export default function Index({ sources }: { sources: SourceSummary[] }) {
                     <h2 className="mt-6 text-lg font-bold text-ink">Catch your first webhook</h2>
                     {admin ? (
                         <>
-                            <p className="mt-2 max-w-md text-sm text-ink/65">
+                            <p className="mt-2 max-w-md text-sm text-pretty text-ink-muted">
                                 Add a source for each service that sends you webhooks. You get a URL to give that
                                 service, and Unmissed passes every webhook on to your app.
                             </p>
@@ -78,66 +156,17 @@ export default function Index({ sources }: { sources: SourceSummary[] }) {
                             </Link>
                         </>
                     ) : (
-                        <p className="mt-2 max-w-md text-sm text-ink/65">
+                        <p className="mt-2 max-w-md text-sm text-pretty text-ink-muted">
                             No sources yet. An admin can add one for each service that sends you webhooks.
                         </p>
                     )}
                 </Card>
             ) : (
-                <div className="mt-6 grid gap-4">
+                <ul className="mt-6 grid gap-3">
                     {sources.map((source) => (
-                        <Card key={source.id} className="min-w-0 p-5 transition hover:ring-ink/25">
-                            <div className="flex flex-wrap items-start justify-between gap-3">
-                                <div className="min-w-0">
-                                    <Link
-                                        href={`/sources/${source.id}`}
-                                        className="text-lg font-bold break-words text-ink hover:text-kingfisher-deep"
-                                    >
-                                        {source.name}
-                                    </Link>
-                                    <div className="mt-0.5 truncate text-sm text-ink/60">
-                                        Forwards to{' '}
-                                        <span className="font-mono text-[13px]">{source.destinations[0]}</span>
-                                        {source.destinations.length > 1 &&
-                                            ` and ${source.destinations.length - 1} more`}
-                                    </div>
-                                    {(source.health || source.signatures_unchecked) && (
-                                        <div className="mt-2 flex flex-wrap gap-2">
-                                            {source.health && <HealthBadge source={source} health={source.health} />}
-                                            {source.signatures_unchecked && (
-                                                <span className={cn(chipClass, 'bg-amber/15 text-amber-ink')}>
-                                                    Signatures not checked
-                                                </span>
-                                            )}
-                                        </div>
-                                    )}
-                                </div>
-                                <div className="text-sm sm:text-right">
-                                    <div className="font-semibold text-ink">
-                                        {source.webhooks_count.toLocaleString()} webhook
-                                        {source.webhooks_count === 1 ? '' : 's'}
-                                    </div>
-                                    <div className="text-ink/60">
-                                        {source.last_received_at
-                                            ? `Last ${timeAgo(source.last_received_at)}`
-                                            : 'None yet'}
-                                    </div>
-                                </div>
-                            </div>
-                            <div className="mt-4 flex flex-wrap items-center gap-3">
-                                <div className="min-w-0 flex-1 basis-64">
-                                    <CopyField value={source.receiving_url} label="Copy receiving URL" />
-                                </div>
-                                <Link
-                                    href={`/sources/${source.id}`}
-                                    className={cn(buttonClass('secondary'), 'w-full sm:w-auto')}
-                                >
-                                    View webhooks
-                                </Link>
-                            </div>
-                        </Card>
+                        <SourceCard key={source.id} source={source} />
                     ))}
-                </div>
+                </ul>
             )}
         </AppLayout>
     );

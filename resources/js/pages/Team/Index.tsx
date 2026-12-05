@@ -1,7 +1,6 @@
 import { Form, router, usePage } from '@inertiajs/react';
-import { cn } from 'cn';
 import ConfirmDialog from '@/components/ConfirmDialog';
-import { Button, Card, CopyField, PageHeader } from '@/components/ui';
+import { Button, Card, Chip, CopyField, FieldError, PageHeader, Section } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { timeAgo } from '@/lib/format';
 import type { Role } from '@/types';
@@ -22,19 +21,13 @@ interface Invite {
     emailed: boolean;
 }
 
-const selectClass =
-    'rounded-lg border border-ink/20 bg-white px-2.5 py-2 text-sm text-ink shadow-xs outline-none focus:border-kingfisher focus:ring-2 focus:ring-kingfisher/25';
+const selectClass = 'control control-select';
 
 function RoleBadge({ role }: { role: Role }) {
     return (
-        <span
-            className={cn(
-                'rounded-full px-2.5 py-0.5 text-xs font-semibold',
-                role === 'admin' ? 'bg-amber/15 text-amber-ink' : 'bg-ink/5 text-ink/60',
-            )}
-        >
+        <Chip tone={role === 'admin' ? 'amber' : 'neutral'} dot={false}>
             {role === 'admin' ? 'Admin' : 'Member'}
-        </span>
+        </Chip>
     );
 }
 
@@ -56,142 +49,153 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
 
     return (
         <AppLayout title="Team">
-            <PageHeader title="Team" />
-            <ul className="mt-2 max-w-2xl space-y-0.5 text-sm text-ink/65">
-                <li>Admins manage sources, alerts and the team.</li>
-                <li>Members see every webhook and can send them again.</li>
-            </ul>
+            <PageHeader title="Team" description="Everyone who can sign in to this Unmissed server." />
 
-            <Card className="mt-6 max-w-2xl p-6">
-                <ul className="divide-y divide-ink/8">
-                    {users.map((member) => (
-                        <li key={member.id} className="flex flex-wrap items-center gap-3 py-3 first:pt-0">
-                            <span className="min-w-0 flex-1 truncate text-sm text-ink">
-                                {member.email}
-                                {member.you && <span className="text-ink/50"> (you)</span>}
-                            </span>
-                            {admin && !member.you ? (
-                                <>
-                                    <select
-                                        value={member.role}
-                                        onChange={(event) => changeRole(member, event.target.value as Role)}
-                                        aria-label={`Role for ${member.email}`}
-                                        className={selectClass}
-                                    >
-                                        <option value="member">Member</option>
-                                        <option value="admin">Admin</option>
-                                    </select>
-                                    <Button variant="secondary" onClick={() => resetPassword(member)}>
-                                        Reset password
-                                    </Button>
-                                    <ConfirmDialog
-                                        destructive
-                                        title={`Remove ${member.email}?`}
-                                        description="They won't be able to sign in."
-                                        action="Remove member"
-                                        onConfirm={(visit) =>
-                                            router.delete(`/users/${member.id}`, { ...visit, preserveScroll: true })
-                                        }
-                                    >
-                                        Remove
-                                    </ConfirmDialog>
-                                </>
-                            ) : (
-                                <RoleBadge role={member.role} />
-                            )}
-                        </li>
-                    ))}
-                    {invites.map((invite) => (
-                        <li key={`invite-${invite.id}`} className="flex flex-wrap items-center gap-3 py-3">
-                            <span className="min-w-0 flex-1 truncate text-sm text-ink/70">
-                                {invite.email}{' '}
-                                <span className="text-xs text-ink/50">
-                                    invited by {invite.emailed ? 'email' : 'link'}, link expires{' '}
-                                    {timeAgo(invite.expires_at)}
-                                </span>
-                            </span>
-                            <RoleBadge role={invite.role} />
-                            {admin && (
-                                <Button variant="secondary" onClick={() => cancel(invite)}>
-                                    Cancel invite
-                                </Button>
-                            )}
-                        </li>
-                    ))}
-                </ul>
+            <div className="mt-8 divide-y divide-ink/10 *:py-8 *:first:pt-0 *:last:pb-0">
+                <Section
+                    title="Members"
+                    description="Admins manage sources, alerts and the team. Members see every webhook and can send them again."
+                >
+                    <Card className="px-6 py-2">
+                        <ul className="divide-y divide-ink/8">
+                            {users.map((member) => (
+                                <li key={member.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-4">
+                                    <span className="min-w-0 flex-1 basis-56 text-sm font-medium wrap-anywhere text-ink">
+                                        {member.email}
+                                        {member.you && <span className="font-normal text-ink-subtle"> (you)</span>}
+                                    </span>
+                                    {admin && !member.you ? (
+                                        <>
+                                            <select
+                                                value={member.role}
+                                                onChange={(event) => changeRole(member, event.target.value as Role)}
+                                                aria-label={`Role for ${member.email}`}
+                                                className={selectClass}
+                                            >
+                                                <option value="member">Member</option>
+                                                <option value="admin">Admin</option>
+                                            </select>
+                                            <Button variant="secondary" onClick={() => resetPassword(member)}>
+                                                Reset password
+                                            </Button>
+                                            <ConfirmDialog
+                                                destructive
+                                                title={`Remove ${member.email}?`}
+                                                description="They won't be able to sign in."
+                                                action="Remove member"
+                                                onConfirm={(visit) =>
+                                                    router.delete(`/users/${member.id}`, {
+                                                        ...visit,
+                                                        preserveScroll: true,
+                                                    })
+                                                }
+                                            >
+                                                Remove
+                                            </ConfirmDialog>
+                                        </>
+                                    ) : (
+                                        <RoleBadge role={member.role} />
+                                    )}
+                                </li>
+                            ))}
+                            {invites.map((invite) => (
+                                <li
+                                    key={`invite-${invite.id}`}
+                                    className="flex flex-wrap items-center gap-x-3 gap-y-2 py-4"
+                                >
+                                    <span className="min-w-0 flex-1 basis-56 text-sm wrap-anywhere text-ink-muted">
+                                        {invite.email}
+                                        <span className="block text-xs text-ink-subtle">
+                                            invited by {invite.emailed ? 'email' : 'link'}, link expires{' '}
+                                            {timeAgo(invite.expires_at)}
+                                        </span>
+                                    </span>
+                                    <RoleBadge role={invite.role} />
+                                    {admin && (
+                                        <Button variant="secondary" onClick={() => cancel(invite)}>
+                                            Cancel invite
+                                        </Button>
+                                    )}
+                                </li>
+                            ))}
+                        </ul>
+                    </Card>
 
-                {typeof invite_link === 'string' && (
-                    <div className="mt-4 rounded-lg bg-paper/60 p-3">
-                        <div className="text-sm font-semibold text-ink">Send them this link</div>
-                        <p className="mt-1 text-xs text-ink/60">
-                            It works once, for 7 days. It's only shown now, so copy it before you leave.
-                        </p>
-                        {typeof invite_email === 'string' && (
-                            <p className="mt-1 text-xs break-words text-ink/60">
-                                Anyone with this link can join as {invite_email}, so send it privately.
+                    {typeof reset_link === 'string' && (
+                        <div className="mt-4 animate-rise rounded-xl bg-white p-4 ring-1 ring-kingfisher/40">
+                            <div className="text-sm font-semibold break-words text-ink">
+                                Send {typeof reset_email === 'string' ? reset_email : 'them'} this link
+                            </div>
+                            <p className="mt-1 text-xs text-ink-subtle">
+                                It lets them choose a new password. It works once, for an hour, and anyone with it can
+                                sign in as them, so send it privately. It's only shown now.
                             </p>
-                        )}
-                        <div className="mt-2">
-                            <CopyField value={invite_link} label="Copy invite link" />
+                            <div className="mt-2">
+                                <CopyField value={reset_link} label="Copy reset link" />
+                            </div>
                         </div>
-                    </div>
-                )}
-
-                {typeof reset_link === 'string' && (
-                    <div className="mt-4 rounded-lg bg-paper/60 p-3">
-                        <div className="text-sm font-semibold break-words text-ink">
-                            Send {typeof reset_email === 'string' ? reset_email : 'them'} this link
-                        </div>
-                        <p className="mt-1 text-xs text-ink/60">
-                            It lets them choose a new password. It works once, for an hour, and anyone with it can sign
-                            in as them, so send it privately. It's only shown now.
-                        </p>
-                        <div className="mt-2">
-                            <CopyField value={reset_link} label="Copy reset link" />
-                        </div>
-                    </div>
-                )}
+                    )}
+                </Section>
 
                 {admin && (
-                    <Form
-                        action="/invites"
-                        method="post"
-                        resetOnSuccess
-                        options={{ preserveScroll: true }}
-                        className="mt-5 border-t border-ink/10 pt-5"
+                    <Section
+                        title="Invite a teammate"
+                        description="They get a link to choose a password. It works once, for 7 days."
                     >
-                        {({ errors, processing }) => (
-                            <>
-                                <label className="text-sm font-semibold text-ink" htmlFor="invite-email">
-                                    Invite a teammate
-                                </label>
-                                <div className="mt-1.5 flex gap-2">
-                                    <input
-                                        id="invite-email"
-                                        name="email"
-                                        type="email"
-                                        required
-                                        placeholder="teammate@example.com"
-                                        className="block min-w-0 flex-1 rounded-lg border border-ink/20 bg-white px-3 py-2 text-sm text-ink shadow-xs outline-none placeholder:text-ink/35 focus:border-kingfisher focus:ring-2 focus:ring-kingfisher/25"
-                                    />
-                                    <select name="role" defaultValue="member" aria-label="Role" className={selectClass}>
-                                        <option value="member">Member</option>
-                                        <option value="admin">Admin</option>
-                                    </select>
-                                    <Button type="submit" disabled={processing}>
-                                        Invite
-                                    </Button>
+                        <Card className="p-6">
+                            {typeof invite_link === 'string' && (
+                                <div className="mb-5 animate-rise rounded-lg bg-kingfisher/8 p-4 ring-1 ring-kingfisher/30">
+                                    <div className="text-sm font-semibold text-ink">Send them this link</div>
+                                    <p className="mt-1 text-xs text-ink-subtle">
+                                        It works once, for 7 days. It's only shown now, so copy it before you leave.
+                                    </p>
+                                    {typeof invite_email === 'string' && (
+                                        <p className="mt-1 text-xs break-words text-ink-subtle">
+                                            Anyone with this link can join as {invite_email}, so send it privately.
+                                        </p>
+                                    )}
+                                    <div className="mt-2">
+                                        <CopyField value={invite_link} label="Copy invite link" />
+                                    </div>
                                 </div>
-                                {errors.email && (
-                                    <span className="mt-1.5 block text-xs font-medium text-red-700">
-                                        {errors.email}
-                                    </span>
+                            )}
+
+                            <Form action="/invites" method="post" resetOnSuccess options={{ preserveScroll: true }}>
+                                {({ errors, processing }) => (
+                                    <>
+                                        <label className="text-sm font-semibold text-ink" htmlFor="invite-email">
+                                            Email
+                                        </label>
+                                        <div className="mt-1.5 flex flex-wrap gap-2">
+                                            <input
+                                                id="invite-email"
+                                                name="email"
+                                                type="email"
+                                                required
+                                                placeholder="teammate@example.com"
+                                                className="control min-w-0 flex-1 basis-full sm:basis-56"
+                                            />
+                                            <select
+                                                name="role"
+                                                defaultValue="member"
+                                                aria-label="Role"
+                                                className={selectClass}
+                                            >
+                                                <option value="member">Member</option>
+                                                <option value="admin">Admin</option>
+                                            </select>
+                                            <Button type="submit" disabled={processing}>
+                                                Invite
+                                            </Button>
+                                        </div>
+                                        {errors.email && <FieldError>{errors.email}</FieldError>}
+                                    </>
                                 )}
-                            </>
-                        )}
-                    </Form>
+                            </Form>
+                        </Card>
+                    </Section>
                 )}
-            </Card>
+            </div>
         </AppLayout>
     );
 }

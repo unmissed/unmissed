@@ -26,11 +26,12 @@ describe('className overrides', () => {
         expect(classes).not.toContain('px-4');
     });
 
-    it('lets a field set its width and keep its error border and focus ring', () => {
+    it('lets a field set its width and keep its control style and error state', () => {
         const markup = renderToStaticMarkup(<Field label="URL" error="Required" className="w-28" />);
         const classes = markup.match(/<input[^>]*class="([^"]*)"/)![1].split(' ');
 
-        expect(classes).toEqual(expect.arrayContaining(['w-28', 'border-red-600', 'focus:ring-2', 'px-3']));
+        expect(classes).toEqual(expect.arrayContaining(['w-28', 'control']));
         expect(classes).not.toContain('w-full');
+        expect(markup).toContain('aria-invalid="true"');
     });
 });

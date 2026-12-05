@@ -1,31 +1,61 @@
+import { CheckIcon } from '@phosphor-icons/react/dist/ssr/Check';
+import { CopyIcon } from '@phosphor-icons/react/dist/ssr/Copy';
+import { WarningCircleIcon } from '@phosphor-icons/react/dist/ssr/WarningCircle';
 import { cn } from 'cn';
-import { useState, type ButtonHTMLAttributes, type ComponentProps, type ReactNode } from 'react';
+import { useId, useRef, useState, type ButtonHTMLAttributes, type ComponentProps, type ReactNode } from 'react';
 import type { DeliveryStatus } from '@/types';
 
 const buttonVariants = {
-    primary: 'bg-amber text-ink hover:bg-amber-deep',
-    secondary: 'bg-white text-ink ring-1 ring-ink/15 hover:bg-paper-deep',
-    danger: 'bg-white text-red-700 ring-1 ring-red-700/25 hover:bg-red-50',
+    primary: 'bg-amber text-ink shadow-[inset_0_-1px_0_rgb(14_20_40/0.2)] hover:bg-amber-deep',
+    secondary: 'bg-white text-ink ring-1 ring-ink/15 hover:bg-paper hover:ring-ink/30',
+    danger: 'bg-white text-red-700 ring-1 ring-red-700/25 hover:bg-red-50 hover:ring-red-700/40',
     destructive: 'bg-red-700 text-white hover:bg-red-800',
 };
 
-export function buttonClass(variant: keyof typeof buttonVariants = 'primary') {
+const buttonSizes = {
+    md: 'min-h-10 px-4 py-2 text-sm pointer-coarse:min-h-11',
+    sm: 'min-h-8 px-3 py-1 text-xs pointer-coarse:min-h-11',
+};
+
+export function buttonClass(variant: keyof typeof buttonVariants = 'primary', size: keyof typeof buttonSizes = 'md') {
     return cn(
-        'inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60',
+        'inline-flex items-center justify-center gap-2 rounded-lg font-semibold whitespace-nowrap transition-[background-color,box-shadow,color,translate] duration-150 ease-out select-none active:translate-y-px disabled:cursor-not-allowed disabled:opacity-60 disabled:active:translate-y-0',
+        buttonSizes[size],
         buttonVariants[variant],
     );
 }
 
 export function Button({
     variant = 'primary',
+    size = 'md',
     className,
     ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: keyof typeof buttonVariants }) {
-    return <button className={cn(buttonClass(variant), className)} {...props} />;
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+    variant?: keyof typeof buttonVariants;
+    size?: keyof typeof buttonSizes;
+}) {
+    return <button className={cn(buttonClass(variant, size), className)} {...props} />;
 }
 
+export const linkClass = 'rounded-sm font-semibold text-kingfisher-deep underline-offset-2 hover:underline';
+
+export const labelClass = 'text-xs font-semibold tracking-wide text-ink-subtle uppercase';
+
 export function Card({ children, className }: { children: ReactNode; className?: string }) {
-    return <div className={cn('rounded-xl bg-white ring-1 ring-ink/10', className)}>{children}</div>;
+    return (
+        <div className={cn('rounded-xl bg-white shadow-[0_1px_2px_rgb(14_20_40/0.05)] ring-1 ring-ink/10', className)}>
+            {children}
+        </div>
+    );
+}
+
+export function FieldError({ id, children }: { id?: string; children: ReactNode }) {
+    return (
+        <span id={id} className="mt-1.5 flex items-start gap-1 text-xs font-medium text-red-700">
+            <WarningCircleIcon weight="fill" aria-hidden className="mt-px size-3.5 shrink-0" />
+            {children}
+        </span>
+    );
 }
 
 export function Field({
@@ -35,76 +65,179 @@ export function Field({
     className,
     ...props
 }: ComponentProps<'input'> & { label: string; error?: string; hint?: string }) {
+    const id = useId();
+    const note = error ? `${id}-error` : hint ? `${id}-hint` : undefined;
+
     return (
         <label className="block">
             <span className="text-sm font-semibold text-ink">{label}</span>
             <input
-                className={cn(
-                    'mt-1.5 block w-full rounded-lg border bg-white px-3 py-2 text-sm text-ink shadow-xs outline-none placeholder:text-ink/35 focus:border-kingfisher focus:ring-2 focus:ring-kingfisher/25',
-                    error ? 'border-red-600' : 'border-ink/20',
-                    className,
-                )}
+                aria-invalid={error ? true : undefined}
+                aria-describedby={note}
+                className={cn('control mt-1.5 w-full', className)}
                 {...props}
             />
-            {hint && !error && <span className="mt-1.5 block text-xs text-ink/60">{hint}</span>}
-            {error && <span className="mt-1.5 block text-xs font-medium text-red-700">{error}</span>}
+            {hint && !error && (
+                <span id={`${id}-hint`} className="mt-1.5 block text-xs text-ink-subtle">
+                    {hint}
+                </span>
+            )}
+            {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
         </label>
     );
 }
 
-const statusStyles: Record<
-    DeliveryStatus | 'rejected' | 'duplicate',
-    { label: string; className: string; dot: string }
-> = {
-    pending: { label: 'Sending', className: 'bg-ink/5 text-ink/70', dot: 'bg-ink/40 animate-pulse' },
-    retrying: { label: 'Retrying', className: 'bg-amber/15 text-amber-ink', dot: 'bg-amber animate-pulse' },
-    delivered: { label: 'Delivered', className: 'bg-kingfisher/12 text-kingfisher-deep', dot: 'bg-kingfisher' },
-    failed: { label: 'Failed', className: 'bg-red-600/10 text-red-700', dot: 'bg-red-600' },
-    rejected: { label: 'Rejected', className: 'bg-red-600/10 text-red-700', dot: 'bg-red-600' },
-    duplicate: { label: 'Duplicate', className: 'bg-ink/5 text-ink/60', dot: 'bg-ink/30' },
+const tones = {
+    neutral: { chip: 'bg-ink/6 text-ink-muted', dot: 'bg-ink/40' },
+    amber: { chip: 'bg-amber/15 text-amber-ink', dot: 'bg-amber' },
+    good: { chip: 'bg-kingfisher/12 text-kingfisher-deep', dot: 'bg-kingfisher' },
+    red: { chip: 'bg-red-600/10 text-red-700', dot: 'bg-red-600' },
 };
 
-export function StatusBadge({ status }: { status: DeliveryStatus | 'rejected' | 'duplicate' }) {
-    const style = statusStyles[status];
+export type Tone = keyof typeof tones;
 
+export function Chip({
+    tone,
+    dot = true,
+    live = false,
+    className,
+    children,
+}: {
+    tone: Tone;
+    dot?: boolean;
+    live?: boolean;
+    className?: string;
+    children: ReactNode;
+}) {
     return (
         <span
             className={cn(
-                'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold',
-                style.className,
+                'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap',
+                tones[tone].chip,
+                className,
             )}
         >
-            <span className={cn('size-1.5 rounded-full', style.dot)} />
-            {style.label}
+            {dot && <Dot tone={tone} live={live} />}
+            {children}
         </span>
     );
 }
 
-export function CopyField({ value, label }: { value: string; label?: string }) {
-    const [copied, setCopied] = useState(false);
+export function Dot({ tone, live = false, className }: { tone: Tone; live?: boolean; className?: string }) {
+    return (
+        <span aria-hidden className={cn('relative size-1.5 shrink-0 rounded-full', tones[tone].dot, className)}>
+            {live && <span className={cn('absolute -inset-1 animate-ripple rounded-full', tones[tone].dot)} />}
+        </span>
+    );
+}
 
-    async function copy() {
-        await navigator.clipboard.writeText(value);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
-    }
+type Status = DeliveryStatus | 'rejected' | 'duplicate';
+
+const statuses: Record<Status, { label: string; tone: Tone }> = {
+    pending: { label: 'Sending', tone: 'neutral' },
+    retrying: { label: 'Retrying', tone: 'amber' },
+    delivered: { label: 'Delivered', tone: 'good' },
+    failed: { label: 'Failed', tone: 'red' },
+    rejected: { label: 'Rejected', tone: 'red' },
+    duplicate: { label: 'Duplicate', tone: 'neutral' },
+};
+
+/** `live` ripples the dot of a status that's still in progress. Keep it to one badge per page. */
+export function StatusBadge({ status, live = false }: { status: Status; live?: boolean }) {
+    const { label, tone } = statuses[status];
 
     return (
-        <div className="flex min-w-0 items-stretch overflow-hidden rounded-lg ring-1 ring-ink/15">
+        <Chip tone={tone} live={live && (status === 'pending' || status === 'retrying')}>
+            {label}
+        </Chip>
+    );
+}
+
+export function useCopy(value: string) {
+    const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
+    const reset = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+    async function copy() {
+        clearTimeout(reset.current);
+
+        try {
+            await navigator.clipboard.writeText(value);
+            setState('copied');
+        } catch {
+            setState('failed');
+        }
+
+        reset.current = setTimeout(() => setState('idle'), 2000);
+    }
+
+    return { state, copy };
+}
+
+export function CopyButton({
+    value,
+    label = 'Copy',
+    idle = 'Copy',
+    className,
+}: {
+    value: string;
+    label?: string;
+    idle?: string;
+    className?: string;
+}) {
+    const { state, copy } = useCopy(value);
+    const copied = state === 'copied';
+
+    return (
+        <button
+            type="button"
+            onClick={copy}
+            aria-label={label}
+            className={cn(
+                'inline-flex min-w-21 shrink-0 items-center justify-center gap-1.5 px-3 text-xs font-semibold transition-colors duration-150 ease-out',
+                copied ? 'text-kingfisher-deep' : state === 'failed' ? 'text-red-700' : 'text-ink',
+                className,
+            )}
+        >
+            <span className="relative size-3.5">
+                <CopyIcon
+                    weight="bold"
+                    aria-hidden
+                    className={cn(
+                        'absolute inset-0 size-3.5 transition-[opacity,scale] duration-150 ease-out',
+                        copied && 'scale-50 opacity-0',
+                    )}
+                />
+                <CheckIcon
+                    weight="bold"
+                    aria-hidden
+                    className={cn(
+                        'absolute inset-0 size-3.5 transition-[opacity,scale] duration-150 ease-out',
+                        !copied && 'scale-50 opacity-0',
+                    )}
+                />
+            </span>
+            <span aria-hidden>{copied ? 'Copied' : state === 'failed' ? "Couldn't copy" : idle}</span>
+            <span role="status" className="sr-only">
+                {copied ? 'Copied' : state === 'failed' ? "Couldn't copy. Select the text and copy it." : ''}
+            </span>
+        </button>
+    );
+}
+
+export function CopyField({ value, label }: { value: string; label?: string }) {
+    return (
+        <div className="flex min-h-10 min-w-0 items-stretch overflow-hidden rounded-lg ring-1 ring-ink/15 pointer-coarse:min-h-11">
             <code
-                className="min-w-0 flex-1 truncate bg-paper/60 px-3 py-2 font-mono text-[13px] text-ink"
+                className="flex min-w-0 flex-1 items-center bg-paper/60 px-3 font-mono text-[13px] text-ink select-all"
                 title={value}
             >
-                {value}
+                <span className="truncate">{value}</span>
             </code>
-            <button
-                type="button"
-                onClick={copy}
-                aria-label={label ?? 'Copy'}
-                className="shrink-0 border-l border-ink/15 bg-white px-3 text-xs font-semibold text-ink hover:bg-paper-deep"
-            >
-                {copied ? 'Copied' : 'Copy'}
-            </button>
+            <CopyButton
+                value={value}
+                label={label}
+                className="border-l border-ink/15 bg-white -outline-offset-2 hover:bg-paper"
+            />
         </div>
     );
 }
@@ -113,20 +246,46 @@ export function PageHeader({
     title,
     children,
     eyebrow,
+    description,
 }: {
     title: ReactNode;
     children?: ReactNode;
     eyebrow?: ReactNode;
+    description?: ReactNode;
 }) {
     return (
         <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="min-w-0">
-                {eyebrow && <div className="mb-1 truncate text-sm text-ink/60">{eyebrow}</div>}
+                {eyebrow && <div className="mb-1 truncate text-sm text-ink-subtle">{eyebrow}</div>}
                 <h1 tabIndex={-1} className="truncate text-2xl font-bold tracking-tight text-ink outline-hidden">
                     {title}
                 </h1>
+                {description && <p className="mt-2 max-w-2xl text-sm text-pretty text-ink-muted">{description}</p>}
             </div>
             {children && <div className="flex items-center gap-2">{children}</div>}
         </div>
+    );
+}
+
+/** A settings block: what it is on the left, the controls on the right. */
+export function Section({
+    title,
+    description,
+    children,
+    className,
+}: {
+    title: ReactNode;
+    description?: ReactNode;
+    children: ReactNode;
+    className?: string;
+}) {
+    return (
+        <section className={cn('grid gap-x-10 gap-y-4 lg:grid-cols-[17rem_minmax(0,1fr)]', className)}>
+            <div>
+                <h2 className="text-base font-bold text-ink">{title}</h2>
+                {description && <p className="mt-1 text-sm text-pretty text-ink-muted">{description}</p>}
+            </div>
+            <div className="min-w-0">{children}</div>
+        </section>
     );
 }

@@ -4,7 +4,7 @@ import { CaretDownIcon } from '@phosphor-icons/react/dist/ssr/CaretDown';
 import { useEffect, useState } from 'react';
 
 const itemClass =
-    'block w-full px-3 py-2 text-left text-sm text-ink select-none data-highlighted:bg-paper-deep focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-kingfisher-deep aria-[current=page]:font-semibold';
+    'flex min-h-10 w-full items-center px-3 py-2 text-left text-sm text-ink -outline-offset-2 transition-colors duration-100 select-none data-highlighted:bg-paper aria-[current=page]:font-semibold pointer-coarse:min-h-11';
 
 export default function UserMenu({ email, url }: { email: string; url: string }) {
     const [open, setOpen] = useState(false);
@@ -17,7 +17,7 @@ export default function UserMenu({ email, url }: { email: string; url: string })
         <Menu.Root open={open} onOpenChange={setOpen} modal={false}>
             <Menu.Trigger
                 aria-label="Account menu"
-                className="flex shrink-0 items-center gap-1 rounded-full p-1 text-paper/70 hover:bg-white/10 hover:text-paper focus-visible:outline-2 focus-visible:outline-paper data-popup-open:bg-white/10 data-popup-open:text-paper sm:ml-2"
+                className="flex shrink-0 items-center gap-1 rounded-full p-1 text-paper/70 hover:bg-white/10 hover:text-paper transition-colors duration-150 data-popup-open:bg-white/10 data-popup-open:text-paper sm:ml-2"
             >
                 <span
                     aria-hidden
@@ -25,14 +25,18 @@ export default function UserMenu({ email, url }: { email: string; url: string })
                 >
                     {email.charAt(0).toUpperCase()}
                 </span>
-                <CaretDownIcon weight="bold" aria-hidden className="mr-0.5 size-4" />
+                <CaretDownIcon
+                    weight="bold"
+                    aria-hidden
+                    className="mr-0.5 size-4 transition-transform duration-150 ease-out in-data-popup-open:rotate-180"
+                />
             </Menu.Trigger>
 
             <Menu.Portal>
                 <Menu.Positioner side="bottom" align="end" sideOffset={8} collisionPadding={16} className="z-50">
-                    <Menu.Popup className="w-60 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl bg-white py-1 shadow-lg ring-1 ring-ink/10 outline-hidden">
+                    <Menu.Popup className="w-60 max-w-[calc(100vw-2rem)] origin-(--transform-origin) overflow-hidden rounded-xl bg-white py-1 shadow-lg ring-1 ring-ink/10 outline-hidden transition-[opacity,scale] duration-150 ease-out data-ending-style:scale-95 data-ending-style:opacity-0 data-ending-style:duration-100 data-starting-style:scale-95 data-starting-style:opacity-0">
                         <Menu.Group>
-                            <Menu.GroupLabel className="mb-1 border-b border-ink/10 px-3 pt-2 pb-2.5 text-sm wrap-anywhere text-ink/60">
+                            <Menu.GroupLabel className="mb-1 border-b border-ink/10 px-3 pt-2 pb-2.5 text-sm wrap-anywhere text-ink-subtle">
                                 {email}
                             </Menu.GroupLabel>
                             <Menu.LinkItem

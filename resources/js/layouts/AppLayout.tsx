@@ -3,38 +3,42 @@ import type { ReactNode } from 'react';
 import UserMenu from '@/components/UserMenu';
 import logo from '../../images/unmissed-logo-on-dark.svg';
 
+const navLinkClass =
+    'relative rounded-md px-3 py-1.5 font-medium text-paper/75 transition-colors duration-150 ease-out hover:bg-white/10 hover:text-paper aria-[current=page]:text-paper after:absolute after:inset-x-3 after:-bottom-1.5 after:h-0.5 after:origin-left after:scale-x-0 after:rounded-full after:bg-amber after:transition-transform after:duration-200 after:ease-out aria-[current=page]:after:scale-x-100 sm:after:-bottom-[17px]';
+
 export default function AppLayout({ title, children }: { title: string; children: ReactNode }) {
     const { props, url } = usePage();
     const { auth } = props;
+    const path = url.split(/[?#]/)[0];
+    const current = (...roots: string[]) =>
+        roots.some((root) => path === root || path.startsWith(`${root}/`)) ? 'page' : undefined;
 
     return (
         <div className="min-h-screen">
             <Head title={`${title} · Unmissed`} />
 
-            <header className="bg-ink">
-                <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-1 gap-y-1 px-4 py-2 sm:h-16 sm:flex-nowrap sm:px-6 sm:py-0">
-                    <Link href="/sources" className="mr-auto flex shrink-0 items-center" aria-label="Unmissed home">
+            <header className="on-ink sticky top-0 z-40 bg-ink">
+                <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-1 gap-y-1 px-4 pt-2 pb-2.5 sm:h-16 sm:flex-nowrap sm:px-6 sm:py-0">
+                    <Link
+                        href="/sources"
+                        className="mr-auto flex shrink-0 items-center rounded-md"
+                        aria-label="Unmissed home"
+                    >
                         <img src={logo} alt="Unmissed" className="h-6 w-auto sm:h-7" />
                     </Link>
-                    <nav className="order-last -mx-3 flex w-[calc(100%+1.5rem)] items-center gap-1 overflow-x-auto text-sm sm:order-none sm:mx-0 sm:w-auto sm:shrink-0 sm:overflow-visible">
-                        <Link
-                            href="/sources"
-                            className="rounded-md px-3 py-1.5 font-medium text-paper/80 hover:bg-white/10 hover:text-paper focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-paper"
-                        >
+                    <nav
+                        aria-label="Main"
+                        className="order-last -mx-3 flex w-[calc(100%+1.5rem)] items-center gap-1 text-sm sm:order-none sm:mx-0 sm:w-auto sm:shrink-0"
+                    >
+                        <Link href="/sources" aria-current={current('/sources', '/webhooks')} className={navLinkClass}>
                             Sources
                         </Link>
                         {auth.user?.role === 'admin' && (
-                            <Link
-                                href="/alerts"
-                                className="rounded-md px-3 py-1.5 font-medium text-paper/80 hover:bg-white/10 hover:text-paper focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-paper"
-                            >
+                            <Link href="/alerts" aria-current={current('/alerts')} className={navLinkClass}>
                                 Alerts
                             </Link>
                         )}
-                        <Link
-                            href="/tokens"
-                            className="rounded-md px-3 py-1.5 font-medium text-paper/80 hover:bg-white/10 hover:text-paper focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-paper"
-                        >
+                        <Link href="/tokens" aria-current={current('/tokens')} className={navLinkClass}>
                             CLI
                         </Link>
                     </nav>
@@ -42,7 +46,7 @@ export default function AppLayout({ title, children }: { title: string; children
                 </div>
             </header>
 
-            <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">{children}</main>
+            <main className="mx-auto max-w-6xl animate-rise px-4 py-8 sm:px-6 sm:py-10">{children}</main>
         </div>
     );
 }
