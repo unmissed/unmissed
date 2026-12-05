@@ -268,6 +268,14 @@ impl AuditEntry {
                 "Unmissed disconnected {}'s app {name}, since one of its old sign-ins was used again, which can mean someone copied it.",
                 self.detail("owner").unwrap_or("someone")
             ),
+            AuditAction::AppDisconnected
+                if self.via == AuditVia::OauthClient && self.via_id.is_some() && self.via_id == self.subject_id =>
+            {
+                format!(
+                    "{} signed out of {name}.",
+                    self.actor_email.as_deref().unwrap_or("Someone since removed")
+                )
+            }
             AuditAction::AppDisconnected => format!("{who} disconnected {name}."),
             AuditAction::AppLimited => format!(
                 "{who} made {}'s connected app {name} read-only, since viewers can only look.",

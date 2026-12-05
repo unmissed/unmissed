@@ -86,31 +86,51 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<(), String> {
-    let store = Store::from_env()?;
     let mut out = Output::terminal(cli.json);
     let server = cli.server.filter(|server| !server.trim().is_empty());
     let token = cli.token.filter(|token| !token.trim().is_empty());
 
     match cli.command {
-        Command::Login { url, no_browser } => login(&store, url.or(server), no_browser, &mut out),
-        Command::Logout => logout(&store, server, token.is_some(), &mut out),
-        Command::Whoami => whoami(&connect(&store, server, token)?, &mut out),
-        Command::Listen { source, forward } => {
-            listen::run(&connect(&store, server, token)?, source.as_deref(), &forward)
+        Command::Login { url, no_browser } => login(&Store::from_env()?, url.or(server), no_browser, &mut out),
+        Command::Logout => logout(&Store::from_env()?, server, token.is_some(), &mut out),
+        Command::Whoami => whoami(&connect(server, token, Store::from_env)?, &mut out),
+        Command::Listen { .. } if out.json => {
+            Err("`unmissed listen` doesn't have JSON output. Run it without --json.".to_owned())
         }
-        Command::Webhooks(command) => webhooks::run(&connect(&store, server, token)?, command, &mut out),
+        Command::Listen { source, forward } => {
+            listen::run(&connect(server, token, Store::from_env)?, source.as_deref(), &forward)
+        }
+        Command::Webhooks(command) => webhooks::run(&connect(server, token, Store::from_env)?, command, &mut out),
         Command::Sources { command } => sources::run(
-            &connect(&store, server, token)?,
+            &connect(server, token, Store::from_env)?,
             command.unwrap_or(sources::Command::List),
             &mut out,
         ),
-        Command::Destinations(command) => destinations::run(&connect(&store, server, token)?, command, &mut out),
+        Command::Destinations(command) => {
+            destinations::run(&connect(server, token, Store::from_env)?, command, &mut out)
+        }
     }
 }
 
 /// The server to talk to and how to sign in: an API token when one is set, otherwise the
-/// sign-in saved by `unmissed login`.
-fn connect(store: &Store, server: Option<String>, token: Option<String>) -> Result<Api, String> {
+/// sign-in saved by `unmissed login`. A token never reads the saved sign-ins, so it works
+/// wherever a script runs, and never goes to a server it wasn't meant for.
+fn connect(
+    server: Option<String>,
+    token: Option<String>,
+    store: impl FnOnce() -> Result<Store, String>,
+) -> Result<Api, String> {
+    if let Some(token) = token {
+        let server = server.ok_or(
+            "Say which server this token is for. Set UNMISSED_URL or pass --server, like https://hooks.example.com.",
+        )?;
+        return Ok(Api {
+            server: login::server_url(&server)?,
+            auth: Auth::Token(token),
+        });
+    }
+
+    let store = store()?;
     let credentials = store.load()?;
     let server = match server {
         Some(server) => login::server_url(&server)?,
@@ -118,14 +138,14 @@ fn connect(store: &Store, server: Option<String>, token: Option<String>) -> Resu
             "Sign in first with `unmissed login <your server's address>`. For scripts, set UNMISSED_URL and UNMISSED_TOKEN to a token from the CLI page.",
         )?,
     };
+    if !credentials.sign_ins.contains_key(&server) {
+        return Err(auth::not_signed_in(&server));
+    }
 
-    let auth = match token {
-        Some(token) => Auth::Token(token),
-        None if credentials.sign_ins.contains_key(&server) => Auth::SignIn(store.clone()),
-        None => return Err(auth::not_signed_in(&server)),
-    };
-
-    Ok(Api { server, auth })
+    Ok(Api {
+        server,
+        auth: Auth::SignIn(store),
+    })
 }
 
 fn login(store: &Store, server: Option<String>, no_browser: bool, out: &mut Output) -> Result<(), String> {
@@ -172,17 +192,29 @@ fn login(store: &Store, server: Option<String>, no_browser: bool, out: &mut Outp
 
 fn logout(store: &Store, server: Option<String>, token_set: bool, out: &mut Output) -> Result<(), String> {
     let server = match server {
-        Some(server) => login::server_url(&server)?,
-        None => match store.load()?.default {
-            Some(server) => server,
-            None => {
-                out.line("You're not signed in.");
-                return Ok(());
-            }
-        },
+        Some(server) => Some(login::server_url(&server)?),
+        None => store.load()?.default,
+    };
+    let Some(server) = server else {
+        if out.json {
+            out.print_json(&json!({ "server": null, "signed_out": false, "disconnected": false }));
+        } else {
+            out.line("You're not signed in.");
+        }
+        return Ok(());
     };
 
-    let message = match login::logout(store, &server)? {
+    let signed_out = login::logout(store, &server)?;
+    if out.json {
+        out.print_json(&json!({
+            "server": server,
+            "signed_out": signed_out.is_some(),
+            "disconnected": signed_out == Some(true),
+        }));
+        return Ok(());
+    }
+
+    let message = match signed_out {
         None => format!("You're not signed in to {server}."),
         Some(true) => format!("Signed out of {server}."),
         Some(false) => format!(
@@ -302,14 +334,18 @@ mod tests {
     fn a_token_wins_over_a_sign_in_and_a_sign_in_needs_no_token() {
         let (_dir, store) = auth::test_store_with(auth::test_sign_in("https://hooks.example.com", auth::now()));
 
-        let api = connect(&store, None, None).unwrap();
+        let api = connect(None, None, || Ok(store.clone())).unwrap();
         assert_eq!(api.server, "https://hooks.example.com");
         assert!(matches!(api.auth, Auth::SignIn(_)));
 
-        let api = connect(&store, Some("https://hooks.example.com/".into()), Some("unm_x".into())).unwrap();
+        let api = connect(Some("https://hooks.example.com/".into()), Some("unm_x".into()), || {
+            panic!("a token read the saved sign-ins")
+        })
+        .unwrap();
+        assert_eq!(api.server, "https://hooks.example.com");
         assert!(matches!(api.auth, Auth::Token(ref token) if token == "unm_x"));
 
-        let error = connect(&store, Some("https://other.example.com".into()), None)
+        let error = connect(Some("https://other.example.com".into()), None, || Ok(store.clone()))
             .err()
             .unwrap();
         assert!(
@@ -323,9 +359,31 @@ mod tests {
         let dir = auth::tempdir::Dir::new();
         let store = Store::at(dir.path());
 
-        let error = connect(&store, None, Some("unm_x".into())).err().unwrap();
-
+        let error = connect(None, None, || Ok(store.clone())).err().unwrap();
         assert!(error.starts_with("Sign in first with `unmissed login"), "{error}");
+
+        // A token never falls back to whichever server was signed in to last.
+        let (_dir, store) = auth::test_store_with(auth::test_sign_in("https://hooks.example.com", auth::now()));
+        let error = connect(None, Some("unm_x".into()), || Ok(store.clone())).err().unwrap();
+        assert_eq!(
+            error,
+            "Say which server this token is for. Set UNMISSED_URL or pass --server, like https://hooks.example.com."
+        );
+    }
+
+    #[test]
+    fn logging_out_with_json_says_what_happened() {
+        let dir = auth::tempdir::Dir::new();
+        let store = Store::at(dir.path());
+        let (mut out, printed, _) = captured(true, None);
+
+        logout(&store, None, true, &mut out).unwrap();
+
+        let printed: Value = serde_json::from_str(&text(&printed)).unwrap();
+        assert_eq!(
+            printed,
+            json!({"server": null, "signed_out": false, "disconnected": false})
+        );
     }
 
     #[test]

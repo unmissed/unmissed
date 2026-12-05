@@ -389,6 +389,49 @@ mod tests {
 
     #[test]
     fn a_stream_ending_with_its_token_reconnects_quietly() {
+        let renewals = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let renewed = renewals.clone();
+        let server = TestServer::start(move |request| match request.path.as_str() {
+            "/oauth/token" => {
+                let n = renewed.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                Reply::json(
+                    200,
+                    json!({"access_token": format!("unm_at_{n}"), "refresh_token": format!("unm_rt_{n}"), "expires_in": 30}),
+                )
+            }
+            // The first stream ends as its token runs out. The second, when the source is gone.
+            _ if request.query.contains_key("after") => Reply::json(404, json!({"message": "Not Found"})),
+            _ => Reply {
+                status: 200,
+                headers: vec![("content-type".into(), "text/event-stream".into())],
+                body: "event: ready\ndata: 7\n\n".into(),
+            },
+        });
+        let (_dir, store) = crate::auth::test_store_with(crate::auth::test_sign_in(&server.url, now() - 10));
+        let api = Api {
+            server: server.url.clone(),
+            auth: Auth::SignIn(store),
+        };
+        let source = Source {
+            id: 4,
+            name: "Stripe".into(),
+        };
+        let started = Instant::now();
+
+        let error = listen(&api, &source, "http://127.0.0.1:9/webhooks", Paths::V1).unwrap_err();
+
+        assert_eq!(error, "There's no source Stripe. It may have been deleted.");
+        let streams = server.requests_to("/api/v1/sources/4/stream");
+        assert_eq!(streams.len(), 2);
+        assert_eq!(streams[0].bearer(), Some("unm_at_1"));
+        assert_eq!(streams[1].bearer(), Some("unm_at_2"));
+        assert_eq!(streams[1].query["after"], "7");
+        // A noisy reconnect waits a second first.
+        assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn only_a_token_about_to_run_out_counts_as_expired() {
         assert!(expired(Some(now() - 5)));
         assert!(expired(Some(now() + 30)));
         assert!(!expired(Some(now() + 600)));

@@ -42,7 +42,7 @@ export UNMISSED_URL=https://hooks.example.com
 export UNMISSED_TOKEN=unm_...
 ```
 
-A token wins over a sign-in. Revoke it on the CLI page to stop it working.
+A token wins over a sign-in and always needs `UNMISSED_URL` (or `--server`), so it only goes to the server you name. Revoke it on the CLI page to stop it working.
 
 ## Send webhooks to your app
 
@@ -83,7 +83,7 @@ unmissed destinations list
 
 ## For scripts and agents
 
-Add `--json` to any command for the server's JSON instead of text. Errors go to stderr with a plain reason and what to do next, and the exit code is 1.
+Add `--json` to any command but `listen` for the server's JSON instead of text. With `--json`, commands that would ask first need `--yes`. Errors go to stderr with a plain reason and what to do next, and the exit code is 1.
 
 Run `unmissed --help`, or `--help` after any command, for every option.
 

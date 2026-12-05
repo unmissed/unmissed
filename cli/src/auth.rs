@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::Failure;
 use crate::http;
+use crate::output::clean;
 
 /// The CLI's client ID on every Unmissed server.
 pub const CLIENT_ID: &str = "unmissed-cli";
@@ -182,11 +183,11 @@ impl Store {
                 self.save(&credentials)?;
                 Ok(renewed)
             }
-            Err(Refresh::Ended(reason)) => {
+            Err(Refresh::Ended) => {
                 credentials.forget(server);
                 self.save(&credentials)?;
                 Err(Failure::ended(format!(
-                    "Your sign-in to {server} ended. {reason} Run `unmissed login {server}` to sign in again."
+                    "Your sign-in to {server} ended. Run `unmissed login {server}` to sign in again."
                 )))
             }
             Err(Refresh::Failed(message)) => Err(Failure::new(message)),
@@ -231,7 +232,7 @@ pub struct TokenError {
 
 enum Refresh {
     /// The server won't renew it, so signing in again is the only way back.
-    Ended(String),
+    Ended,
     /// Couldn't renew it this time, like when the server can't be reached.
     Failed(String),
 }
@@ -268,11 +269,11 @@ fn refresh(saved: &SignIn) -> Result<SignIn, Refresh> {
     }
 
     match serde_json::from_str::<TokenError>(&body) {
-        Ok(error) if error.error == "invalid_grant" => Err(Refresh::Ended(error.error_description.unwrap_or_default())),
+        Ok(error) if error.error == "invalid_grant" => Err(Refresh::Ended),
         _ if status.as_u16() == 429 => Err(Refresh::Failed(http::too_many(&response))),
         Ok(error) => Err(Refresh::Failed(format!(
             "{server} wouldn't renew your sign-in: {}",
-            error.error_description.unwrap_or(error.error)
+            clean(&error.error_description.unwrap_or(error.error))
         ))),
         Err(_) => Err(Refresh::Failed(format!(
             "{server} had a problem renewing your sign-in ({status}). Try again in a moment."
@@ -407,13 +408,12 @@ mod tests {
 
         let error = store.access_token(&server.url, None).unwrap_err().message;
 
-        assert!(
-            error.starts_with(&format!("Your sign-in to {} ended.", server.url)),
-            "{error}"
-        );
-        assert!(
-            error.ends_with(&format!("Run `unmissed login {}` to sign in again.", server.url)),
-            "{error}"
+        assert_eq!(
+            error,
+            format!(
+                "Your sign-in to {0} ended. Run `unmissed login {0}` to sign in again.",
+                server.url
+            )
         );
         assert!(store.load().unwrap().sign_ins.is_empty());
     }

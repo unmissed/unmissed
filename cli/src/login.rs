@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::auth::{CLIENT_ID, SignIn, Store, TokenError, Tokens, now};
 use crate::http;
+use crate::output::clean;
 
 /// How long the CLI waits for the browser.
 pub const WAIT: Duration = Duration::from_secs(5 * 60);
@@ -67,19 +68,15 @@ pub fn login(store: &Store, server: &str, open: &mut dyn FnMut(&str)) -> Result<
             "{server} doesn't support signing in from the CLI yet. Update Unmissed on the server, or set UNMISSED_TOKEN to a token from its CLI page."
         )
     })?;
-    // A server can only send the CLI to sign in for its own API, so tokens never go elsewhere (RFC 9728).
-    let api = format!("{server}/api/v1");
-    if !same_url(&resource.resource, &api) {
-        let elsewhere = resource.resource.trim_end_matches("/api/v1");
-        return Err(format!(
-            "{server} says its API is at {}. Sign in there instead: unmissed login {elsewhere}",
-            resource.resource
-        ));
-    }
+    check_resource(server, &resource.resource)?;
     let issuer = resource
         .authorization_servers
         .first()
         .ok_or_else(|| format!("{server} didn't say where to sign in. Update Unmissed on the server."))?;
+    let mismatched = || format!("{server} gave mismatched sign-in details. Check the address, or ask whoever runs it.");
+    if !same_origin(issuer, server) {
+        return Err(mismatched());
+    }
     let metadata: ServerMetadata = get_json(
         &agent,
         server,
@@ -89,10 +86,14 @@ pub fn login(store: &Store, server: &str, open: &mut dyn FnMut(&str)) -> Result<
         ),
     )?
     .ok_or_else(|| format!("{server} didn't say where to sign in. Update Unmissed on the server."))?;
-    if !same_url(&metadata.issuer, issuer) {
-        return Err(format!(
-            "{server} gave mismatched sign-in details. Check the address, or ask whoever runs it."
-        ));
+    // Every sign-in step stays on the server's own origin, so a token is never sent to another
+    // host, or over plain http when the server is on https.
+    let on_server = [&metadata.authorization_endpoint, &metadata.token_endpoint]
+        .into_iter()
+        .chain(&metadata.revocation_endpoint)
+        .all(|endpoint| same_origin(endpoint, server));
+    if !same_url(&metadata.issuer, issuer) || !on_server {
+        return Err(mismatched());
     }
     if !metadata.code_challenge_methods_supported.is_empty()
         && !metadata
@@ -149,7 +150,7 @@ pub fn login(store: &Store, server: &str, open: &mut dyn FnMut(&str)) -> Result<
         let reason = serde_json::from_str::<TokenError>(&body)
             .ok()
             .and_then(|error| error.error_description)
-            .unwrap_or_else(|| format!("it answered {status}"));
+            .map_or_else(|| format!("it answered {status}"), |reason| clean(&reason));
         return Err(format!(
             "{server} didn't finish signing you in: {reason} Run `unmissed login {server}` to try again."
         ));
@@ -239,6 +240,32 @@ fn get_json<T: serde::de::DeserializeOwned>(agent: &ureq::Agent, server: &str, u
         .map_err(|_| format!("{server} didn't answer like an Unmissed server. Check the address."))
 }
 
+/// A server can only send the CLI to sign in for its own API, so tokens never go elsewhere (RFC 9728).
+fn check_resource(server: &str, resource: &str) -> Result<(), String> {
+    if same_url(resource, &format!("{server}/api/v1")) {
+        return Ok(());
+    }
+    if server.starts_with("https:") && resource.starts_with("http:") {
+        return Err(format!(
+            "{server} says its API is at {}, which isn't secure. Ask whoever runs it to set the server's address to {server}.",
+            clean(resource)
+        ));
+    }
+
+    Err(format!(
+        "{server} says its API is at {}. Sign in there instead: unmissed login {}",
+        clean(resource),
+        clean(resource.trim_end_matches("/api/v1"))
+    ))
+}
+
+fn same_origin(url: &str, server: &str) -> bool {
+    match (url::Url::parse(url), url::Url::parse(server)) {
+        (Ok(url), Ok(server)) => url.origin() == server.origin(),
+        _ => false,
+    }
+}
+
 fn same_url(a: &str, b: &str) -> bool {
     match (url::Url::parse(a), url::Url::parse(b)) {
         (Ok(a), Ok(b)) => a.origin() == b.origin() && a.path().trim_end_matches('/') == b.path().trim_end_matches('/'),
@@ -322,7 +349,7 @@ fn callback(mut stream: TcpStream, state: &str, issuer: Option<&str>) -> Callbac
     }
     // RFC 9207: the answer came from the server the CLI asked, not one pretending to be it.
     if let Some(issuer) = issuer
-        && !param("iss").is_some_and(|iss| same_url(&iss, issuer))
+        && param("iss").as_deref() != Some(issuer)
     {
         respond(
             &mut stream,
@@ -347,7 +374,7 @@ fn callback(mut stream: TcpStream, state: &str, issuer: Option<&str>) -> Callbac
             "access_denied" => "You cancelled the sign-in. Run `unmissed login` to try again.".to_owned(),
             _ => format!(
                 "The sign-in didn't work: {}. Run `unmissed login` to try again.",
-                param("error_description").unwrap_or(error)
+                clean(&param("error_description").unwrap_or(error))
             ),
         });
     }
@@ -641,6 +668,49 @@ mod tests {
             "{error}"
         );
         assert!(error.ends_with("unmissed login https://other.example.com"), "{error}");
+    }
+
+    #[test]
+    fn a_server_cant_send_tokens_to_another_host() {
+        let server = TestServer::start(|request| {
+            let base = format!("http://{}", request.headers["host"]);
+            match request.path.as_str() {
+                "/.well-known/oauth-protected-resource/api/v1" => Reply::json(
+                    200,
+                    json!({"resource": format!("{base}/api/v1"), "authorization_servers": [base]}),
+                ),
+                _ => Reply::json(
+                    200,
+                    json!({
+                        "issuer": base,
+                        "authorization_endpoint": format!("{base}/oauth/authorize"),
+                        "token_endpoint": "https://tokens.example.com/oauth/token",
+                    }),
+                ),
+            }
+        });
+        let dir = tempdir::Dir::new();
+        let store = Store::at(dir.path().join("config"));
+
+        let error = login(&store, &server.url, &mut |_| panic!("opened the browser")).unwrap_err();
+
+        assert_eq!(
+            error,
+            format!(
+                "{} gave mismatched sign-in details. Check the address, or ask whoever runs it.",
+                server.url
+            )
+        );
+    }
+
+    #[test]
+    fn a_server_on_https_cant_send_the_sign_in_over_http() {
+        assert_eq!(
+            check_resource("https://hooks.example.com", "http://hooks.example.com/api/v1").unwrap_err(),
+            "https://hooks.example.com says its API is at http://hooks.example.com/api/v1, which isn't secure. \
+             Ask whoever runs it to set the server's address to https://hooks.example.com."
+        );
+        assert!(check_resource("https://hooks.example.com", "https://hooks.example.com/api/v1/").is_ok());
     }
 
     #[test]

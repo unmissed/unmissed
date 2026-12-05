@@ -233,7 +233,10 @@ fn show(api: &Api, id: i64, full: bool, out: &mut Output) -> Result<(), String> 
         _ => format!("\nBody, {}", size(total)),
     };
     out.line(heading);
-    out.line(clean(body["content"].as_str().unwrap_or_default()));
+    // Indented like the headers, so nothing in a body can pass for the CLI's own lines.
+    for line in clean(body["content"].as_str().unwrap_or_default()).lines() {
+        out.line(format!("  {line}"));
+    }
 
     let destinations = webhook["destinations"].as_array().cloned().unwrap_or_default();
     let deliveries = webhook["deliveries"].as_array().cloned().unwrap_or_default();
@@ -324,7 +327,15 @@ fn failures(api: &Api, filters: Filters, out: &mut Output) -> Result<(), String>
 }
 
 fn resend_one(api: &Api, id: i64, args: ResendArgs, out: &mut Output) -> Result<(), String> {
-    if args.status.is_some() || args.search.is_some() || args.before.is_some() || args.dry_run {
+    let filters = &args.filters;
+    if args.status.is_some()
+        || args.search.is_some()
+        || args.before.is_some()
+        || args.dry_run
+        || filters.source.is_some()
+        || filters.since.is_some()
+        || filters.until.is_some()
+    {
         return Err(format!(
             "To resend webhook #{id}, pass only its id and --destination. To resend many, leave out the id."
         ));
@@ -373,7 +384,13 @@ fn resend_many(api: &Api, args: ResendArgs, out: &mut Output) -> Result<(), Stri
             .query("dry_run", Some(dry_run))
     };
 
-    let preview = send_waiting(api, &call(args.before, true), out)?;
+    // Pinned to the webhooks there are now, so ones arriving while the person decides aren't
+    // sent too.
+    let pinned = match args.before {
+        Some(before) => Some(before),
+        None => newest(api)?.map(|id| id + 1),
+    };
+    let preview = send_waiting(api, &call(pinned, true), out)?;
     let matched = preview["matched"].as_u64().unwrap_or(0);
     if args.dry_run || matched == 0 {
         if out.json {
@@ -395,7 +412,7 @@ fn resend_many(api: &Api, args: ResendArgs, out: &mut Output) -> Result<(), Stri
         return Ok(());
     }
 
-    let mut before = args.before;
+    let mut before = pinned;
     let mut resent = 0;
     let mut batches = Vec::new();
     loop {
@@ -422,6 +439,13 @@ fn resend_many(api: &Api, args: ResendArgs, out: &mut Output) -> Result<(), Stri
     }
 
     Ok(())
+}
+
+/// The id of the newest webhook, if there is one.
+fn newest(api: &Api) -> Result<Option<i64>, String> {
+    let page = api.send(&Call::get("/api/v1/webhooks").query("limit", Some(1)))?;
+
+    Ok(page["webhooks"][0]["id"].as_i64())
 }
 
 /// Sends the call, waiting out the resend rate limit rather than stopping partway through.
@@ -603,8 +627,8 @@ mod tests {
             shown.contains("Body, the first 18 bytes of 8.8 KB. Add --full for all of it.\n"),
             "{shown}"
         );
-        // A body can't send escape codes to the terminal.
-        assert!(shown.contains("{\"id\":\"evt_1\\u{1b}[2J\"}"), "{shown}");
+        // A body can't send escape codes to the terminal, or pass for the CLI's own lines.
+        assert!(shown.contains("\n  {\"id\":\"evt_1\\u{1b}[2J\"}\n"), "{shown}");
         assert!(
             shown.contains("  Destination #3 https://app.example.com/…  retrying  2 attempts, last answered 500, next try 2026-12-05 12:30:00\n"),
             "{shown}"
@@ -678,12 +702,24 @@ mod tests {
             server.requests_to("/api/v1/webhooks/42/resends")[0].query["destination"],
             "3"
         );
+
+        // Filters only narrow a bulk resend, so with an id they'd be quietly ignored.
+        let mut args = resend_args(None, false);
+        args.id = Some(42);
+        let error = run(&api(&server), Command::Resend(args), &mut out).unwrap_err();
+        assert_eq!(
+            error,
+            "To resend webhook #42, pass only its id and --destination. To resend many, leave out the id."
+        );
     }
 
     /// A bulk resend endpoint holding `matching` webhooks, capped at 1,000 a request.
     fn bulk_server(matching: u64) -> TestServer {
         let sent = Arc::new(Mutex::new(0u64));
         TestServer::start(move |request| {
+            if request.path == "/api/v1/webhooks" {
+                return Reply::json(200, json!({"webhooks": [{"id": 4999}], "next_before": 4999}));
+            }
             if request.query["dry_run"] == "true" {
                 return Reply::json(
                     200,
@@ -724,7 +760,8 @@ mod tests {
             .iter()
             .map(|request| request.query.get("before").map(String::as_str))
             .collect();
-        assert_eq!(befores, [None, None, Some("4000"), Some("3000")]);
+        // Pinned to the newest webhook when it started, so new arrivals aren't resent too.
+        assert_eq!(befores, [Some("5000"), Some("5000"), Some("4000"), Some("3000")]);
         assert!(
             requests
                 .iter()
@@ -746,6 +783,7 @@ mod tests {
 
         assert_eq!(text(&printed), "12 webhooks match.\nNothing was resent.\n");
         assert_eq!(server.requests_to("/api/v1/resends").len(), 1);
+        assert_eq!(server.requests_to("/api/v1/webhooks")[0].query["limit"], "1");
     }
 
     #[test]

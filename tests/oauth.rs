@@ -952,10 +952,7 @@ async fn the_cli_signs_out_by_revoking_its_token(app: Application) -> laravel::R
         .await?
         .expect("an entry");
     assert_eq!(entry.action, AuditAction::AppDisconnected);
-    assert_eq!(
-        entry.sentence(),
-        format!("{}, via Unmissed CLI, disconnected Unmissed CLI.", user.email)
-    );
+    assert_eq!(entry.sentence(), format!("{} signed out of Unmissed CLI.", user.email));
 
     app.post("/oauth/revoke")
         .form([("client_id", clients::CLI)])

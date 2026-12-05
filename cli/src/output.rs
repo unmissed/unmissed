@@ -36,10 +36,14 @@ impl Output {
     }
 
     /// Asks before something that can't be undone. `yes` answers for the person, and without a
-    /// terminal to ask on, the command stops and says how to go ahead.
+    /// terminal to ask on, or with `--json`, where a script reads the answer, the command stops and
+    /// says how to go ahead.
     pub fn confirm(&mut self, question: &str, yes: bool) -> Result<bool, String> {
         if yes {
             return Ok(true);
+        }
+        if self.json {
+            return Err("Add --yes to go ahead without being asked.".to_owned());
         }
 
         (self.ask)(question).ok_or_else(|| "Add --yes to go ahead without being asked.".to_owned())
@@ -222,6 +226,18 @@ mod tests {
     #[test]
     fn control_characters_are_shown_not_run() {
         assert_eq!(clean("a\u{1b}[2Jb\n\tc"), "a\\u{1b}[2Jb\n\tc");
+    }
+
+    #[test]
+    fn a_script_reading_json_is_never_asked() {
+        let (mut out, _, asked) = testing::captured(true, Some(true));
+
+        assert_eq!(
+            out.confirm("Delete it?", false).unwrap_err(),
+            "Add --yes to go ahead without being asked."
+        );
+        assert!(out.confirm("Delete it?", true).unwrap());
+        assert!(asked.borrow().is_empty());
     }
 
     #[test]

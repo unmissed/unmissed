@@ -7,6 +7,7 @@ use ureq::http::{Request, Response};
 
 use crate::auth::Store;
 use crate::http;
+use crate::output::clean;
 
 /// How the CLI proves who it is.
 pub enum Auth {
@@ -232,7 +233,7 @@ impl Api {
             .ok()
             .and_then(|body| serde_json::from_str(&body).ok())
             .unwrap_or(Value::Null);
-        let message = body["message"].as_str().map(str::to_owned);
+        let message = body["message"].as_str().map(clean);
 
         let message = match status {
             401 => match self.auth {
@@ -280,8 +281,8 @@ fn invalid(body: &Value, arguments: &[&str]) -> Option<String> {
                 field => format!("--{}", field.replace('_', "-")),
             };
             let messages: Vec<String> = match messages {
-                Value::Array(messages) => messages.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
-                Value::String(message) => vec![message.clone()],
+                Value::Array(messages) => messages.iter().filter_map(Value::as_str).map(clean).collect(),
+                Value::String(message) => vec![clean(message)],
                 _ => Vec::new(),
             };
             messages.into_iter().map(move |message| format!("{name}: {message}"))
@@ -326,6 +327,12 @@ mod tests {
             "{read_only}"
         );
         assert!(read_only.ends_with("and choose full access to do this."));
+
+        let escaped = failure(
+            || Reply::json(409, json!({"message": "Taken.\u{1b}[2J"})),
+            Call::post("/api/v1/sources"),
+        );
+        assert_eq!(escaped, "Taken.\\u{1b}[2J");
 
         let role = failure(
             || {

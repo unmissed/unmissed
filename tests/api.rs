@@ -359,6 +359,11 @@ async fn a_bulk_resend_through_the_api_needs_a_status(app: Application) -> larav
             "errors.status.0",
             "Choose a status, like failed, before resending webhooks.",
         );
+    app.post("/api/v1/resends?status=&since=1h")
+        .token(&token)
+        .await
+        .assert_status(422)
+        .assert_json_path("errors.status.0", "Use a status, like failed, or leave status out.");
     for (query, field, error) in [
         ("dry_run=maybe", "dry_run", "Use true or false."),
         ("dry_run=", "dry_run", "Use true or false."),
@@ -374,6 +379,16 @@ async fn a_bulk_resend_through_the_api_needs_a_status(app: Application) -> larav
             "before",
             "Use a capped resend's next_before, or leave before out.",
         ),
+        // A blank filter mustn't quietly widen a resend to everything.
+        ("source=", "source", "Use a source's name or id, or leave source out."),
+        (
+            "since=%20",
+            "since",
+            "Use a time, or a span like 1h, or leave since out.",
+        ),
+        ("until=", "until", "Use a time, or a span like 1h, or leave until out."),
+        ("q=", "q", "Use some text to search for, or leave q out."),
+        ("status=failed", "status", "Send status once."),
     ] {
         app.post(format!("/api/v1/resends?status=failed&{query}"))
             .token(&token)
