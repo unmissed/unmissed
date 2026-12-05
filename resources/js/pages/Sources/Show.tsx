@@ -16,7 +16,6 @@ import {
     StatusBadge,
     eyebrowLinkClass,
 } from '@/components/ui';
-import AppLayout from '@/layouts/AppLayout';
 import { bytes, dateTime, timeAgo } from '@/lib/format';
 import type { Destination, EventFilters, EventRow, Source } from '@/types';
 import mark from '../../../images/unmissed-mark-on-light.svg';
@@ -332,7 +331,7 @@ export default function Show({
     const busy = visits > 0 || (q.trim() || null) !== (filters.q?.trim() || null);
 
     return (
-        <AppLayout title={source.name}>
+        <>
             <PageHeader
                 eyebrow={
                     <Link href="/sources" className={eyebrowLinkClass}>
@@ -598,6 +597,8 @@ export default function Show({
                     )}
                 </p>
             )}
-        </AppLayout>
+        </>
     );
 }
+
+Show.layout = ({ source }: { source: Source }) => ({ title: source.name });

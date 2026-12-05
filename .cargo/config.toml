@@ -1,4 +1,3 @@
-include = [{ path = "config.local.toml", optional = true }]
-
-[build]
-build-dir = "{cargo-cache-home}/build/laravel-rust"
+# A file's own values win over the files it includes, and later includes win over earlier ones,
+# so the defaults live in their own file and an untracked config.local.toml can override them.
+include = [{ path = "defaults.toml" }, { path = "config.local.toml", optional = true }]

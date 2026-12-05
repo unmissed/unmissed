@@ -5,7 +5,6 @@ import ConfirmDialog from '@/components/ConfirmDialog';
 import { LocalhostHint } from '@/components/LocalhostHint';
 import SourceForm from '@/components/SourceForm';
 import { Button, Card, CopyField, FieldError, PageHeader, Section, eyebrowLinkClass } from '@/components/ui';
-import AppLayout from '@/layouts/AppLayout';
 import type { Destination, FilterOn, SignatureScheme, Source } from '@/types';
 
 export default function Edit({
@@ -24,7 +23,7 @@ export default function Edit({
     const newUrl = useRef<HTMLInputElement>(null);
 
     return (
-        <AppLayout title={`Edit ${source.name}`}>
+        <>
             <PageHeader
                 eyebrow={
                     <Link href={`/sources/${source.id}`} className={eyebrowLinkClass}>
@@ -116,9 +115,11 @@ export default function Edit({
                     </ConfirmDialog>
                 </Section>
             </div>
-        </AppLayout>
+        </>
     );
 }
+
+Edit.layout = ({ source }: { source: Source }) => ({ title: `Edit ${source.name}` });
 
 function DestinationRow({
     destination,

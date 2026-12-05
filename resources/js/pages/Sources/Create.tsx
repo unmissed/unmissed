@@ -1,11 +1,10 @@
 import { Link } from '@inertiajs/react';
 import SourceForm from '@/components/SourceForm';
 import { Card, PageHeader, Section, eyebrowLinkClass } from '@/components/ui';
-import AppLayout from '@/layouts/AppLayout';
 
 export default function Create() {
     return (
-        <AppLayout title="New source">
+        <>
             <PageHeader
                 eyebrow={
                     <Link href="/sources" className={eyebrowLinkClass}>
@@ -23,6 +22,8 @@ export default function Create() {
                     <SourceForm submitLabel="Create source" />
                 </Card>
             </Section>
-        </AppLayout>
+        </>
     );
 }
+
+Create.layout = { title: 'New source' };

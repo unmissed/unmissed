@@ -3,6 +3,7 @@ import { cn } from 'cn';
 import { CircleNotchIcon } from '@phosphor-icons/react/dist/ssr/CircleNotch';
 import { type ReactNode, useRef, useState } from 'react';
 import { buttonClass } from '@/components/ui';
+import { focusHeadingLater } from '@/lib/focus';
 
 export interface ConfirmVisit {
     onStart: () => void;
@@ -91,14 +92,4 @@ export default function ConfirmDialog({
             </AlertDialog.Portal>
         </AlertDialog.Root>
     );
-}
-
-// The trigger's row, or the whole page, is often gone once the action succeeds. Wait for the page to settle, then
-// give focus to its heading rather than leave it on the document.
-function focusHeadingLater() {
-    setTimeout(() => {
-        if (document.activeElement === document.body) document.querySelector<HTMLElement>('main h1')?.focus();
-    });
-
-    return false;
 }

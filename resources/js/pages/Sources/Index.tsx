@@ -2,7 +2,6 @@ import { Link, usePage } from '@inertiajs/react';
 import { CaretRightIcon } from '@phosphor-icons/react/dist/ssr/CaretRight';
 import { cn } from 'cn';
 import { buttonClass, Card, Chip, CopyButton, PageHeader, type Tone, useCopy } from '@/components/ui';
-import AppLayout from '@/layouts/AppLayout';
 import { dateTime, timeAgo } from '@/lib/format';
 import type { SourceHealth, SourceSummary } from '@/types';
 import mark from '../../../images/unmissed-mark-on-light.svg';
@@ -137,7 +136,7 @@ export default function Index({ sources }: { sources: SourceSummary[] }) {
     const troubled = sources.filter(needsAttention).length;
 
     return (
-        <AppLayout title="Sources">
+        <>
             <PageHeader
                 title="Sources"
                 description={
@@ -188,6 +187,8 @@ export default function Index({ sources }: { sources: SourceSummary[] }) {
                         ))}
                 </ul>
             )}
-        </AppLayout>
+        </>
     );
 }
+
+Index.layout = { title: 'Sources' };
