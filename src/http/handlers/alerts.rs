@@ -1,3 +1,4 @@
+use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::model::create;
 use laravel::prelude::*;
@@ -5,8 +6,11 @@ use laravel::validation::invalid;
 
 pub mod pings;
 
+use serde_json::json;
+
 use crate::actions;
-use crate::models::{Alert, AlertKind, TeamPolicy, User};
+use crate::actions::audit::{self, Entry};
+use crate::models::{Alert, AlertKind, AuditAction, TeamPolicy, User};
 
 #[laravel::input(fills = Alert)]
 #[validate(authorize(TeamPolicy::manage))]
@@ -51,10 +55,16 @@ pub async fn index(Authenticated(me): Authenticated<User>) -> laravel::Result<Pa
     Ok(inertia::render("Alerts/Index", props! { alerts, outages, email_ready }))
 }
 
-pub async fn store(Valid(form): Valid<AlertForm>) -> laravel::Result<Redirect> {
+pub async fn store(Authenticated(me): Authenticated<User>, Valid(form): Valid<AlertForm>) -> laravel::Result<Redirect> {
     let form = form.checked()?;
 
-    let alert = create!(Alert { ..form }).await?;
+    let alert = db::transaction(async |_| {
+        let alert = create!(Alert { ..&form }).await?;
+        audit::record(Some(&me), alert_entry(AuditAction::AlertAdded, &alert)).await?;
+
+        Ok(alert)
+    })
+    .await?;
     let caught_up = actions::alerts::catch_up(&alert).await;
 
     let toast = match (caught_up.down, caught_up.reached.as_slice()) {
@@ -74,9 +84,27 @@ pub async fn store(Valid(form): Valid<AlertForm>) -> laravel::Result<Redirect> {
 pub async fn destroy(Authenticated(me): Authenticated<User>, alert: Alert) -> laravel::Result<Redirect> {
     me.authorize(TeamPolicy::manage, ()).await?;
 
-    alert.delete().await?;
+    db::transaction(async |_| {
+        audit::record(Some(&me), alert_entry(AuditAction::AlertRemoved, &alert)).await?;
+
+        alert.delete().await
+    })
+    .await?;
 
     inertia::flash("toast", "Alert removed.")?;
 
     Ok(redirect!(index))
+}
+
+/// A webhook alert's URL is often a secret, like a Slack incoming webhook, so the log keeps only
+/// where it goes.
+fn alert_entry(action: AuditAction, alert: &Alert) -> Entry {
+    let target = match alert.kind {
+        AlertKind::Email => alert.target.clone(),
+        AlertKind::Webhook => actions::links::masked(&alert.target),
+    };
+
+    Entry::new(action)
+        .on(alert.id, target)
+        .details(json!({ "kind": alert.kind }))
 }

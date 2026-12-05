@@ -4,10 +4,12 @@ use laravel::inertia::{self, Page, props};
 use laravel::mail::{self, Message};
 use laravel::prelude::*;
 use laravel::validation::{InvalidInput, invalid};
+use serde_json::json;
 
+use crate::actions::audit::{self, Entry};
 use crate::actions::{self, links};
 use crate::http::handlers::{password, sources};
-use crate::models::User;
+use crate::models::{AuditAction, User};
 
 #[laravel::input]
 #[validate(anyone)]
@@ -108,6 +110,13 @@ pub async fn update(
         user => user?,
     };
 
+    audit::record(
+        Some(&user),
+        Entry::new(AuditAction::PasswordChanged)
+            .on(user.id as i64, &user.email)
+            .details(json!({ "with": "reset_link" })),
+    )
+    .await?;
     auth.login(&user).await?;
     inertia::flash("toast", "Password changed. You're signed in.")?;
 

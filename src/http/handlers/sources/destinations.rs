@@ -4,9 +4,12 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
+use serde_json::json;
+
+use crate::actions::audit::{self, Entry};
 use crate::actions::{deliveries, filters};
 use crate::http::handlers::sources;
-use crate::models::{Connection, Destination, FilterOn, RatePer, Source, TeamPolicy, User};
+use crate::models::{AuditAction, Connection, Destination, FilterOn, RatePer, Source, TeamPolicy, User};
 
 #[laravel::input(fills = Destination)]
 #[validate(authorize(TeamPolicy::manage))]
@@ -112,7 +115,11 @@ fn per(limit: Option<i32>, per: Option<RatePer>) -> Option<RatePer> {
     limit.map(|_| per.unwrap_or(RatePer::Second))
 }
 
-pub async fn store(source: Source, Valid(form): Valid<DestinationForm>) -> laravel::Result<Redirect> {
+pub async fn store(
+    Authenticated(me): Authenticated<User>,
+    source: Source,
+    Valid(form): Valid<DestinationForm>,
+) -> laravel::Result<Redirect> {
     let (form, filter) = form.normalized()?;
 
     db::transaction(async |_| {
@@ -126,7 +133,13 @@ pub async fn store(source: Source, Valid(form): Valid<DestinationForm>) -> larav
         })
         .await?;
 
-        Ok(())
+        audit::record(
+            Some(&me),
+            Entry::new(AuditAction::DestinationAdded)
+                .on(destination.id, audit::url(&destination.url))
+                .details(json!({ "source": source.name })),
+        )
+        .await
     })
     .await?;
 
@@ -138,6 +151,7 @@ pub async fn store(source: Source, Valid(form): Valid<DestinationForm>) -> larav
 /// Saves the destination's own settings, which apply to every source sending there, and this
 /// source's filter.
 pub async fn update(
+    Authenticated(me): Authenticated<User>,
     source: Source,
     destination: Destination,
     Valid(form): Valid<DestinationForm>,
@@ -151,6 +165,7 @@ pub async fn update(
         let mut connection = connection(&source, &destination).await?;
         let form = form.over(&destination);
         let moved = form.url != destination.url;
+        let before = (destination.clone(), connection.clone());
 
         update!(destination { ..&form }).await?;
         update!(connection {
@@ -159,6 +174,18 @@ pub async fn update(
             filter_values: filter.values.clone(),
         })
         .await?;
+
+        let changes = audit::destination_changes((&before.0, &before.1), (&destination, &connection));
+        if !changes.is_empty() {
+            audit::record(
+                Some(&me),
+                Entry::new(AuditAction::DestinationUpdated)
+                    .on(destination.id, audit::url(&before.0.url))
+                    .changes(changes)
+                    .details(json!({ "source": source.name })),
+            )
+            .await?;
+        }
 
         if moved {
             deliveries::release_held(destination.id).await
@@ -211,6 +238,13 @@ pub async fn destroy(
         .statement()
         .await?;
         connection.delete().await?;
+        audit::record(
+            Some(&me),
+            Entry::new(AuditAction::DestinationDisconnected)
+                .on(destination.id, audit::url(&destination.url))
+                .details(json!({ "source": source.name })),
+        )
+        .await?;
 
         // Nothing can be held for it now, so it isn't down for anyone.
         db::query!(

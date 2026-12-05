@@ -4,8 +4,9 @@ use laravel::mail;
 use laravel::prelude::*;
 
 use crate::actions;
+use crate::actions::audit::{self, Entry};
 use crate::http::handlers::{password_resets, team};
-use crate::models::{TeamPolicy, User};
+use crate::models::{AuditAction, TeamPolicy, User};
 
 pub async fn store(
     Authenticated(me): Authenticated<User>,
@@ -34,6 +35,11 @@ pub async fn store(
         return Ok(redirect!(team::index));
     };
     let link = password_resets::link(&token, &user.email)?;
+    audit::record(
+        Some(&me),
+        Entry::new(AuditAction::ResetLinkMade).on(user.id as i64, &user.email),
+    )
+    .await?;
 
     // As with invites, the log mailer would write a live link to the logs, so without a provider
     // the link is only shown to copy.

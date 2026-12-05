@@ -5,15 +5,17 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::validation::invalid;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 pub mod connections;
 pub mod destinations;
 pub mod replays;
 
+use crate::actions::audit::{self, Entry};
 use crate::http::handlers::ingest;
 use crate::models::{
-    Connection, DedupeBy, DeliveryStatus, Destination, FilterOn, Role, Secret, SignatureScheme, Source, TeamPolicy,
-    User,
+    AuditAction, Connection, DedupeBy, DeliveryStatus, Destination, FilterOn, Role, Secret, SignatureScheme, Source,
+    TeamPolicy, User,
 };
 
 #[laravel::input(fills = Source)]
@@ -436,7 +438,10 @@ pub async fn create(Authenticated(me): Authenticated<User>) -> laravel::Result<P
     Ok(inertia::render("Sources/Create", props! {}))
 }
 
-pub async fn store(Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> {
+pub async fn store(
+    Authenticated(me): Authenticated<User>,
+    Valid(form): Valid<SourceForm>,
+) -> laravel::Result<Redirect> {
     form.check_name(None).await?;
     form.check_secret(None)?;
     let signing_secret = form.sealed_secret(None)?;
@@ -455,6 +460,13 @@ pub async fn store(Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> 
         .await?;
 
         source.add_destination(&url).await?;
+        audit::record(
+            Some(&me),
+            Entry::new(AuditAction::SourceCreated)
+                .on(source.id, &source.name)
+                .details(json!({ "destination": audit::url(&url) })),
+        )
+        .await?;
 
         Ok(source)
     })
@@ -593,7 +605,11 @@ pub async fn edit(Authenticated(me): Authenticated<User>, source: Source) -> lar
     ))
 }
 
-pub async fn update(mut source: Source, Valid(form): Valid<SourceForm>) -> laravel::Result<Redirect> {
+pub async fn update(
+    Authenticated(me): Authenticated<User>,
+    mut source: Source,
+    Valid(form): Valid<SourceForm>,
+) -> laravel::Result<Redirect> {
     form.check_name(Some(source.id)).await?;
     form.check_secret(Some(&source))?;
     let signing_secret = form.sealed_secret(Some(&source))?;
@@ -608,11 +624,27 @@ pub async fn update(mut source: Source, Valid(form): Valid<SourceForm>) -> larav
         _ => "Source saved.".to_owned(),
     };
 
-    update!(source {
-        signing_secret,
-        dedupe_on: form.dedupe_on.filter(|_| form.dedupes_by_id()),
-        dedupe_field: form.dedupe_field.clone().filter(|_| form.dedupes_by_id()),
-        ..&form
+    db::transaction(async |_| {
+        let before = source.clone();
+        update!(source {
+            signing_secret: signing_secret.clone(),
+            dedupe_on: form.dedupe_on.filter(|_| form.dedupes_by_id()),
+            dedupe_field: form.dedupe_field.clone().filter(|_| form.dedupes_by_id()),
+            ..&form
+        })
+        .await?;
+
+        let changes = audit::source_changes(&before, &source);
+        if changes.is_empty() {
+            return Ok(());
+        }
+        audit::record(
+            Some(&me),
+            Entry::new(AuditAction::SourceUpdated)
+                .on(source.id, &before.name)
+                .changes(changes),
+        )
+        .await
     })
     .await?;
 
@@ -625,7 +657,16 @@ pub async fn destroy(Authenticated(me): Authenticated<User>, source: Source) -> 
     me.authorize(TeamPolicy::manage, ()).await?;
 
     // Its destinations stay, with their history, for other sources or to connect again.
-    source.delete().await?;
+    db::transaction(async |_| {
+        audit::record(
+            Some(&me),
+            Entry::new(AuditAction::SourceDeleted).on(source.id, &source.name),
+        )
+        .await?;
+
+        source.delete().await
+    })
+    .await?;
 
     inertia::flash("toast", "Source deleted.")?;
 

@@ -1,10 +1,13 @@
 use laravel::auth::Authenticated;
+use laravel::db;
 use laravel::inertia;
 use laravel::prelude::*;
+use serde_json::json;
 
 use crate::actions;
+use crate::actions::audit::{self, Entry};
 use crate::http::handlers::webhooks;
-use crate::models::{Delivery, Source, TeamPolicy, User, Webhook};
+use crate::models::{AuditAction, Delivery, Destination, Source, TeamPolicy, User, Webhook};
 
 #[laravel::input]
 #[validate(authorize(TeamPolicy::resend))]
@@ -46,7 +49,34 @@ pub async fn store(
         laravel::abort!(404);
     }
 
-    if !actions::webhooks::resend(&webhook, &destinations).await? {
+    let only = match form.destination_id {
+        Some(id) => Destination::find(id)
+            .await?
+            .map(|destination| audit::url(&destination.url)),
+        None => None,
+    };
+    let resent = db::transaction(async |_| {
+        if !actions::webhooks::resend(&webhook, &destinations).await? {
+            return Ok(false);
+        }
+
+        let action = match webhook.rejection {
+            Some(_) => AuditAction::RejectedWebhookForwarded,
+            None => AuditAction::WebhookResent,
+        };
+        audit::record(
+            Some(&me),
+            Entry::new(action)
+                .on(webhook.id, format!("#{}", webhook.id))
+                .details(json!({ "source": source.name, "destination": only })),
+        )
+        .await?;
+
+        Ok(true)
+    })
+    .await?;
+
+    if !resent {
         laravel::abort!(404);
     }
 

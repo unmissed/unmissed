@@ -1,0 +1,256 @@
+//! The audit log: who changed what, and who resent which webhooks. Every entry goes through
+//! [`record`], so the log stays one table written from one place.
+
+use laravel::context;
+use laravel::db::Json;
+use laravel::model::create;
+use serde_json::{Value, json};
+
+use crate::actions::links;
+use crate::models::{
+    AuditAction, AuditEntry, AuditVia, Change, Connection, DedupeBy, Destination, FilterOn, RatePer, Role, Secret,
+    SignatureScheme, Source, User,
+};
+
+const VIA: &str = "audit.via";
+
+/// What happened, and to what. The person who did it is passed to [`record`].
+pub struct Entry {
+    action: AuditAction,
+    subject_id: Option<i64>,
+    subject_name: Option<String>,
+    changes: Vec<Change>,
+    details: Value,
+}
+
+impl Entry {
+    pub fn new(action: AuditAction) -> Self {
+        Self {
+            action,
+            subject_id: None,
+            subject_name: None,
+            changes: Vec::new(),
+            details: json!({}),
+        }
+    }
+
+    pub fn on(mut self, id: i64, name: impl Into<String>) -> Self {
+        self.subject_id = Some(id);
+        self.subject_name = Some(name.into());
+        self
+    }
+
+    pub fn changes(mut self, changes: Vec<Change>) -> Self {
+        self.changes = changes;
+        self
+    }
+
+    pub fn details(mut self, details: Value) -> Self {
+        self.details = details;
+        self
+    }
+}
+
+/// Adds an entry to the audit log. `actor` is `None` for a command run on the server. A request
+/// signed in some other way than the app's session, like a CLI token, says so with [`acting_via`],
+/// so a change through the API reads like one in the app, naming how it came in. Call it in the
+/// same transaction as the change, so neither is saved without the other.
+pub async fn record(actor: Option<&User>, entry: Entry) -> laravel::Result<()> {
+    let (via, via_id, via_name) = match actor {
+        None => (AuditVia::Console, None, None),
+        Some(_) => context::get_hidden::<(AuditVia, Option<i64>, Option<String>)>(VIA).unwrap_or((
+            AuditVia::Session,
+            None,
+            None,
+        )),
+    };
+
+    create!(AuditEntry {
+        actor_id: actor.map(|user| user.id),
+        actor_email: actor.map(|user| user.email.clone()),
+        via: via,
+        via_id: via_id,
+        via_name: via_name,
+        action: entry.action,
+        subject_id: entry.subject_id,
+        subject_name: entry.subject_name,
+        changes: Json(entry.changes),
+        details: entry.details,
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// Called once a request is signed in with something other than the app's session, with that
+/// credential's id and its name as people know it.
+pub fn acting_via(via: AuditVia, id: Option<i64>, name: &str) {
+    context::add_hidden(VIA, (via, id, name));
+}
+
+/// A role as the log keeps it, by the name it's stored under, so a new role needs nothing here.
+pub fn role(role: Role) -> String {
+    serde_json::to_value(role)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// The settings that differ between two versions of a source.
+pub fn source_changes(before: &Source, after: &Source) -> Vec<Change> {
+    let mut changes = Vec::new();
+
+    differ(
+        &mut changes,
+        "name",
+        Some(before.name.clone()),
+        Some(after.name.clone()),
+    );
+    differ(
+        &mut changes,
+        "signature_scheme",
+        before.signature_scheme.map(scheme),
+        after.signature_scheme.map(scheme),
+    );
+    if secret_changed(before, after) {
+        changes.push(Change {
+            field: "signing_secret".to_owned(),
+            from: before.signing_secret.as_ref().map(|_| "set".to_owned()),
+            to: after.signing_secret.as_ref().map(|_| "set".to_owned()),
+            secret: true,
+        });
+    }
+    differ(
+        &mut changes,
+        "signature_header",
+        before.signature_header.clone(),
+        after.signature_header.clone(),
+    );
+    differ(&mut changes, "dedupe", Some(dedupe(before)), Some(dedupe(after)));
+    differ(
+        &mut changes,
+        "retention_days",
+        Some(retention(before.retention_days)),
+        Some(retention(after.retention_days)),
+    );
+
+    changes
+}
+
+/// The settings that differ between two versions of a destination, and of one source's filter
+/// for it.
+pub fn destination_changes(before: (&Destination, &Connection), after: (&Destination, &Connection)) -> Vec<Change> {
+    let mut changes = Vec::new();
+
+    let (from, to) = (url(&before.0.url), url(&after.0.url));
+    if from == to && before.0.url != after.0.url {
+        changes.push(Change {
+            field: "url".to_owned(),
+            from: Some("set".to_owned()),
+            to: Some("set".to_owned()),
+            secret: true,
+        });
+    } else {
+        differ(&mut changes, "url", Some(from), Some(to));
+    }
+    differ(&mut changes, "rate_limit", Some(rate(before.0)), Some(rate(after.0)));
+    differ(&mut changes, "filter", Some(filter(before.1)), Some(filter(after.1)));
+
+    changes
+}
+
+/// A destination's URL as the log keeps it. Passwords and query strings often hold tokens, and
+/// the log outlives them.
+pub fn url(url: &str) -> String {
+    let Ok(mut parsed) = url::Url::parse(url) else {
+        return links::masked(url);
+    };
+
+    let _ = parsed.set_password(None);
+    let _ = parsed.set_username("");
+    let query = parsed.query().is_some();
+    parsed.set_query(None);
+    parsed.set_fragment(None);
+
+    if query {
+        format!("{parsed}?…")
+    } else {
+        parsed.to_string()
+    }
+}
+
+fn differ(changes: &mut Vec<Change>, field: &str, from: Option<String>, to: Option<String>) {
+    if from != to {
+        changes.push(Change {
+            field: field.to_owned(),
+            from,
+            to,
+            secret: false,
+        });
+    }
+}
+
+/// Sealing the same secret twice gives different text, so readable secrets are compared as
+/// themselves.
+fn secret_changed(before: &Source, after: &Source) -> bool {
+    if before.signing_secret == after.signing_secret {
+        return false;
+    }
+
+    match (before.secret(), after.secret()) {
+        (Secret::Readable(from), Secret::Readable(to)) => from != to,
+        _ => true,
+    }
+}
+
+fn scheme(scheme: SignatureScheme) -> String {
+    match scheme {
+        SignatureScheme::StandardWebhooks => "Standard Webhooks".to_owned(),
+        SignatureScheme::Hmac => "HMAC".to_owned(),
+        scheme => scheme.sender().to_owned(),
+    }
+}
+
+fn dedupe(source: &Source) -> String {
+    match source.dedupe_by {
+        None => "off".to_owned(),
+        Some(DedupeBy::Content) => "same body".to_owned(),
+        Some(DedupeBy::Id) => {
+            let field = source.dedupe_field.as_deref().unwrap_or("id");
+            match source.dedupe_on {
+                Some(FilterOn::Header) => format!("event ID in the {field} header"),
+                _ => format!("event ID in the body's {field}"),
+            }
+        }
+    }
+}
+
+fn retention(days: Option<i32>) -> String {
+    match days {
+        None => "forever".to_owned(),
+        Some(days) => format!("{days} days"),
+    }
+}
+
+fn rate(destination: &Destination) -> String {
+    let Some(limit) = destination.rate_limit else {
+        return "no limit".to_owned();
+    };
+
+    match destination.rate_limit_per.unwrap_or(RatePer::Second) {
+        RatePer::Second => format!("{limit} per second"),
+        RatePer::Minute => format!("{limit} per minute"),
+    }
+}
+
+fn filter(connection: &Connection) -> String {
+    let Some(values) = &connection.filter_values else {
+        return "every webhook".to_owned();
+    };
+    let field = connection.filter_field.as_deref().unwrap_or_default();
+
+    match connection.filter_on {
+        Some(FilterOn::Header) => format!("the {field} header matching {values}"),
+        _ => format!("the body's {field} matching {values}"),
+    }
+}

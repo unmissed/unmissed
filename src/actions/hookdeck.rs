@@ -8,7 +8,8 @@ use laravel::model::create;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::models::{self, Destination, FilterOn, RatePer, SignatureScheme, Source};
+use crate::actions::audit::{self, Entry};
+use crate::models::{self, AuditAction, Destination, FilterOn, RatePer, SignatureScheme, Source};
 
 const API: &str = "https://api.hookdeck.com/2026-09-01";
 
@@ -484,6 +485,16 @@ pub async fn apply(plans: Vec<SourcePlan>) -> laravel::Result<Vec<(Source, Vec<S
             }
 
             created.push((source, plan.notes));
+        }
+
+        if !created.is_empty() {
+            let names: Vec<&str> = created.iter().map(|(source, _)| source.name.as_str()).collect();
+            audit::record(
+                None,
+                Entry::new(AuditAction::SourcesImported)
+                    .details(serde_json::json!({ "from": "Hookdeck", "sources": names })),
+            )
+            .await?;
         }
 
         Ok(created)

@@ -6,8 +6,9 @@ use laravel::prelude::*;
 
 pub mod password_resets;
 
+use crate::actions::audit::{self, Entry};
 use crate::http::handlers::team;
-use crate::models::{ApiToken, Role, TeamPolicy, User};
+use crate::models::{ApiToken, AuditAction, Change, Role, TeamPolicy, User};
 
 #[laravel::input]
 #[validate(authorize(TeamPolicy::manage))]
@@ -58,12 +59,25 @@ pub async fn update(
         User::lock_team().await?;
 
         let refusal = refusal(&me, &user).await?;
-        if refusal.is_none() {
+        if refusal.is_none() && user.role != form.role {
+            let from = audit::role(user.role);
             update!(user { role: form.role }).await?;
             // Viewers can't use the CLI, so tokens they made as a member stop working for good.
             if form.role == Role::Viewer {
                 ApiToken::query().filter(ApiToken::user_id.eq(user.id)).delete().await?;
             }
+            audit::record(
+                Some(&me),
+                Entry::new(AuditAction::RoleChanged)
+                    .on(user.id as i64, &user.email)
+                    .changes(vec![Change {
+                        field: "role".to_owned(),
+                        from: Some(from),
+                        to: Some(audit::role(user.role)),
+                        secret: false,
+                    }]),
+            )
+            .await?;
         }
 
         Ok(refusal)
@@ -93,6 +107,11 @@ pub async fn destroy(Authenticated(me): Authenticated<User>, user: User) -> lara
         let refusal = refusal(&me, &user).await?;
         if refusal.is_none() {
             User::query().filter(User::id.eq(user.id)).delete().await?;
+            audit::record(
+                Some(&me),
+                Entry::new(AuditAction::MemberRemoved).on(user.id as i64, &user.email),
+            )
+            .await?;
         }
 
         Ok(refusal)

@@ -5,10 +5,12 @@ use laravel::mail::{self, Message};
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::invalid;
+use serde_json::json;
 
 use crate::actions;
+use crate::actions::audit::{self, Entry};
 use crate::http::handlers::{joins, team};
-use crate::models::{Invite, Role, TeamPolicy, User};
+use crate::models::{AuditAction, Invite, Role, TeamPolicy, User};
 
 #[laravel::input]
 #[validate(authorize(TeamPolicy::manage))]
@@ -43,13 +45,22 @@ pub async fn store(
         }
 
         Invite::query().filter(Invite::email.eq(&form.email)).delete().await?;
-        create!(Invite {
+        let invite = create!(Invite {
             email: &form.email,
             role: form.role.unwrap_or(Role::Member),
             token_hash: Invite::hash(&token),
             expires_at: laravel::now().timestamp().plus((Invite::DAYS * 24).hours()),
         })
-        .await
+        .await?;
+        audit::record(
+            Some(&me),
+            Entry::new(AuditAction::InviteSent)
+                .on(invite.id, &invite.email)
+                .details(json!({ "role": invite.role })),
+        )
+        .await?;
+
+        Ok(invite)
     })
     .await?;
 
@@ -89,7 +100,16 @@ pub async fn store(
 pub async fn destroy(Authenticated(me): Authenticated<User>, invite: Invite) -> laravel::Result<Redirect> {
     me.authorize(TeamPolicy::manage, ()).await?;
 
-    invite.delete().await?;
+    db::transaction(async |_| {
+        audit::record(
+            Some(&me),
+            Entry::new(AuditAction::InviteCancelled).on(invite.id, &invite.email),
+        )
+        .await?;
+
+        invite.delete().await
+    })
+    .await?;
 
     inertia::flash("toast", "Invite cancelled. The link no longer works.")?;
 

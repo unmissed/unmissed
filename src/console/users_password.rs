@@ -1,8 +1,9 @@
 use laravel::console::{Console, command};
 use laravel::model::update;
 
+use crate::actions::audit::{self, Entry};
 use crate::actions::reset_links;
-use crate::models::User;
+use crate::models::{AuditAction, User};
 
 /// Set a teammate's password, such as when the only admin is locked out. Signs them out everywhere.
 #[command("users:password")]
@@ -36,6 +37,11 @@ pub async fn users_password(
 
     update!(user { password: &password }).await?;
     reset_links::revoke(user.id).await?;
+    audit::record(
+        None,
+        Entry::new(AuditAction::PasswordChanged).on(user.id as i64, &user.email),
+    )
+    .await?;
 
     console.success(format!(
         "Password changed. {email} is signed out everywhere and can sign in with it now."

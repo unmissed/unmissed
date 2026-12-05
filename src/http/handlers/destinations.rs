@@ -4,7 +4,8 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use crate::models::{Connection, DeliveryStatus, Destination, Source, TeamPolicy, User};
+use crate::actions::audit::{self, Entry};
+use crate::models::{AuditAction, Connection, DeliveryStatus, Destination, Source, TeamPolicy, User};
 
 const DELIVERIES_PER_PAGE: i64 = 50;
 
@@ -110,6 +111,11 @@ pub async fn destroy(Authenticated(me): Authenticated<User>, destination: Destin
             return Ok(false);
         }
 
+        audit::record(
+            Some(&me),
+            Entry::new(AuditAction::DestinationDeleted).on(destination.id, audit::url(&destination.url)),
+        )
+        .await?;
         destination.delete().await?;
         Ok(true)
     })
