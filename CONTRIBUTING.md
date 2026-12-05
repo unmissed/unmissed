@@ -21,6 +21,8 @@ Unmissed is very early, so code, APIs and plans change fast. A few habits keep y
 
 To set up your machine, follow [Development](README.md#development) in the README.
 
+Maintainers cutting a CLI release: see [RELEASING.md](RELEASING.md).
+
 ## Other ways to help
 
 - **Report a bug.** [Open a bug report](https://github.com/unmissed/unmissed/issues/new?template=bug_report.yml) with the steps that cause it.

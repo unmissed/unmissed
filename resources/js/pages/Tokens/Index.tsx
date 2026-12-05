@@ -40,9 +40,15 @@ export default function Index({ tokens, source, server }: Props) {
             <div className="mt-8 divide-y divide-ink/10 *:py-8 *:first:pt-0 *:last:pb-0">
                 <Section
                     title={<Step number={1}>Install it</Step>}
-                    description="From a checkout of Unmissed, with Rust installed."
+                    description="On macOS or Linux, with Homebrew or the install script."
                 >
-                    <CodeBlock note="Terminal" code="cargo install --path cli" />
+                    <div className="space-y-3">
+                        <CodeBlock note="Homebrew" code="brew install unmissed/tap/unmissed" />
+                        <CodeBlock
+                            note="Install script"
+                            code="curl -fsSL https://github.com/unmissed/unmissed/releases/latest/download/unmissed-cli-installer.sh | sh"
+                        />
+                    </div>
                 </Section>
 
                 <Section
