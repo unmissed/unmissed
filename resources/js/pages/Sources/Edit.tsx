@@ -6,7 +6,7 @@ import { LocalhostHint } from '@/components/LocalhostHint';
 import SourceForm from '@/components/SourceForm';
 import { Button, Card, CopyField, FieldError, PageHeader, Section, eyebrowLinkClass, linkClass } from '@/components/ui';
 import { listOf } from '@/lib/format';
-import type { ConnectedDestination, FilterOn, SignatureScheme, Source } from '@/types';
+import type { ConnectedDestination, DestinationChoice, FilterOn, SignatureScheme, Source } from '@/types';
 
 export default function Edit({
     source,
@@ -21,7 +21,7 @@ export default function Edit({
     has_signing_secret: boolean;
     unreadable_secret: boolean;
     destinations: ConnectedDestination[];
-    others: { id: number; url: string }[];
+    others: DestinationChoice[];
 }) {
     const newUrl = useRef<HTMLInputElement>(null);
 
@@ -150,6 +150,9 @@ function DestinationRow({
             {({ errors, processing, isDirty }) => (
                 <>
                     <input type="hidden" name="_form" value={bag} />
+                    <input type="hidden" name="loaded_url" value={destination.url} />
+                    <input type="hidden" name="loaded_rate_limit" value={destination.rate_limit ?? ''} />
+                    <input type="hidden" name="loaded_rate_limit_per" value={destination.rate_limit_per ?? ''} />
                     <div className="flex flex-wrap gap-2">
                         <UrlInput
                             ref={url}
@@ -206,7 +209,7 @@ function DestinationRow({
     );
 }
 
-function ConnectForm({ source, others }: { source: Source; others: { id: number; url: string }[] }) {
+function ConnectForm({ source, others }: { source: Source; others: DestinationChoice[] }) {
     return (
         <Form
             action={`/sources/${source.id}/connections`}
@@ -236,7 +239,7 @@ function ConnectForm({ source, others }: { source: Source; others: { id: number;
                             </option>
                             {others.map((other) => (
                                 <option key={other.id} value={other.id}>
-                                    {other.url}
+                                    {other.sources.length > 0 ? `${other.url} (${listOf(other.sources)})` : other.url}
                                 </option>
                             ))}
                         </select>

@@ -2,8 +2,9 @@ use app::actions::webhooks;
 use app::models::{Connection, Delivery, Destination, FilterOn, Source, User};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
+use serde_json::json;
 
-async fn destination_with_filter(
+async fn connection_with_filter(
     source: &Source,
     on: FilterOn,
     field: &str,
@@ -50,7 +51,7 @@ async fn a_body_filter_sends_only_matching_webhooks(_app: Application) -> larave
         .forwarding_to("https://app.test/webhooks")
         .create()
         .await?;
-    destination_with_filter(&source, FilterOn::Body, "type", "invoice.*\n!invoice.upcoming").await?;
+    connection_with_filter(&source, FilterOn::Body, "type", "invoice.*\n!invoice.upcoming").await?;
 
     assert_eq!(deliveries_for(r#"{"type":"invoice.paid"}"#, &source, vec![]).await?, 1);
     assert_eq!(
@@ -72,7 +73,7 @@ async fn nested_fields_numbers_and_headers_can_be_matched(_app: Application) -> 
         .forwarding_to("https://app.test/webhooks")
         .create()
         .await?;
-    let mut connection = destination_with_filter(&source, FilterOn::Body, "data.items.0.amount", "42, 43").await?;
+    let mut connection = connection_with_filter(&source, FilterOn::Body, "data.items.0.amount", "42, 43").await?;
 
     assert_eq!(
         deliveries_for(r#"{"data":{"items":[{"amount":42}]}}"#, &source, vec![]).await?,
@@ -197,7 +198,7 @@ async fn a_filtered_webhook_can_be_sent_anyway(app: Application) -> laravel::Res
         .forwarding_to("https://app.test/webhooks")
         .create()
         .await?;
-    let destination = destination_with_filter(&source, FilterOn::Body, "type", "invoice.*").await?;
+    let connection = connection_with_filter(&source, FilterOn::Body, "type", "invoice.*").await?;
     let webhook = webhooks::receive(&source, "POST", vec![], br#"{"type":"customer.created"}"#.to_vec()).await?;
 
     app.get(format!("/webhooks/{}", webhook.id))
@@ -209,11 +210,15 @@ async fn a_filtered_webhook_can_be_sent_anyway(app: Application) -> laravel::Res
 
     app.post(format!("/webhooks/{}/resends", webhook.id))
         .acting_as(&user)
-        .form([("destination_id", destination.id.to_string())])
+        .form([("destination_id", connection.destination_id.to_string())])
         .await
         .assert_redirect();
 
-    app.assert_database_count("deliveries", 1).await;
+    app.assert_database_has(
+        "deliveries",
+        json!({ "webhook_id": webhook.id, "destination_id": connection.destination_id }),
+    )
+    .await;
 
     Ok(())
 }
@@ -224,7 +229,7 @@ async fn exclusions_alone_send_everything_else(_app: Application) -> laravel::Re
         .forwarding_to("https://app.test/webhooks")
         .create()
         .await?;
-    destination_with_filter(&source, FilterOn::Body, "type", " !ping , !test.* ").await?;
+    connection_with_filter(&source, FilterOn::Body, "type", " !ping , !test.* ").await?;
 
     assert_eq!(deliveries_for(r#"{"type":"push"}"#, &source, vec![]).await?, 1);
     assert_eq!(deliveries_for(r#"{"type":"ping"}"#, &source, vec![]).await?, 0);

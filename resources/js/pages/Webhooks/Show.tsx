@@ -31,6 +31,10 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
         (delivery) => delivery.status === 'pending' || delivery.status === 'retrying',
     );
     const multiple = destinations.length > 1;
+    // Its source no longer sends where it went, so it can only go out through the cards below, one destination at a time.
+    const sentOnlyToDisconnected =
+        deliveries.length > 0 &&
+        !deliveries.some((delivery) => destinations.some((destination) => destination.id === delivery.destination_id));
     const unsent =
         (!webhook.rejection && !webhook.duplicate_of) || latest
             ? destinations.filter(
@@ -75,7 +79,7 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
             >
                 {webhook.rejection && !admin ? (
                     <p className="text-sm text-ink-muted">Ask an admin to forward it.</p>
-                ) : (
+                ) : sentOnlyToDisconnected ? null : (
                     <Form action={`/webhooks/${webhook.id}/resends`} method="post">
                         {({ processing }) => (
                             <Button type="submit" disabled={processing}>

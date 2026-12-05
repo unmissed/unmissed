@@ -37,6 +37,14 @@ pub struct DestinationForm {
     pub rate_limit: Option<i32>,
     #[validate(invalid = "Choose per second or per minute.")]
     pub rate_limit_per: Option<RatePer>,
+    /// The settings as the page showed them. Another source's page may have changed them since,
+    /// so a setting left as it was keeps its current value.
+    #[fill(skip)]
+    pub loaded_url: Option<String>,
+    #[fill(skip)]
+    pub loaded_rate_limit: Option<i32>,
+    #[fill(skip)]
+    pub loaded_rate_limit_per: Option<RatePer>,
 }
 
 /// Which of a source's webhooks a destination gets.
@@ -72,11 +80,36 @@ impl Filter {
 
 impl DestinationForm {
     fn normalized(mut self) -> laravel::Result<(Self, Filter)> {
-        self.rate_limit_per = self.rate_limit.map(|_| self.rate_limit_per.unwrap_or(RatePer::Second));
+        self.rate_limit_per = per(self.rate_limit, self.rate_limit_per);
         let filter = Filter::new(self.filter_on, self.filter_field.take(), self.filter_values.take())?;
 
         Ok((self, filter))
     }
+
+    /// Keeps the saved value of any setting this page didn't change.
+    fn over(mut self, destination: &Destination) -> Self {
+        let Some(loaded_url) = self.loaded_url.as_deref() else {
+            return self;
+        };
+
+        if self.url == loaded_url {
+            self.url = destination.url.clone();
+        }
+        let loaded_rate = (
+            self.loaded_rate_limit,
+            per(self.loaded_rate_limit, self.loaded_rate_limit_per),
+        );
+        if (self.rate_limit, self.rate_limit_per) == loaded_rate {
+            self.rate_limit = destination.rate_limit;
+            self.rate_limit_per = destination.rate_limit_per;
+        }
+
+        self
+    }
+}
+
+fn per(limit: Option<i32>, per: Option<RatePer>) -> Option<RatePer> {
+    limit.map(|_| per.unwrap_or(RatePer::Second))
 }
 
 pub async fn store(source: Source, Valid(form): Valid<DestinationForm>) -> laravel::Result<Redirect> {
@@ -111,6 +144,7 @@ pub async fn update(
 ) -> laravel::Result<Redirect> {
     let mut connection = connection(&source, &destination).await?;
     let (form, filter) = form.normalized()?;
+    let form = form.over(&destination);
     let moved = form.url != destination.url;
 
     // One transaction, so a failed release doesn't save the new address and leave its held webhooks waiting.
@@ -157,11 +191,18 @@ pub async fn destroy(
         .await?;
 
     if remaining <= 1 {
-        inertia::flash("toast", "A source needs at least one destination.")?;
+        inertia::flash(
+            "toast",
+            "A source needs at least one destination. Add another before removing this one.",
+        )?;
         return Ok(redirect!(sources::edit, &source));
     }
 
+    // Locking the destination waits out a resend or connect in flight, and holds off new ones until this is done.
     let still_used = db::transaction(async |_| {
+        db::query!("SELECT id FROM destinations WHERE id = {destination.id} FOR UPDATE")
+            .statement()
+            .await?;
         db::query!(
             "DELETE FROM deliveries d USING webhooks w
              WHERE w.id = d.webhook_id AND w.source_id = {source.id}

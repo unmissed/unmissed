@@ -4,7 +4,7 @@ use laravel::prelude::*;
 
 use crate::actions;
 use crate::http::handlers::webhooks;
-use crate::models::{Source, TeamPolicy, User, Webhook};
+use crate::models::{Delivery, Source, TeamPolicy, User, Webhook};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -31,9 +31,14 @@ pub async fn store(
         Some(id) => all.into_iter().filter(|&destination_id| destination_id == id).collect(),
         None => {
             let targets = actions::webhooks::resend_targets(&webhook, &connections).await?;
+            let never_sent = !Delivery::query()
+                .filter(Delivery::webhook_id.eq(webhook.id))
+                .exists()
+                .await?;
 
             // "Send anyway" on a webhook no filter matches is a deliberate choice to send it everywhere...
-            if targets.is_empty() { all } else { targets }
+            // One that went only to since-disconnected destinations isn't, so it stays away from filters that skipped it.
+            if targets.is_empty() && never_sent { all } else { targets }
         }
     };
 

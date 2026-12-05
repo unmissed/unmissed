@@ -292,22 +292,27 @@ async fn the_edit_page_offers_destinations_this_source_doesnt_use_yet(app: Appli
         })
         .equals(
             "others",
-            json!([{ "id": elsewhere.id, "url": "https://polar.test/webhooks" }]),
+            json!([{ "id": elsewhere.id, "url": "https://polar.test/webhooks", "sources": ["Polar"] }]),
         );
 
     Ok(())
 }
 
 #[laravel::test(app = app_with_mail)]
-async fn a_down_alert_names_every_source_held_for(_app: Application) -> laravel::Result<()> {
+async fn a_down_alert_names_the_sources_with_webhooks_held(_app: Application) -> laravel::Result<()> {
     let mail = mail::fake();
     create!(Alert {
         kind: AlertKind::Email,
         target: "ops@example.com"
     })
     .await?;
-    let (stripe, _github, destination) = sharing("https://app.test/webhooks").await?;
+    let (stripe, github, destination) = sharing("https://app.test/webhooks").await?;
+    create!(Source::factory() { name: "Polar" })
+        .await?
+        .connect(&destination)
+        .await?;
     receive(&stripe, "{}").await?;
+    receive(&github, "{}").await?;
     let mut delivery = Delivery::query().first().await?.unwrap();
     delivery.attempts_count = alerts::DOWN_AFTER_ATTEMPTS;
 
@@ -319,6 +324,89 @@ async fn a_down_alert_names_every_source_held_for(_app: Application) -> laravel:
                 && text.contains(&format!("/destinations/{}", destination.id))
         })
     });
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn saving_one_source_leaves_settings_another_changed(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let (stripe, github, destination) = sharing("https://app.test/webhooks").await?;
+    let save = |source: &Source, form: Vec<(&'static str, &'static str)>| {
+        app.put(format!("/sources/{}/destinations/{}", source.id, destination.id))
+            .acting_as(&user)
+            .form(form)
+    };
+
+    save(
+        &stripe,
+        vec![
+            ("url", "https://new.test/webhooks"),
+            ("loaded_url", "https://app.test/webhooks"),
+            ("rate_limit", "10"),
+            ("loaded_rate_limit", ""),
+        ],
+    )
+    .await
+    .assert_redirect();
+    // GitHub's page was opened before that, and only its filter changes.
+    save(
+        &github,
+        vec![
+            ("url", "https://app.test/webhooks"),
+            ("loaded_url", "https://app.test/webhooks"),
+            ("rate_limit", ""),
+            ("loaded_rate_limit", ""),
+            ("filter_field", "type"),
+            ("filter_values", "push"),
+        ],
+    )
+    .await
+    .assert_redirect();
+
+    let saved = Destination::find_or_fail(destination.id).await?;
+    assert_eq!(saved.url, "https://new.test/webhooks");
+    assert_eq!(saved.rate_limit, Some(10));
+    assert_eq!(github.connections().await?[0].filter_values.as_deref(), Some("push"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_resend_never_reaches_a_destination_the_source_left(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let (stripe, _github, shared) = sharing("https://app.test/webhooks").await?;
+    let own = stripe.add_destination("https://stripe-only.test/webhooks").await?;
+    let mut connection = Connection::query()
+        .filter(Connection::destination_id.eq(own.id))
+        .first_or_fail()
+        .await?;
+    update!(connection {
+        filter_field: Some("type".to_owned()),
+        filter_values: Some("invoice.*".to_owned()),
+    })
+    .await?;
+    let webhook = receive(&stripe, r#"{"type":"customer.created"}"#).await?;
+    let mut sent = Delivery::query()
+        .filter(Delivery::webhook_id.eq(webhook.id))
+        .first_or_fail()
+        .await?;
+    update!(sent {
+        status: DeliveryStatus::Delivered
+    })
+    .await?;
+
+    app.delete(format!("/sources/{}/destinations/{}", stripe.id, shared.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+
+    assert!(!webhooks::resend(&webhook, &[shared.id]).await?);
+    app.post(format!("/webhooks/{}/resends", webhook.id))
+        .acting_as(&user)
+        .await
+        .assert_not_found();
+    assert_eq!(deliveries_to(&own).await?, 0);
 
     Ok(())
 }

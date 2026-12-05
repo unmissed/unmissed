@@ -225,10 +225,13 @@ struct ConnectedDestination {
     shared_with: Vec<String>,
 }
 
-#[derive(Serialize)]
+/// Another source's destination, named by its sources too, since two can share a URL.
+#[derive(Serialize, db::FromRow)]
 struct DestinationChoice {
     id: i64,
     url: String,
+    #[db(json)]
+    sources: Vec<String>,
 }
 
 async fn connected_destinations(source: &Source) -> laravel::Result<Vec<ConnectedDestination>> {
@@ -557,18 +560,18 @@ pub async fn edit(Authenticated(me): Authenticated<User>, source: Source) -> lar
         Secret::Unreadable => (false, true),
     };
     let destinations = connected_destinations(&source).await?;
-    let connected: Vec<i64> = destinations.iter().map(|connected| connected.destination.id).collect();
-    let others = Destination::query()
-        .filter(Destination::id.is_not_in(&connected))
-        .order_by(Destination::url)
-        .get()
-        .await?
-        .into_iter()
-        .map(|destination| DestinationChoice {
-            id: destination.id,
-            url: destination.url,
-        })
-        .collect::<Vec<_>>();
+    let others = db::query!(
+        "SELECT d.id, d.url,
+                COALESCE(json_agg(s.name ORDER BY s.name) FILTER (WHERE s.id IS NOT NULL), '[]') AS sources
+         FROM destinations d
+         LEFT JOIN connections c ON c.destination_id = d.id
+         LEFT JOIN sources s ON s.id = c.source_id
+         WHERE NOT EXISTS (SELECT 1 FROM connections mine WHERE mine.destination_id = d.id AND mine.source_id = {source.id})
+         GROUP BY d.id
+         ORDER BY d.url, d.id"
+    )
+    .select_as::<DestinationChoice>()
+    .await?;
 
     Ok(inertia::render(
         "Sources/Edit",
@@ -609,6 +612,13 @@ pub async fn destroy(Authenticated(me): Authenticated<User>, source: Source) -> 
 
     // Destinations only this source sent to go with it. Ones other sources use stay.
     db::transaction(async |_| {
+        // Locked first, so a connect from another source either lands before this looks or waits and fails.
+        db::query!(
+            "SELECT d.id FROM destinations d JOIN connections c ON c.destination_id = d.id
+             WHERE c.source_id = {source.id} ORDER BY d.id FOR UPDATE OF d"
+        )
+        .statement()
+        .await?;
         db::query!(
             "DELETE FROM destinations d
              WHERE EXISTS (SELECT 1 FROM connections c WHERE c.destination_id = d.id AND c.source_id = {source.id})

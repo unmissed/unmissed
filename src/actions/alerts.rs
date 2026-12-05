@@ -115,7 +115,7 @@ pub struct Outage {
     pub host: String,
     pub since: Timestamp,
     pub destination_id: i64,
-    /// The names of the sources sending to it.
+    /// The names of the sources whose webhooks are waiting for it.
     pub sources: Vec<String>,
     pub waiting: i64,
 }
@@ -134,8 +134,11 @@ struct OutageRow {
 pub async fn outages() -> laravel::Result<Vec<Outage>> {
     let rows = db::query!(
         "SELECT d.id, d.url, d.alerted_at AS since,
-                (SELECT COALESCE(json_agg(s.name ORDER BY s.name), '[]') FROM connections c
-                 JOIN sources s ON s.id = c.source_id WHERE c.destination_id = d.id) AS sources,
+                (SELECT COALESCE(json_agg(held.name ORDER BY held.name), '[]') FROM (
+                     SELECT DISTINCT s.name FROM deliveries x
+                     JOIN webhooks w ON w.id = x.webhook_id JOIN sources s ON s.id = w.source_id
+                     WHERE x.destination_id = d.id AND x.status IN ('pending', 'retrying')
+                 ) held) AS sources,
                 (SELECT COUNT(*) FROM deliveries
                  WHERE destination_id = d.id AND status IN ('pending', 'retrying')) AS waiting
          FROM destinations d
@@ -226,14 +229,25 @@ fn late_down(outage: &Outage) -> AlertMessage {
     }
 }
 
-/// " from Stripe and GitHub": who the held webhooks came from, as it reads mid-sentence.
+#[derive(db::FromRow)]
+struct SourceName {
+    name: String,
+}
+
+/// " from Stripe and GitHub": who the held webhooks came from, as it reads mid-sentence. Only
+/// sources with webhooks waiting count, as a shared app is often down while just one is sending.
 async fn from_sources(destination: &Destination) -> laravel::Result<String> {
-    let names: Vec<String> = destination
-        .sources()
-        .await?
-        .into_iter()
-        .map(|source| source.name)
-        .collect();
+    let names: Vec<String> = db::query!(
+        "SELECT DISTINCT s.name FROM deliveries d
+         JOIN webhooks w ON w.id = d.webhook_id JOIN sources s ON s.id = w.source_id
+         WHERE d.destination_id = {destination.id} AND d.status IN ('pending', 'retrying')
+         ORDER BY s.name"
+    )
+    .select_as::<SourceName>()
+    .await?
+    .into_iter()
+    .map(|source| source.name)
+    .collect();
 
     Ok(from_names(&names))
 }

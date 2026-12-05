@@ -50,6 +50,13 @@ export interface ConnectedDestination extends Destination {
     shared_with: string[];
 }
 
+/** A destination another source uses, offered for connecting. */
+export interface DestinationChoice {
+    id: number;
+    url: string;
+    sources: string[];
+}
+
 /** A destination with what's happening to it, from every source sending there. */
 export interface DestinationHealth extends Destination {
     rate: string | null;

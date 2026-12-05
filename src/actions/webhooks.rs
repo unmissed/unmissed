@@ -126,7 +126,8 @@ pub async fn resend_targets(webhook: &Webhook, connections: &[Connection]) -> la
         .collect())
 }
 
-/// Sends a webhook again. Returns false when retention deleted it a moment ago.
+/// Sends a webhook again, to those of the destinations its source still sends to. Returns false when
+/// retention deleted it a moment ago, or none of them are connected any more.
 pub async fn resend(webhook: &Webhook, destination_ids: &[i64]) -> laravel::Result<bool> {
     db::transaction(async |_| {
         // Held until the deliveries are saved, so retention waits for this or has already won.
@@ -138,7 +139,25 @@ pub async fn resend(webhook: &Webhook, destination_ids: &[i64]) -> laravel::Resu
             return Ok(false);
         }
 
-        for &destination_id in destination_ids {
+        // A disconnect locks the destination too, so it either clears what this queues or this sees it gone.
+        let mut ids = destination_ids.to_vec();
+        ids.sort_unstable();
+        ids.dedup();
+        for &id in &ids {
+            db::query!("SELECT id FROM destinations WHERE id = {id} FOR KEY SHARE")
+                .statement()
+                .await?;
+        }
+        let connected: Vec<i64> = Connection::query()
+            .filter(Connection::source_id.eq(webhook.source_id))
+            .pluck(Connection::destination_id)
+            .await?;
+        ids.retain(|id| connected.contains(id));
+        if ids.is_empty() {
+            return Ok(false);
+        }
+
+        for &destination_id in &ids {
             let active = Delivery::query()
                 .filter(Delivery::webhook_id.eq(webhook.id))
                 .filter(Delivery::destination_id.eq(destination_id))
