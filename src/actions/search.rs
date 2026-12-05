@@ -120,7 +120,7 @@ pub struct FilterInput {
 impl FilterInput {
     pub async fn parse(&self) -> laravel::Result<Filters> {
         let source_id = match given(&self.source) {
-            Some(source) => Some(find_source(source).await?),
+            Some(source) => Some(find_source(source).await?.id),
             None => None,
         };
         let destination_id = match given(&self.destination) {
@@ -185,7 +185,7 @@ fn moment(text: Option<&str>, field: &str) -> laravel::Result<Option<Moment>> {
 }
 
 /// Names are unique regardless of case, so either finds one source.
-async fn find_source(source: &str) -> laravel::Result<i64> {
+pub async fn find_source(source: &str) -> laravel::Result<Source> {
     let by_id = match source.parse::<i64>() {
         Ok(id) => Source::find(id).await?,
         Err(_) => None,
@@ -200,7 +200,7 @@ async fn find_source(source: &str) -> laravel::Result<i64> {
     };
 
     match found {
-        Some(source) => Ok(source.id),
+        Some(source) => Ok(source),
         None => invalid!(source => "There's no source with that name or id."),
     }
 }

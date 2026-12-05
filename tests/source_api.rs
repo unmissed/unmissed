@@ -51,7 +51,7 @@ async fn an_admin_creates_a_source_with_its_receiving_url(app: Application) -> l
         .assert_json_path("has_signing_secret", true)
         .assert_json_path("signatures_unchecked", false)
         .assert_json_path("retention_days", 30)
-        .assert_json_path("destinations.0.url", "https://app.test/stripe?…")
+        .assert_json_path("destinations.0.url", "https://app.test/…")
         .assert_json_missing_path("signing_secret")
         .assert_json_missing_path("token")
         .json();
@@ -294,7 +294,7 @@ async fn destinations_stand_on_their_own_and_hide_their_secrets(app: Application
         .json(json!({ "url": "https://user:pass@app.test/hooks?token=abc", "rate_limit": 10 }))
         .await
         .assert_created()
-        .assert_json_path("url", "https://app.test/hooks?…")
+        .assert_json_path("url", "https://app.test/…")
         .assert_json_path("rate_limit", 10)
         .assert_json_path("rate_limit_per", "second")
         .assert_json_count_at("sources", 0)
@@ -352,7 +352,7 @@ async fn destinations_stand_on_their_own_and_hide_their_secrets(app: Application
         .token(&token)
         .await
         .assert_json_path("destinations.0.id", id)
-        .assert_json_path("destinations.0.url", "https://app.test/hooks?…");
+        .assert_json_path("destinations.0.url", "https://app.test/…");
     let listed = app.get("/api/v1/destinations").token(&token).await.assert_ok().json();
     assert!(!listed.to_string().contains("token=abc"));
     assert!(!listed.to_string().contains("pass@"));
@@ -377,7 +377,7 @@ async fn a_new_url_sends_held_webhooks_there(app: Application) -> laravel::Resul
         .json(json!({ "url": "https://up.test/hooks" }))
         .await
         .assert_ok()
-        .assert_json_path("url", "https://up.test/hooks");
+        .assert_json_path("url", "https://up.test/…");
     app.travel(1.hours());
     deliveries::work(10, 1).await?;
 

@@ -3,7 +3,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::ToolError;
+use super::{SourceRef, ToolError};
 use crate::actions::actor::Actor;
 use crate::actions::search::{self, FilterInput};
 use crate::actions::{agent_safe, failures, resends};
@@ -12,23 +12,6 @@ use crate::models::Webhook;
 
 const PER_PAGE: i64 = 20;
 const MAX_PER_PAGE: i64 = 100;
-
-/// A source by name, like "Stripe", or by id.
-#[derive(Deserialize, JsonSchema)]
-#[serde(untagged)]
-pub enum SourceRef {
-    Id(i64),
-    Name(String),
-}
-
-impl SourceRef {
-    fn text(self) -> String {
-        match self {
-            Self::Id(id) => id.to_string(),
-            Self::Name(name) => name,
-        }
-    }
-}
 
 /// How a webhook went: the worst outcome across its destinations.
 #[derive(Clone, Copy, Deserialize, Serialize, JsonSchema)]

@@ -69,13 +69,13 @@ Then follow the CLI page in Unmissed. More in [cli/README.md](cli/README.md).
 
 ## Let your agent find and resend webhooks
 
-Every install serves an MCP server at `/mcp`. Agents can find webhooks, see why deliveries failed and resend them, with your role's permissions. Create a token on the CLI page, then add the server to Claude Code:
+Every install serves an MCP server at `/mcp`. Agents can find webhooks, see why deliveries failed, resend them, and set up sources and destinations, with your role's permissions. Add it to Claude Code:
 
 ```sh
-claude mcp add --transport http unmissed https://unmissed.example.com/mcp --header "Authorization: Bearer <token>"
+claude mcp add --transport http unmissed https://unmissed.example.com/mcp
 ```
 
-Changes an agent makes show in the audit log, marked as made over MCP.
+Claude Code opens Unmissed to sign in. Choose read-only access if the agent should only look. Changes an agent makes show in the audit log, marked as made over MCP.
 
 ## How it compares
 

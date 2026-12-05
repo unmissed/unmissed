@@ -103,15 +103,22 @@ pub fn challenge(resource: Resource, invalid: bool) -> String {
     )
 }
 
+const READ_ONLY_REFUSAL: &str = "This app has read-only access. Connect it again with full access to do that.";
+
 /// What a read-only app gets when it tries something only full access allows.
 pub fn insufficient_scope(resource: Resource) -> laravel::Error {
-    let message = "This app has read-only access. Connect it again with full access to do that.";
+    let message = READ_ONLY_REFUSAL;
     let header = format!(
         r#"Bearer error="insufficient_scope", scope="write", resource_metadata="{}", error_description="{message}""#,
         resource.metadata_url()
     );
 
     laravel::abort_with(403, message).with_header("www-authenticate", header)
+}
+
+/// Whether `error` is [`insufficient_scope`]'s refusal, so the app can ask for full access.
+pub fn is_insufficient_scope(error: &laravel::Error) -> bool {
+    error.status().as_u16() == 403 && error.to_string() == READ_ONLY_REFUSAL
 }
 
 /// The person's grants that still work, newest first.
