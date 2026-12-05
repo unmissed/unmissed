@@ -387,10 +387,11 @@ fn resend_many(api: &Api, args: ResendArgs, out: &mut Output) -> Result<(), Stri
     // Pinned to the webhooks there are now, so ones arriving while the person decides aren't
     // sent too.
     let pinned = match args.before {
-        Some(before) => Some(before),
-        None => newest(api)?.map(|id| id + 1),
+        Some(before) => before,
+        // With no webhooks yet, nothing older than the first id can match.
+        None => newest(api)?.map_or(1, |id| id + 1),
     };
-    let preview = send_waiting(api, &call(pinned, true), out)?;
+    let preview = send_waiting(api, &call(Some(pinned), true), out)?;
     let matched = preview["matched"].as_u64().unwrap_or(0);
     if args.dry_run || matched == 0 {
         if out.json {
@@ -412,7 +413,7 @@ fn resend_many(api: &Api, args: ResendArgs, out: &mut Output) -> Result<(), Stri
         return Ok(());
     }
 
-    let mut before = pinned;
+    let mut before = Some(pinned);
     let mut resent = 0;
     let mut batches = Vec::new();
     loop {
@@ -444,8 +445,14 @@ fn resend_many(api: &Api, args: ResendArgs, out: &mut Output) -> Result<(), Stri
 /// The id of the newest webhook, if there is one.
 fn newest(api: &Api) -> Result<Option<i64>, String> {
     let page = api.send(&Call::get("/api/v1/webhooks").query("limit", Some(1)))?;
+    let webhooks = page["webhooks"].as_array().ok_or_else(|| {
+        format!(
+            "{} didn't answer like an Unmissed server. Check the address.",
+            api.server
+        )
+    })?;
 
-    Ok(page["webhooks"][0]["id"].as_i64())
+    Ok(webhooks.first().and_then(|webhook| webhook["id"].as_i64()))
 }
 
 /// Sends the call, waiting out the resend rate limit rather than stopping partway through.

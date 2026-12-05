@@ -21,6 +21,18 @@ pub fn agent() -> Agent {
         .into()
 }
 
+/// For sending a sign-in's tokens: a redirect is an answer, never followed, so a token can't be
+/// sent on to another address and a sign-in page can't pass for a success.
+pub fn token_agent() -> Agent {
+    Agent::config_builder()
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_global(Some(Duration::from_secs(60)))
+        .build()
+        .into()
+}
+
 pub fn stream_agent() -> Agent {
     Agent::config_builder()
         .http_status_as_error(false)

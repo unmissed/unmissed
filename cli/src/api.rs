@@ -277,8 +277,8 @@ fn invalid(body: &Value, arguments: &[&str]) -> Option<String> {
         .flat_map(|(field, messages)| {
             let name = match field.as_str() {
                 "q" => "--search".to_owned(),
-                field if arguments.contains(&field) => field.replace('_', " "),
-                field => format!("--{}", field.replace('_', "-")),
+                field if arguments.contains(&field) => clean(&field.replace('_', " ")),
+                field => clean(&format!("--{}", field.replace('_', "-"))),
             };
             let messages: Vec<String> = match messages {
                 Value::Array(messages) => messages.iter().filter_map(Value::as_str).map(clean).collect(),
@@ -333,6 +333,11 @@ mod tests {
             Call::post("/api/v1/sources"),
         );
         assert_eq!(escaped, "Taken.\\u{1b}[2J");
+        let escaped = failure(
+            || Reply::json(422, json!({"errors": {"na\u{1b}me": ["Ta\u{1b}ken."]}})),
+            Call::post("/api/v1/sources"),
+        );
+        assert_eq!(escaped, "--na\\u{1b}me: Ta\\u{1b}ken.");
 
         let role = failure(
             || {

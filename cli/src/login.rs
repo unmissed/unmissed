@@ -132,7 +132,7 @@ pub fn login(store: &Store, server: &str, open: &mut dyn FnMut(&str)) -> Result<
         .then_some(metadata.issuer.as_str());
     let code = wait_for_code(&listener, &state, expected_issuer, WAIT)?;
 
-    let mut response = agent
+    let mut response = http::token_agent()
         .post(&metadata.token_endpoint)
         .header("accept", "application/json")
         .send_form([
@@ -204,8 +204,12 @@ pub fn logout(store: &Store, server: &str) -> Result<Option<bool>, String> {
 /// Disconnects the sign-in on its server (RFC 7009). A server without a revocation endpoint
 /// can't be told, which counts as not reached.
 fn revoke(sign_in: &SignIn) -> Result<(), ()> {
-    let endpoint = sign_in.revocation_endpoint.as_deref().ok_or(())?;
-    let response = http::agent()
+    let endpoint = sign_in
+        .revocation_endpoint
+        .as_deref()
+        .filter(|endpoint| same_origin(endpoint, &sign_in.server))
+        .ok_or(())?;
+    let response = http::token_agent()
         .post(endpoint)
         .send_form([
             ("token", sign_in.refresh_token.as_str()),
@@ -245,7 +249,12 @@ fn check_resource(server: &str, resource: &str) -> Result<(), String> {
     if same_url(resource, &format!("{server}/api/v1")) {
         return Ok(());
     }
-    if server.starts_with("https:") && resource.starts_with("http:") {
+    let scheme = |url: &str| {
+        url::Url::parse(url)
+            .map(|url| url.scheme().to_owned())
+            .unwrap_or_default()
+    };
+    if scheme(server) == "https" && scheme(resource) == "http" {
         return Err(format!(
             "{server} says its API is at {}, which isn't secure. Ask whoever runs it to set the server's address to {server}.",
             clean(resource)
@@ -259,7 +268,7 @@ fn check_resource(server: &str, resource: &str) -> Result<(), String> {
     ))
 }
 
-fn same_origin(url: &str, server: &str) -> bool {
+pub fn same_origin(url: &str, server: &str) -> bool {
     match (url::Url::parse(url), url::Url::parse(server)) {
         (Ok(url), Ok(server)) => url.origin() == server.origin(),
         _ => false,
@@ -710,6 +719,11 @@ mod tests {
             "https://hooks.example.com says its API is at http://hooks.example.com/api/v1, which isn't secure. \
              Ask whoever runs it to set the server's address to https://hooks.example.com."
         );
+        assert!(
+            check_resource("https://hooks.example.com", "HTTP://hooks.example.com/api/v1")
+                .unwrap_err()
+                .contains("which isn't secure")
+        );
         assert!(check_resource("https://hooks.example.com", "https://hooks.example.com/api/v1/").is_ok());
     }
 
@@ -739,6 +753,37 @@ mod tests {
         assert!(credentials.sign_ins.is_empty());
         assert_eq!(credentials.default, None);
         assert_eq!(logout(&store, &server.url).unwrap(), None);
+    }
+
+    #[test]
+    fn a_saved_sign_in_never_sends_its_token_to_another_host() {
+        let (server, _) = oauth_server();
+        let mut saved = crate::auth::test_sign_in(&server.url, now() - 10);
+        saved.token_endpoint = "http://127.0.0.1:9/oauth/token".into();
+        saved.revocation_endpoint = Some("http://127.0.0.1:9/oauth/revoke".into());
+        let (_dir, store) = crate::auth::test_store_with(saved);
+
+        let error = store.access_token(&server.url, None).unwrap_err().message;
+        assert!(error.starts_with("Your sign-in to"), "{error}");
+
+        let (_dir, store) = crate::auth::test_store_with(crate::auth::SignIn {
+            revocation_endpoint: Some("http://127.0.0.1:9/oauth/revoke".into()),
+            ..crate::auth::test_sign_in(&server.url, now() + 3600)
+        });
+        assert_eq!(logout(&store, &server.url).unwrap(), Some(false));
+        assert!(store.load().unwrap().sign_ins.is_empty());
+    }
+
+    #[test]
+    fn a_redirected_revoke_doesnt_count_as_disconnected() {
+        let server = TestServer::start(|request| match request.path.as_str() {
+            "/oauth/revoke" => Reply::json(302, json!({})).header("location", "/login"),
+            _ => Reply::json(200, json!({})),
+        });
+        let (_dir, store) = crate::auth::test_store_with(crate::auth::test_sign_in(&server.url, now() + 3600));
+
+        assert_eq!(logout(&store, &server.url).unwrap(), Some(false));
+        assert!(server.requests_to("/login").is_empty());
     }
 
     #[test]

@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::Failure;
 use crate::http;
+use crate::login::same_origin;
 use crate::output::clean;
 
 /// The CLI's client ID on every Unmissed server.
@@ -239,7 +240,11 @@ enum Refresh {
 
 fn refresh(saved: &SignIn) -> Result<SignIn, Refresh> {
     let server = &saved.server;
-    let mut response = http::agent()
+    // A sign-in saved before the CLI checked where tokens go is only renewed on its own server.
+    if !same_origin(&saved.token_endpoint, server) {
+        return Err(Refresh::Ended);
+    }
+    let mut response = http::token_agent()
         .post(&saved.token_endpoint)
         .header("accept", "application/json")
         .send_form([
