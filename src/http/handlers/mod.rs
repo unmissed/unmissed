@@ -4,6 +4,8 @@ pub mod destinations;
 pub mod ingest;
 pub mod invites;
 pub mod joins;
+pub mod mcp;
+pub mod mcp_raw;
 pub mod metrics;
 pub mod password;
 pub mod password_resets;

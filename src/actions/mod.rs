@@ -5,6 +5,7 @@ pub mod filters;
 pub mod hookdeck;
 pub mod links;
 pub mod mailer;
+pub mod mcp_tools;
 pub mod metrics;
 pub mod reset_links;
 pub mod retention;

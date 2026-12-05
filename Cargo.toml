@@ -17,6 +17,8 @@ hmac = "0.13"
 libc = "0.2"
 laravel-rust = { version = "0.2", features = ["database-postgres", "opentelemetry", "redis", "sqs"] }
 mimalloc = "0.1"
+# Spike only: the MCP transport at /mcp.
+rmcp = { version = "3.12", features = ["transport-streamable-http-server"] }
 # The same versions Laravel uses, so the tracer provider's types match.
 opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = [
