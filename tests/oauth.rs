@@ -140,6 +140,12 @@ async fn apps_discover_the_server_from_its_metadata(app: Application) -> laravel
         .await
         .assert_status(401)
         .assert_header_contains("www-authenticate", r#"error="invalid_token""#);
+    // Browser apps can read the challenge too.
+    app.get("/api/v1/webhooks")
+        .header("origin", "https://app.example.com")
+        .await
+        .assert_status(401)
+        .assert_header_contains("access-control-expose-headers", "www-authenticate");
 
     Ok(())
 }
@@ -162,6 +168,9 @@ async fn the_cli_connects_and_acts_as_its_person(app: Application) -> laravel::R
         .acting_as(&user)
         .await
         .assert_ok()
+        // No other site can frame the consent screen and trick someone into clicking Allow.
+        .assert_header("x-frame-options", "DENY")
+        .assert_header("content-security-policy", "frame-ancestors 'none'")
         .assert_inertia()
         .component("auth/Authorize")
         .equals("app.name", "Unmissed CLI")
@@ -391,6 +400,7 @@ async fn apps_name_themselves_with_a_metadata_document(app: Application) -> lara
 async fn codes_work_once_with_the_right_verifier(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
 
+    // A request with a mistake in it leaves the code working, to send again fixed.
     let code = approve(&app, &user, &authorize_url(Resource::Api, &[]), "write").await;
     let mut wrong = exchange(&code);
     wrong[4].1 = "x".repeat(43);
@@ -399,8 +409,6 @@ async fn codes_work_once_with_the_right_verifier(app: Application) -> laravel::R
         .await
         .assert_status(400)
         .assert_json_path("error", "invalid_grant");
-
-    let code = approve(&app, &user, &authorize_url(Resource::Api, &[]), "write").await;
     let tokens = tokens(&app, exchange(&code)).await;
     app.post("/oauth/token")
         .form(exchange(&code))
@@ -412,6 +420,11 @@ async fn codes_work_once_with_the_right_verifier(app: Application) -> laravel::R
         .token(access(&tokens))
         .await
         .assert_status(401);
+    app.assert_database_has(
+        "audit_entries",
+        json!({ "action": "app_disconnected", "subject_name": "Unmissed CLI" }),
+    )
+    .await;
 
     let code = approve(&app, &user, &authorize_url(Resource::Api, &[]), "write").await;
     app.travel(6.minutes());
@@ -534,6 +547,12 @@ async fn tokens_work_only_on_the_api_they_were_issued_for(app: Application) -> l
         .await
         .assert_status(400)
         .assert_json_path("error", "invalid_target");
+    // The refused request didn't use the refresh token up.
+    tokens(
+        &app,
+        refresh_form(mcp["refresh_token"].as_str().expect("a refresh token")),
+    )
+    .await;
 
     let api = connect(&app, &user, Resource::Api, "write").await;
     app.get("/api/v1/webhooks").token(access(&api)).await.assert_ok();
@@ -841,6 +860,58 @@ async fn a_full_access_app_sets_up_sources_as_its_person(app: Application) -> la
         (entry.via, entry.via_name.as_deref()),
         (AuditVia::OauthClient, Some("Unmissed CLI"))
     );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_the_cli_listens_and_only_while_its_token_lasts(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let source = Source::factory().create().await?;
+    let _http = client::fake().with(
+        "app.example.com/oauth/client.json",
+        json!({
+            "client_id": APP_ID,
+            "client_name": "Example Agent",
+            "redirect_uris": ["http://127.0.0.1/callback"],
+        }),
+    );
+
+    // The stream sends signatures and other secret headers, which other apps never see.
+    let code = approve(
+        &app,
+        &user,
+        &authorize_url(Resource::Api, &[("client_id", APP_ID)]),
+        "write",
+    )
+    .await;
+    let mut form = exchange(&code);
+    form[3].1 = APP_ID.to_owned();
+    let agent = tokens(&app, form).await;
+    app.get(format!("/api/v1/sources/{}/stream", source.id))
+        .token(access(&agent))
+        .await
+        .assert_forbidden()
+        .assert_json_path(
+            "message",
+            "This app can't listen for webhooks. Use the Unmissed CLI: unmissed listen.",
+        );
+
+    let cli = connect(&app, &user, Resource::Api, "write").await;
+    let stream = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        app.get(format!("/api/v1/sources/{}/stream", source.id))
+            .token(access(&cli)),
+    );
+    let expire = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        app.travel(61.minutes());
+    };
+    let (stream, ()) = tokio::join!(stream, expire);
+
+    stream
+        .expect("the stream ends once its access token expires")
+        .assert_ok();
 
     Ok(())
 }

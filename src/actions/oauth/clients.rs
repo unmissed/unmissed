@@ -158,6 +158,8 @@ async fn fetch(url: &url::Url) -> Option<(Document, i64)> {
         .configure_transport(|transport| {
             transport
                 .redirect(reqwest::redirect::Policy::none())
+                // A proxy would look the name up itself, past the check on where it points.
+                .no_proxy()
                 .dns_resolver(PublicOnly)
         })
         .stream()

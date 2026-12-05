@@ -9,7 +9,6 @@ pub mod tokens;
 
 use laravel::db;
 use laravel::model::update;
-use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -168,12 +167,10 @@ pub async fn limit_to_read(actor: &Actor, user: &User) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Deletes grants gone [`OauthGrant::IDLE_DAYS`] unused, expired codes and access tokens, and
-/// refresh tokens used long enough ago that reuse no longer needs catching.
+/// Deletes grants gone [`OauthGrant::IDLE_DAYS`] unused, and expired codes and tokens.
 pub async fn prune() -> laravel::Result<u64> {
     let now = laravel::now().timestamp();
     let idle = OauthGrant::idle_cutoff();
-    let used = now.minus((30 * 24).hours());
 
     let grants = db::query!("DELETE FROM oauth_grants WHERE COALESCE(last_used_at, created_at) < {idle}")
         .delete()
@@ -181,7 +178,8 @@ pub async fn prune() -> laravel::Result<u64> {
     db::query!("DELETE FROM oauth_codes WHERE expires_at < {now}")
         .delete()
         .await?;
-    db::query!("DELETE FROM oauth_tokens WHERE (kind = 'access' AND expires_at < {now}) OR used_at < {used}")
+    // Used refresh tokens stay until they expire, so one that comes back still disconnects the app.
+    db::query!("DELETE FROM oauth_tokens WHERE expires_at < {now}")
         .delete()
         .await?;
 

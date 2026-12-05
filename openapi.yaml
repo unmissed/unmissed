@@ -384,8 +384,12 @@ paths:
                 The server may also send comment lines (starting with `:`) to keep the connection open.
 
                 The stream never sends a final event. The server closes it when the token is revoked or its
-                owner becomes a viewer, when the server restarts or when something goes wrong, so treat any
-                close as a dropped connection and reconnect. Either is noticed within about 15 seconds.
+                owner becomes a viewer, when an OAuth access token expires, when the server restarts or when
+                something goes wrong, so treat any close as a dropped connection and reconnect. Each is
+                noticed within about 15 seconds.
+
+                Of the apps that connect with OAuth, only the `unmissed` CLI can open the stream, since it
+                sends every header. Other apps get `403`.
 
                 To pick up after a dropped connection, pass the highest webhook id you've received as
                 `after`, or the `ready` id if you haven't received any. The stream then first sends the

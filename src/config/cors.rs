@@ -1,5 +1,6 @@
 use laravel::config;
 use laravel::config::cors::{Allowed, Cors};
+use laravel::http::header;
 use laravel::time::ToSpan;
 
 #[config::section]
@@ -11,7 +12,8 @@ fn cors() -> Cors {
         origins: Allowed::Any,
         origin_patterns: Vec::new(),
         headers: Allowed::Any,
-        exposed_headers: Vec::new(),
+        // So an app can read where to sign in, or which scope it's missing.
+        exposed_headers: vec![header::WWW_AUTHENTICATE],
         max_age: Some(0.seconds().into()),
         credentials: false,
     }

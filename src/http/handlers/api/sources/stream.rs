@@ -8,7 +8,8 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::actions::actor::{Actor, Via};
-use crate::models::{ApiToken, OauthGrant, Role, Scope, Source, TeamPolicy, User, Webhook};
+use crate::actions::oauth::clients;
+use crate::models::{ApiToken, OauthGrant, OauthToken, Role, Scope, Source, TeamPolicy, TokenKind, User, Webhook};
 
 // Bodies can be up to 25 MB each, so a catch-up never holds more than a few in memory...
 const BATCH: u64 = 10;
@@ -210,13 +211,22 @@ impl Cursor {
     }
 }
 
-/// Whether the stream's token still works, for someone who may still listen.
+/// Whether the stream's token still works, for someone who may still listen. An app's access token
+/// expires within the hour, and the app reconnects with a fresh one.
 async fn still_listening(via: &Via, token_hash: &str) -> laravel::Result<bool> {
     let user_id = match via {
-        Via::OauthClient { id, .. } => match OauthGrant::find(*id).await? {
-            Some(grant) if grant.scope == Scope::Write => grant.user_id,
-            _ => return Ok(false),
-        },
+        Via::OauthClient { id, .. } => {
+            let current = OauthToken::query()
+                .filter(OauthToken::token_hash.eq(token_hash))
+                .filter(OauthToken::kind.eq(TokenKind::Access))
+                .filter(OauthToken::expires_at.gt(laravel::now().timestamp()))
+                .exists()
+                .await?;
+            match OauthGrant::find(*id).await? {
+                Some(grant) if current && grant.scope == Scope::Write => grant.user_id,
+                _ => return Ok(false),
+            }
+        }
         _ => match ApiToken::first_where(ApiToken::token_hash.eq(token_hash)).await? {
             Some(token) => token.user_id,
             None => return Ok(false),
@@ -238,6 +248,18 @@ pub async fn show(
     request: Request,
 ) -> laravel::Result<EventStream> {
     me.authorize(TeamPolicy::resend, ()).await?;
+    // The stream sends every header, signatures and all, so the app on the laptop can check them.
+    // Only the CLI gets that; other apps read webhooks with credentials hidden.
+    if let Via::OauthClient { id, .. } = &me.via
+        && OauthGrant::find(*id)
+            .await?
+            .is_none_or(|grant| grant.client_id != clients::CLI)
+    {
+        return Err(laravel::abort_with(
+            403,
+            "This app can't listen for webhooks. Use the Unmissed CLI: unmissed listen.",
+        ));
+    }
 
     let source_id = source.id;
     let token_hash = request.bearer_token().map(ApiToken::hash).unwrap_or_default();

@@ -107,9 +107,37 @@ async fn from_code(params: &TokenParams) -> laravel::Result<Result<Tokens, Token
         return refused("invalid_grant", "This code doesn't work. Connect again.");
     };
 
+    let Some(grant) = OauthGrant::find(code.grant_id).await? else {
+        return refused("invalid_grant", "This code doesn't work. Connect again.");
+    };
+    // A used code coming back means someone else has it too, so the tokens it got stop working.
+    if code.used_at.is_some() {
+        revoke_reused(&grant).await?;
+        return refused("invalid_grant", "This code was already used. Connect again.");
+    }
+    // Every check comes before the code is marked used, so a request with a mistake in it can be
+    // sent again, fixed.
+    if code.expires_at <= laravel::now().timestamp() {
+        return refused("invalid_grant", "This code expired. Connect again.");
+    }
+    if grant.client_id != client_id {
+        return refused("invalid_grant", "This code is for a different app.");
+    }
+    if params
+        .redirect_uri
+        .as_deref()
+        .is_some_and(|uri| uri != code.redirect_uri)
+    {
+        return refused("invalid_grant", "Send the redirect_uri the code was sent to.");
+    }
+    if !verifies(verifier, &code.code_challenge) {
+        return refused("invalid_grant", "The code_verifier doesn't match the code_challenge.");
+    }
+    if let Err(error) = same_resource(params, &grant) {
+        return Ok(Err(error));
+    }
+
     db::transaction(async |_| {
-        // Only one exchange can mark the code used. A second means someone else has it too, so the
-        // tokens the first got stop working.
         let claimed = update!(
             OauthCode::query()
                 .filter(OauthCode::id.eq(code.id))
@@ -119,34 +147,8 @@ async fn from_code(params: &TokenParams) -> laravel::Result<Result<Tokens, Token
         )
         .await?;
         if claimed == 0 {
-            OauthGrant::query()
-                .filter(OauthGrant::id.eq(code.grant_id))
-                .delete()
-                .await?;
+            revoke_reused(&grant).await?;
             return refused("invalid_grant", "This code was already used. Connect again.");
-        }
-
-        let Some(grant) = OauthGrant::find(code.grant_id).await? else {
-            return refused("invalid_grant", "This code doesn't work. Connect again.");
-        };
-        if code.expires_at <= laravel::now().timestamp() {
-            return refused("invalid_grant", "This code expired. Connect again.");
-        }
-        if grant.client_id != client_id {
-            return refused("invalid_grant", "This code is for a different app.");
-        }
-        if params
-            .redirect_uri
-            .as_deref()
-            .is_some_and(|uri| uri != code.redirect_uri)
-        {
-            return refused("invalid_grant", "Send the redirect_uri the code was sent to.");
-        }
-        if !verifies(verifier, &code.code_challenge) {
-            return refused("invalid_grant", "The code_verifier doesn't match the code_challenge.");
-        }
-        if let Err(error) = same_resource(params, &grant) {
-            return Ok(Err(error));
         }
 
         tokens(&grant).await.map(Ok)
@@ -172,6 +174,19 @@ async fn refresh(params: &TokenParams) -> laravel::Result<Result<Tokens, TokenEr
     if grant.client_id != client_id {
         return refused("invalid_grant", "This refresh token is for a different app.");
     }
+    if refresh.used_at.is_some() {
+        revoke_reused(&grant).await?;
+        return refused(
+            "invalid_grant",
+            "This refresh token was already used, so the app was disconnected. Connect again.",
+        );
+    }
+    if grant.is_idle() || refresh.expires_at <= laravel::now().timestamp() {
+        return refused("invalid_grant", "This app went unused too long. Connect again.");
+    }
+    if let Err(error) = same_resource(params, &grant) {
+        return Ok(Err(error));
+    }
 
     db::transaction(async |_| {
         let rotated = update!(
@@ -190,20 +205,13 @@ async fn refresh(params: &TokenParams) -> laravel::Result<Result<Tokens, TokenEr
             );
         }
 
-        if grant.is_idle() || refresh.expires_at <= laravel::now().timestamp() {
-            return refused("invalid_grant", "This app went unused too long. Connect again.");
-        }
-        if let Err(error) = same_resource(params, &grant) {
-            return Ok(Err(error));
-        }
-
         tokens(&grant).await.map(Ok)
     })
     .await
 }
 
-/// A rotated-out refresh token came back, so someone may have copied it. Disconnecting the app
-/// stops both copies.
+/// A used code or rotated-out refresh token came back, so someone may have copied it.
+/// Disconnecting the app stops both copies.
 async fn revoke_reused(grant: &OauthGrant) -> laravel::Result<()> {
     if OauthGrant::query().filter(OauthGrant::id.eq(grant.id)).delete().await? == 0 {
         return Ok(());
