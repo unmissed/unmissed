@@ -169,6 +169,103 @@ async fn a_failed_webhook_is_resent_only_where_it_failed(app: Application) -> la
     Ok(())
 }
 
+/// The webhook's delivery to app.test, which failed, as a delivery the worker gave up on.
+async fn given_up(source: &Source) -> laravel::Result<(i64, Delivery)> {
+    let app_test = source.destinations().await?.remove(0);
+    let mut delivery = Delivery::first_where(Delivery::destination_id.eq(app_test.id))
+        .await?
+        .expect("a delivery to app.test");
+    update!(delivery {
+        status: DeliveryStatus::Failed
+    })
+    .await?;
+
+    Ok((app_test.id, delivery))
+}
+
+async fn unfinished(webhook: &Webhook, destination_id: i64) -> laravel::Result<Vec<Delivery>> {
+    Delivery::query()
+        .filter(Delivery::webhook_id.eq(webhook.id))
+        .filter(Delivery::destination_id.eq(destination_id))
+        .filter(Delivery::status.is_in([DeliveryStatus::Pending, DeliveryStatus::Retrying]))
+        .get()
+        .await
+}
+
+#[laravel::test]
+async fn resends_at_once_queue_one_send(_app: Application) -> laravel::Result<()> {
+    let _http = fake_apps();
+    let (source, webhook) = half_failed().await?;
+    let (app_test, _) = given_up(&source).await?;
+    let person = Actor::session(User::factory().member().create().await?);
+    let agent = Actor::new(
+        User::factory().create().await?,
+        Via::ApiToken {
+            id: 1,
+            name: "Claude".to_owned(),
+        },
+    );
+    let gave_up = Filters {
+        status: Some(EventStatus::Failed),
+        ..Filters::default()
+    };
+
+    let (by_person, double_click, to_app_test, in_bulk) = tokio::join!(
+        resends::one(&person, &webhook, None),
+        resends::one(&person, &webhook, None),
+        resends::one(&agent, &webhook, Some(app_test)),
+        resends::bulk(&agent, &gave_up, None, false),
+    );
+
+    // Each says it's queued, and app.test gets it once.
+    assert_eq!(by_person?, Some(vec![app_test]));
+    assert_eq!(double_click?, Some(vec![app_test]));
+    assert_eq!(to_app_test?, Some(vec![app_test]));
+    assert!(in_bulk?.resent <= 1);
+    assert_eq!(unfinished(&webhook, app_test).await?.len(), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_database_keeps_one_unfinished_send_per_destination(_app: Application) -> laravel::Result<()> {
+    let _http = fake_apps();
+    let (source, webhook) = half_failed().await?;
+    let app_test = source.destinations().await?.remove(0).id;
+
+    let second = create!(Delivery {
+        webhook_id: webhook.id,
+        destination_id: app_test,
+        status: DeliveryStatus::Pending,
+        next_attempt_at: laravel::now(),
+    })
+    .await;
+
+    assert!(laravel::db::is_unique_violation(&second.unwrap_err()));
+    assert_eq!(unfinished(&webhook, app_test).await?.len(), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_send_out_when_another_is_queued_stops_on_failure(_app: Application) -> laravel::Result<()> {
+    let _http = fake_apps();
+    let (source, webhook) = half_failed().await?;
+    // Stopped while out, say by a disconnect, then queued again by a resend.
+    let (app_test, out) = given_up(&source).await?;
+    let person = Actor::session(User::factory().member().create().await?);
+    resends::one(&person, &webhook, Some(app_test)).await?;
+
+    deliveries::deliver(out.id).await?;
+
+    assert_eq!(Delivery::find_or_fail(out.id).await?.status, DeliveryStatus::Failed);
+    let queued = unfinished(&webhook, app_test).await?;
+    assert_eq!(queued.len(), 1);
+    assert_ne!(queued[0].id, out.id);
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn a_destination_since_disconnected_doesnt_stop_a_resend(app: Application) -> laravel::Result<()> {
     let _http = fake_apps();
