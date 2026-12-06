@@ -21,7 +21,7 @@ pub async fn migrate(db: &AnyConnection) -> laravel::Result<()> {
     .await?;
     db.query(
         "UPDATE deliveries d SET status = 'failed', locked_until = NULL,
-                last_error = 'Replaced by a newer send to this destination.',
+                last_error = 'Replaced by a newer resend to this destination.',
                 updated_at = now() AT TIME ZONE 'UTC'
          WHERE d.status IN ('pending', 'retrying')
            AND EXISTS (

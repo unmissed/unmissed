@@ -205,23 +205,25 @@ async fn resends_at_once_queue_one_send(_app: Application) -> laravel::Result<()
             name: "Claude".to_owned(),
         },
     );
-    let gave_up = Filters {
-        status: Some(EventStatus::Failed),
+    let recent = Filters {
+        since: Some(Moment::parse("1h").expect("a span")),
         ..Filters::default()
     };
 
+    // A test's queries share one connection, so these interleave rather than truly race. The test
+    // below shows the database itself refuses a second unfinished send.
     let (by_person, double_click, to_app_test, in_bulk) = tokio::join!(
         resends::one(&person, &webhook, None),
         resends::one(&person, &webhook, None),
         resends::one(&agent, &webhook, Some(app_test)),
-        resends::bulk(&agent, &gave_up, None, false),
+        resends::bulk(&person, &recent, None, false),
     );
 
     // Each says it's queued, and app.test gets it once.
     assert_eq!(by_person?, Some(vec![app_test]));
     assert_eq!(double_click?, Some(vec![app_test]));
     assert_eq!(to_app_test?, Some(vec![app_test]));
-    assert!(in_bulk?.resent <= 1);
+    assert_eq!(in_bulk?.resent, 1);
     assert_eq!(unfinished(&webhook, app_test).await?.len(), 1);
 
     Ok(())
@@ -262,6 +264,21 @@ async fn a_send_out_when_another_is_queued_stops_on_failure(_app: Application) -
     let queued = unfinished(&webhook, app_test).await?;
     assert_eq!(queued.len(), 1);
     assert_ne!(queued[0].id, out.id);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_send_stopped_while_out_stays_stopped(_app: Application) -> laravel::Result<()> {
+    let _http = fake_apps();
+    let (source, _) = half_failed().await?;
+    let (_, out) = given_up(&source).await?;
+
+    deliveries::deliver(out.id).await?;
+
+    let stopped = Delivery::find_or_fail(out.id).await?;
+    assert_eq!(stopped.status, DeliveryStatus::Failed);
+    assert_eq!(stopped.attempts_count, 2);
 
     Ok(())
 }

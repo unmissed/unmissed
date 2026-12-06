@@ -228,21 +228,24 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
         let now = laravel::now().timestamp();
         let next_attempt_at = now.plus(wait.seconds());
         let gives_up = next_attempt_at > first_attempt_at(&delivery, now).await?.plus(RETRY_WINDOW_HOURS.hours());
-        // Only one send per webhook and destination waits at a time. Should another have been queued
-        // while this one was out, after a disconnect and reconnect, that one carries on instead.
-        let replaced = db::query!(
-            "SELECT EXISTS (
-                 SELECT 1 FROM deliveries
-                 WHERE webhook_id = {delivery.webhook_id} AND destination_id = {delivery.destination_id}
-                   AND id <> {delivery.id} AND status IN ('pending', 'retrying')
-             )"
-        )
-        .scalar::<bool>()
-        .await?
-        .unwrap_or(false);
+        // A disconnect may have stopped this while it was out, and a resend queued the webhook there
+        // again. Bringing this one back would make two sends, so it keeps the status it was given.
+        let status = db::query!("SELECT status FROM deliveries WHERE id = {delivery.id}")
+            .scalar::<String>()
+            .await?;
+        if !matches!(status.as_deref(), Some("pending" | "retrying")) {
+            update!(delivery {
+                attempts_count: number,
+                locked_until: None::<Timestamp>,
+                last_status_code: outcome.status_code,
+            })
+            .await?;
+
+            return Ok(false);
+        }
 
         update!(delivery {
-            status: if gives_up || replaced {
+            status: if gives_up {
                 DeliveryStatus::Failed
             } else {
                 DeliveryStatus::Retrying
