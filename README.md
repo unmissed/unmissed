@@ -55,7 +55,7 @@ Stripe and Svix show the signing secret only after you add the URL. Create the s
 
 ## Work from your terminal
 
-The `unmissed` CLI sends every webhook a source receives to the app on your machine, so you can debug with real traffic. It also finds and resends webhooks, and sets up sources and destinations. Install it on macOS or Linux:
+The `unmissed` CLI sends the webhooks a source receives to the app on your machine, so you can debug with real traffic. It also finds and resends webhooks, and sets up sources and destinations. Install it on macOS or Linux:
 
 ```sh
 brew install unmissed/tap/unmissed

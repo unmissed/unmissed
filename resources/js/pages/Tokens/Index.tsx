@@ -43,9 +43,14 @@ export default function Index({ tokens, source, server }: Props) {
                     description="On macOS or Linux, with Homebrew or the install script."
                 >
                     <div className="space-y-3">
-                        <CodeBlock note="Homebrew" code="brew install unmissed/tap/unmissed" />
+                        <CodeBlock
+                            note="Homebrew"
+                            label="Copy Homebrew command"
+                            code="brew install unmissed/tap/unmissed"
+                        />
                         <CodeBlock
                             note="Install script"
+                            label="Copy install command"
                             code="curl -fsSL https://github.com/unmissed/unmissed/releases/latest/download/unmissed-cli-installer.sh | sh"
                         />
                     </div>
@@ -55,7 +60,7 @@ export default function Index({ tokens, source, server }: Props) {
                     title={<Step number={2}>Sign in</Step>}
                     description="Your browser opens Unmissed so you can approve it. Choose full access so you can listen."
                 >
-                    <CodeBlock note="Terminal" code={`unmissed login ${server}`} />
+                    <CodeBlock note="Terminal" label="Copy sign-in command" code={`unmissed login ${server}`} />
                 </Section>
 
                 <Section
@@ -69,13 +74,21 @@ export default function Index({ tokens, source, server }: Props) {
                 >
                     <CodeBlock
                         note="Terminal"
+                        label="Copy listen command"
                         code={`unmissed listen ${sourceName} --forward http://localhost:3000/webhooks`}
                     />
                 </Section>
 
                 <Section
                     title="Scripts and CI"
-                    description="Use a token instead of signing in. Make one per script or computer, so you can revoke one without touching the rest."
+                    description={
+                        <>
+                            Use a token instead of signing in. Make one per script or computer, so you can revoke one
+                            without touching the rest. While{' '}
+                            <code className="font-mono text-[13px] text-ink">UNMISSED_TOKEN</code> is set, the CLI uses
+                            it, not your sign-in.
+                        </>
+                    }
                 >
                     <div className="space-y-3">
                         <Card className="p-6">
@@ -145,7 +158,8 @@ export default function Index({ tokens, source, server }: Props) {
                             </Form>
                         </Card>
                         <CodeBlock
-                            note="A token also needs your server's address"
+                            note="With your server's address"
+                            label="Copy token setup"
                             code={`export UNMISSED_URL=${server}\nexport UNMISSED_TOKEN=${typeof token === 'string' ? token : 'unm_...'}`}
                         />
                     </div>
