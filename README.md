@@ -37,6 +37,8 @@ docker compose up -d
 
 Put port 8080 behind HTTPS at that address, then open it and create your account. The first account created is the admin, so do it right away.
 
+`APP_URL` must start with `https://` unless it's `localhost`, or Unmissed won't start. On a trusted network without HTTPS, like a homelab on a LAN address, add `ALLOW_HTTP_APP_URL=true` to `.env`. Sign-ins and tokens then cross your network unencrypted.
+
 Just trying it? Skip the `.env` line and open http://localhost:8080.
 
 Next: [Settings](https://unmissed.dev/docs/settings) · [Back up](https://unmissed.dev/docs/back-up) · [Upgrade](https://unmissed.dev/docs/upgrade) · [Monitoring](https://unmissed.dev/docs/monitoring) · [Tracing](https://unmissed.dev/docs/tracing) · [Coming from Hookdeck](https://unmissed.dev/docs/hookdeck)

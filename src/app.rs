@@ -30,6 +30,7 @@ pub fn configure() -> ApplicationBuilder {
             // Apps and alert URLs see Unmissed calling, unless a sender's own User-Agent is forwarded...
             services.instance(Client::new().user_agent(concat!("Unmissed/", env!("CARGO_PKG_VERSION"))));
         })
+        .booted(async |app| crate::config::app_url::check(app.config()))
         .with_ticks(|ticks, _| {
             ticks
                 .every(1.seconds(), metrics::flush)
