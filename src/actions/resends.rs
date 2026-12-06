@@ -10,7 +10,7 @@ use serde_json::json;
 use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
 use crate::actions::search::{self, EventStatus, Filters, Picking};
-use crate::actions::{filters, webhooks};
+use crate::actions::{deliveries, filters, webhooks};
 use crate::models::{AuditAction, Connection, Destination, Role, Source, TeamPolicy, Webhook};
 
 /// The most webhooks one bulk resend sends, so a broad filter can't flood a destination by accident...
@@ -19,8 +19,6 @@ pub const MAX_BULK: i64 = 1000;
 const MAX_COUNTED: i64 = 100_000;
 /// Never-sent webhooks whose filters need their bodies are read this many at a time.
 const BODY_BATCH: usize = 10;
-/// Rows per insert, well under Postgres's limit on bound values.
-const WRITE_BATCH: usize = 5000;
 
 /// Sends one webhook again: to `destination_id` alone, or where [`webhooks::resend_targets`] says.
 /// Returns the destinations it was queued for, or `None` when there's nowhere to send it.
@@ -286,46 +284,12 @@ async fn queue(ids: &[i64], everywhere: &[i64], only: Option<i64>) -> laravel::R
     targets.sort_unstable();
     targets.dedup();
 
-    let now = laravel::now().timestamp();
-    for batch in targets.chunks(WRITE_BATCH) {
-        let rows: Vec<Target> = batch
-            .iter()
-            .map(|&(webhook_id, destination_id)| Target {
-                webhook_id,
-                destination_id,
-            })
-            .collect();
-        db::query!(
-            "UPDATE deliveries SET next_attempt_at = {now}, updated_at = {now}
-             WHERE status IN ('pending', 'retrying')
-               AND (webhook_id, destination_id) IN (VALUES {...rows(webhook_id, destination_id)})"
-        )
-        .update()
-        .await?;
-        db::query!(
-            "INSERT INTO deliveries (webhook_id, destination_id, status, attempts_count, next_attempt_at, created_at, updated_at)
-             SELECT t.webhook_id, t.destination_id, 'pending', 0, {now}, {now}, {now}
-             FROM (VALUES {...rows(webhook_id, destination_id)}) AS t(webhook_id, destination_id)
-             WHERE NOT EXISTS (
-                 SELECT 1 FROM deliveries active
-                 WHERE active.webhook_id = t.webhook_id AND active.destination_id = t.destination_id
-                   AND active.status IN ('pending', 'retrying')
-             )
-             ORDER BY t.webhook_id, t.destination_id"
-        )
-        .insert()
-        .await?;
-    }
+    deliveries::queue(&targets).await?;
 
     let mut resent: Vec<i64> = targets.into_iter().map(|(webhook_id, _)| webhook_id).collect();
     resent.dedup();
 
     Ok(resent)
-}
-
-struct Target {
-    webhook_id: i64,
-    destination_id: i64,
 }
 
 #[derive(db::FromRow)]

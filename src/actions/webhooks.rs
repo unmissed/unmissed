@@ -1,10 +1,10 @@
 use laravel::db;
-use laravel::model::{create, update};
+use laravel::model::create;
 use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::actions::actor::Actor;
-use crate::actions::{dedupe, filters, metrics, signatures};
+use crate::actions::{dedupe, deliveries, filters, metrics, signatures};
 use crate::models::{Connection, Delivery, DeliveryAttempt, DeliveryStatus, Destination, Source, TeamPolicy, Webhook};
 
 /// What a secret header's value is saved as, so a team member can't read the secret from a webhook.
@@ -90,15 +90,12 @@ pub async fn receive(
             .pluck(Connection::destination_id)
             .await?;
 
-        for destination_id in targets.iter().filter(|id| connected.contains(id)) {
-            create!(Delivery {
-                webhook_id: webhook.id,
-                destination_id: *destination_id,
-                status: DeliveryStatus::Pending,
-                next_attempt_at: laravel::now(),
-            })
-            .await?;
-        }
+        let sends: Vec<(i64, i64)> = targets
+            .iter()
+            .filter(|id| connected.contains(id))
+            .map(|&destination_id| (webhook.id, destination_id))
+            .collect();
+        deliveries::queue(&sends).await?;
 
         Ok(webhook)
     })
@@ -196,32 +193,8 @@ pub async fn resend(webhook: &Webhook, destination_ids: &[i64]) -> laravel::Resu
             return Ok(false);
         }
 
-        for &destination_id in &ids {
-            let active = Delivery::query()
-                .filter(Delivery::webhook_id.eq(webhook.id))
-                .filter(Delivery::destination_id.eq(destination_id))
-                .filter(Delivery::status.is_in([DeliveryStatus::Pending, DeliveryStatus::Retrying]))
-                .first()
-                .await?;
-
-            match active {
-                Some(mut delivery) => {
-                    update!(delivery {
-                        next_attempt_at: laravel::now()
-                    })
-                    .await?;
-                }
-                None => {
-                    create!(Delivery {
-                        webhook_id: webhook.id,
-                        destination_id: destination_id,
-                        status: DeliveryStatus::Pending,
-                        next_attempt_at: laravel::now(),
-                    })
-                    .await?;
-                }
-            }
-        }
+        let sends: Vec<(i64, i64)> = ids.iter().map(|&destination_id| (webhook.id, destination_id)).collect();
+        deliveries::queue(&sends).await?;
 
         Ok(true)
     })

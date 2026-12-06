@@ -16,6 +16,8 @@ const RETRY_WINDOW_HOURS: i64 = 72;
 const LEASE_SECONDS: i64 = 60;
 const CLAIM_LOCK: i64 = 0x756e6d6973736564;
 const MAX_STORED_RESPONSE: usize = 2000;
+/// Rows per insert, well under Postgres's limit on bound values.
+const WRITE_BATCH: usize = 5000;
 
 const SKIPPED_HEADERS: [&str; 10] = [
     "host",
@@ -53,6 +55,43 @@ impl Outcome {
     pub fn is_success(&self) -> bool {
         self.error.is_none() && self.status_code.is_some_and(|code| (200..300).contains(&code))
     }
+}
+
+struct Send {
+    webhook_id: i64,
+    destination_id: i64,
+}
+
+/// Queues each webhook to its destination, given as `(webhook_id, destination_id)`. One already
+/// waiting to go there is sent now rather than queued twice: the database keeps one unfinished send
+/// per webhook and destination, so two resends at once can't both queue it.
+pub async fn queue(sends: &[(i64, i64)]) -> laravel::Result<()> {
+    let mut sends = sends.to_vec();
+    sends.sort_unstable();
+    sends.dedup();
+
+    let now = laravel::now().timestamp();
+    for batch in sends.chunks(WRITE_BATCH) {
+        let rows: Vec<Send> = batch
+            .iter()
+            .map(|&(webhook_id, destination_id)| Send {
+                webhook_id,
+                destination_id,
+            })
+            .collect();
+        db::query!(
+            "INSERT INTO deliveries (webhook_id, destination_id, status, attempts_count, next_attempt_at, created_at, updated_at)
+             SELECT t.webhook_id, t.destination_id, 'pending', 0, {now}, {now}, {now}
+             FROM (VALUES {...rows(webhook_id, destination_id)}) AS t(webhook_id, destination_id)
+             ORDER BY t.webhook_id, t.destination_id
+             ON CONFLICT (webhook_id, destination_id) WHERE status IN ('pending', 'retrying')
+             DO UPDATE SET next_attempt_at = EXCLUDED.next_attempt_at, updated_at = EXCLUDED.updated_at"
+        )
+        .insert()
+        .await?;
+    }
+
+    Ok(())
 }
 
 /// Claims due deliveries for this worker, holding back any destination that has used up its rate limit...
@@ -189,6 +228,21 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
         let now = laravel::now().timestamp();
         let next_attempt_at = now.plus(wait.seconds());
         let gives_up = next_attempt_at > first_attempt_at(&delivery, now).await?.plus(RETRY_WINDOW_HOURS.hours());
+        // A disconnect may have stopped this while it was out, and a resend queued the webhook there
+        // again. Bringing this one back would make two sends, so it keeps the status it was given.
+        let status = db::query!("SELECT status FROM deliveries WHERE id = {delivery.id}")
+            .scalar::<String>()
+            .await?;
+        if !matches!(status.as_deref(), Some("pending" | "retrying")) {
+            update!(delivery {
+                attempts_count: number,
+                locked_until: None::<Timestamp>,
+                last_status_code: outcome.status_code,
+            })
+            .await?;
+
+            return Ok(false);
+        }
 
         update!(delivery {
             status: if gives_up {
