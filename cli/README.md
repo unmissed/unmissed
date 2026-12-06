@@ -18,6 +18,8 @@ curl -fsSL https://github.com/unmissed/unmissed/releases/latest/download/unmisse
 
 Builds for each release are also on the [releases page](https://github.com/unmissed/unmissed/releases).
 
+The CLI needs a recent Unmissed server. If a command says your server doesn't have it yet, update Unmissed on your server.
+
 ## Sign in
 
 ```sh

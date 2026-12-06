@@ -26,12 +26,13 @@ export default function Index({ tokens, source, server }: Props) {
     return (
         <>
             <PageHeader
-                title="Test webhooks on your laptop"
+                title="Unmissed in your terminal"
                 description={
                     <>
-                        The <code className="font-mono text-[13px] text-ink">unmissed</code> CLI sends every webhook a
+                        The <code className="font-mono text-[13px] text-ink">unmissed</code> CLI sends the webhooks a
                         source receives to the app running on your machine, so you can debug with real traffic. Your
-                        other destinations still get theirs as usual.
+                        other destinations still get theirs as usual. It can also find and resend webhooks, and set up
+                        sources and destinations.
                     </>
                 }
             />
@@ -51,85 +52,103 @@ export default function Index({ tokens, source, server }: Props) {
                 </Section>
 
                 <Section
-                    title={<Step number={2}>Create a token</Step>}
-                    description="One per computer, so you can revoke a lost laptop without touching the rest."
+                    title={<Step number={2}>Sign in</Step>}
+                    description="Your browser opens Unmissed so you can approve it. Choose full access so you can listen."
                 >
-                    <Card className="p-6">
-                        {typeof token === 'string' && (
-                            <div className="mb-5 animate-rise rounded-lg bg-kingfisher/8 p-4 ring-1 ring-kingfisher/30">
-                                <div className="text-sm font-semibold text-ink">Your new token</div>
-                                <p className="mt-1 text-[13px] leading-5 text-ink-subtle">
-                                    It's only shown now, so copy it before you leave.
-                                </p>
-                                <div className="mt-2">
-                                    <CopyField value={token} label="Copy token" />
-                                </div>
-                            </div>
-                        )}
-
-                        {tokens.length > 0 && (
-                            <ul className="-mt-2 mb-4 divide-y divide-ink/8 border-b border-ink/10 text-sm">
-                                {tokens.map((existing) => (
-                                    <li key={existing.id} className="flex flex-wrap items-center gap-3 py-2.5">
-                                        <span className="min-w-0 flex-1 basis-40 font-medium wrap-anywhere text-ink">
-                                            {existing.name}
-                                            <span className="block text-xs font-normal text-ink-subtle">
-                                                {existing.last_used_at
-                                                    ? `last used ${timeAgo(existing.last_used_at)}`
-                                                    : 'never used'}
-                                            </span>
-                                        </span>
-                                        <ConfirmDialog
-                                            destructive
-                                            title={`Revoke ${existing.name}?`}
-                                            description="The CLI using it stops working."
-                                            action="Revoke token"
-                                            onConfirm={(visit) =>
-                                                router.delete(`/tokens/${existing.id}`, {
-                                                    ...visit,
-                                                    preserveScroll: true,
-                                                })
-                                            }
-                                        >
-                                            Revoke
-                                        </ConfirmDialog>
-                                    </li>
-                                ))}
-                            </ul>
-                        )}
-
-                        <Form action="/tokens" method="post" resetOnSuccess options={{ preserveScroll: true }}>
-                            {({ errors, processing }) => (
-                                <>
-                                    <div className="flex flex-wrap gap-2">
-                                        <input
-                                            name="name"
-                                            required
-                                            aria-label="Token name"
-                                            placeholder="My laptop"
-                                            aria-invalid={errors.name ? true : undefined}
-                                            aria-describedby={errors.name ? 'token-name-error' : undefined}
-                                            className="control min-w-0 flex-1"
-                                        />
-                                        <Button type="submit" disabled={processing}>
-                                            Create token
-                                        </Button>
-                                    </div>
-                                    {errors.name && <FieldError id={'token-name-error'}>{errors.name}</FieldError>}
-                                </>
-                            )}
-                        </Form>
-                    </Card>
+                    <CodeBlock note="Terminal" code={`unmissed login ${server}`} />
                 </Section>
 
                 <Section
                     title={<Step number={3}>Listen</Step>}
-                    description="Point it at the URL your app takes webhooks on. Stop it with Ctrl+C."
+                    description={
+                        <>
+                            Point it at the URL your app takes webhooks on. Stop it with Ctrl+C. Run{' '}
+                            <code className="font-mono text-[13px] text-ink">unmissed --help</code> for everything else.
+                        </>
+                    }
                 >
                     <CodeBlock
                         note="Terminal"
-                        code={`export UNMISSED_URL=${server}\nexport UNMISSED_TOKEN=${typeof token === 'string' ? token : 'unm_...'}\n\nunmissed listen ${sourceName} --forward http://localhost:3000/webhooks`}
+                        code={`unmissed listen ${sourceName} --forward http://localhost:3000/webhooks`}
                     />
+                </Section>
+
+                <Section
+                    title="Scripts and CI"
+                    description="Use a token instead of signing in. Make one per script or computer, so you can revoke one without touching the rest."
+                >
+                    <div className="space-y-3">
+                        <Card className="p-6">
+                            {typeof token === 'string' && (
+                                <div className="mb-5 animate-rise rounded-lg bg-kingfisher/8 p-4 ring-1 ring-kingfisher/30">
+                                    <div className="text-sm font-semibold text-ink">Your new token</div>
+                                    <p className="mt-1 text-[13px] leading-5 text-ink-subtle">
+                                        It's only shown now, so copy it before you leave.
+                                    </p>
+                                    <div className="mt-2">
+                                        <CopyField value={token} label="Copy token" />
+                                    </div>
+                                </div>
+                            )}
+
+                            {tokens.length > 0 && (
+                                <ul className="-mt-2 mb-4 divide-y divide-ink/8 border-b border-ink/10 text-sm">
+                                    {tokens.map((existing) => (
+                                        <li key={existing.id} className="flex flex-wrap items-center gap-3 py-2.5">
+                                            <span className="min-w-0 flex-1 basis-40 font-medium wrap-anywhere text-ink">
+                                                {existing.name}
+                                                <span className="block text-xs font-normal text-ink-subtle">
+                                                    {existing.last_used_at
+                                                        ? `last used ${timeAgo(existing.last_used_at)}`
+                                                        : 'never used'}
+                                                </span>
+                                            </span>
+                                            <ConfirmDialog
+                                                destructive
+                                                title={`Revoke ${existing.name}?`}
+                                                description="The CLI using it stops working."
+                                                action="Revoke token"
+                                                onConfirm={(visit) =>
+                                                    router.delete(`/tokens/${existing.id}`, {
+                                                        ...visit,
+                                                        preserveScroll: true,
+                                                    })
+                                                }
+                                            >
+                                                Revoke
+                                            </ConfirmDialog>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+
+                            <Form action="/tokens" method="post" resetOnSuccess options={{ preserveScroll: true }}>
+                                {({ errors, processing }) => (
+                                    <>
+                                        <div className="flex flex-wrap gap-2">
+                                            <input
+                                                name="name"
+                                                required
+                                                aria-label="Token name"
+                                                placeholder="CI"
+                                                aria-invalid={errors.name ? true : undefined}
+                                                aria-describedby={errors.name ? 'token-name-error' : undefined}
+                                                className="control min-w-0 flex-1"
+                                            />
+                                            <Button type="submit" disabled={processing}>
+                                                Create token
+                                            </Button>
+                                        </div>
+                                        {errors.name && <FieldError id={'token-name-error'}>{errors.name}</FieldError>}
+                                    </>
+                                )}
+                            </Form>
+                        </Card>
+                        <CodeBlock
+                            note="A token also needs your server's address"
+                            code={`export UNMISSED_URL=${server}\nexport UNMISSED_TOKEN=${typeof token === 'string' ? token : 'unm_...'}`}
+                        />
+                    </div>
                 </Section>
             </div>
         </>
