@@ -1053,12 +1053,14 @@ dependencies = [
  "rcgen",
  "rustls",
  "rustls-native-certs",
+ "rustls-webpki",
  "serde",
  "serde_json",
  "sha2",
  "ureq",
  "url",
  "webpki-root-certs",
+ "webpki-roots",
 ]
 
 [[package]]

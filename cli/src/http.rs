@@ -75,11 +75,27 @@ fn trusted() -> RootCerts {
 }
 
 fn with_system(system: Vec<CertificateDer<'static>>) -> RootCerts {
+    let owned = |cert: &CertificateDer| Certificate::from_der(cert).to_owned();
+    bundled().map(owned).chain(system.iter().map(owned)).into()
+}
+
+/// The public certificate authorities the CLI ships with, less any that Mozilla trusts only for
+/// some names. A plain certificate can't carry that limit, so trusting one would trust it for
+/// every name.
+fn bundled() -> impl Iterator<Item = &'static CertificateDer<'static>> {
     webpki_root_certs::TLS_SERVER_ROOT_CERTS
         .iter()
-        .chain(&system)
-        .map(|cert| Certificate::from_der(cert).to_owned())
-        .into()
+        .filter(|cert| !limited_to_some_names(cert))
+}
+
+fn limited_to_some_names(cert: &CertificateDer) -> bool {
+    webpki::anchor_from_trusted_cert(cert).is_ok_and(|anchor| {
+        webpki_roots::TLS_SERVER_ROOTS.iter().any(|limited| {
+            limited.name_constraints.is_some()
+                && limited.subject == anchor.subject
+                && limited.subject_public_key_info == anchor.subject_public_key_info
+        })
+    })
 }
 
 /// What to do when `server`'s certificate doesn't check out, or `None` when the call failed for
@@ -184,12 +200,22 @@ mod tests {
     }
 
     #[test]
-    fn keeps_trusting_the_public_certificate_authorities() {
+    fn trusts_the_public_certificate_authorities_for_no_more_names_than_before() {
         let RootCerts::Specific(roots) = with_system(Vec::new()) else {
             panic!("expected specific roots");
         };
+        let unlimited: Vec<_> = webpki_roots::TLS_SERVER_ROOTS
+            .iter()
+            .filter(|anchor| anchor.name_constraints.is_none())
+            .collect();
 
-        assert_eq!(roots.len(), webpki_root_certs::TLS_SERVER_ROOT_CERTS.len());
+        assert!(unlimited.len() < webpki_roots::TLS_SERVER_ROOTS.len());
+        assert_eq!(roots.len(), unlimited.len());
+        for root in roots.iter() {
+            let der = CertificateDer::from(root.der());
+            let anchor = webpki::anchor_from_trusted_cert(&der).unwrap();
+            assert!(unlimited.contains(&&anchor), "{anchor:?}");
+        }
     }
 
     #[test]
