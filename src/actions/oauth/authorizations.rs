@@ -58,6 +58,25 @@ impl AuthorizationRequest {
     pub fn is_loopback(&self) -> bool {
         url::Url::parse(&self.redirect_uri).is_ok_and(|url| clients::is_loopback(&url))
     }
+
+    /// The access the person already gave this app on this API, if it's still connected, so the
+    /// consent screen can say that changing it signs out their other computers.
+    pub async fn current_access(&self, user: &User) -> laravel::Result<Option<Scope>> {
+        let grants = self.earlier_grants(user.id).await?;
+
+        Ok(grants.iter().find(|grant| !grant.is_idle()).map(|grant| grant.scope))
+    }
+
+    /// The person's grants for this app on this API, from earlier connections, newest first.
+    async fn earlier_grants(&self, user_id: u64) -> laravel::Result<Vec<OauthGrant>> {
+        OauthGrant::query()
+            .filter(OauthGrant::user_id.eq(user_id))
+            .filter(OauthGrant::client_id.eq(&self.client.id))
+            .filter(OauthGrant::resource.eq(self.resource.uri()))
+            .order_by(OauthGrant::id.desc())
+            .get()
+            .await
+    }
 }
 
 /// Checks a request in the order OAuth 2.1 asks: the app and its redirect URI first, since
@@ -199,13 +218,12 @@ async fn replace_other_access(
     request: &AuthorizationRequest,
     scope: Scope,
 ) -> laravel::Result<Option<Scope>> {
-    let earlier: Vec<OauthGrant> = OauthGrant::query()
-        .filter(OauthGrant::user_id.eq(user_id))
-        .filter(OauthGrant::client_id.eq(&request.client.id))
-        .filter(OauthGrant::resource.eq(request.resource.uri()))
-        .filter(OauthGrant::scope.ne(scope))
-        .get()
-        .await?;
+    let earlier: Vec<OauthGrant> = request
+        .earlier_grants(user_id)
+        .await?
+        .into_iter()
+        .filter(|grant| grant.scope != scope)
+        .collect();
     let Some(from) = earlier.iter().find(|grant| !grant.is_idle()).map(|grant| grant.scope) else {
         return Ok(None);
     };

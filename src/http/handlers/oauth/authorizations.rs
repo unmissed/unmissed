@@ -32,7 +32,9 @@ pub async fn create(me: Actor, Query(params): Query<AuthorizationParams>) -> lar
         Err(refusal) => return refuse(refusal),
     };
 
-    Ok(consent(&me, &request).into_response())
+    let current_access = request.current_access(&me.user).await?;
+
+    Ok(consent(&me, &request, current_access).into_response())
 }
 
 /// The person's answer, sent back to the app.
@@ -54,7 +56,7 @@ pub async fn store(
     Ok(inertia::location(back)?.into_response())
 }
 
-fn consent(me: &Actor, request: &AuthorizationRequest) -> Page {
+fn consent(me: &Actor, request: &AuthorizationRequest, current_access: Option<Scope>) -> Page {
     let can_write = me.role() != Role::Viewer && request.scope == Scope::Write;
     let site = url::Url::parse(&request.client.id)
         .ok()
@@ -76,6 +78,7 @@ fn consent(me: &Actor, request: &AuthorizationRequest) -> Page {
             on_this_computer => request.is_loopback(),
             api,
             can_write,
+            current_access,
             email => me.user.email.clone(),
         },
     )

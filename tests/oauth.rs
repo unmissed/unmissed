@@ -761,6 +761,50 @@ async fn connecting_again_with_the_same_access_keeps_other_computers_signed_in(
 }
 
 #[laravel::test]
+async fn changing_access_signs_the_app_out_on_every_computer(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let consent = authorize_url(Resource::Api, &[]);
+
+    app.get(&consent)
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("current_access", Value::Null);
+    let laptop = connect(&app, &user, Resource::Api, "read").await;
+    let desktop = connect(&app, &user, Resource::Api, "read").await;
+    app.get(&consent)
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("current_access", "read");
+
+    connect(&app, &user, Resource::Api, "write").await;
+
+    for earlier in [laptop, desktop] {
+        app.post("/oauth/token")
+            .form(refresh_form(
+                earlier["refresh_token"].as_str().expect("a refresh token"),
+            ))
+            .await
+            .assert_status(400)
+            .assert_json_path("error", "invalid_grant");
+    }
+    app.get("/password/edit")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("apps", 1)
+        .equals("apps.0.scope", "write");
+    app.get(&consent)
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("current_access", "write");
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn becoming_a_viewer_makes_apps_read_only(app: Application) -> laravel::Result<()> {
     let admin = User::factory().create().await?;
     let sam = User::factory().member().create().await?;
