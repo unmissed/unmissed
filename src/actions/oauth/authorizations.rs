@@ -58,6 +58,25 @@ impl AuthorizationRequest {
     pub fn is_loopback(&self) -> bool {
         url::Url::parse(&self.redirect_uri).is_ok_and(|url| clients::is_loopback(&url))
     }
+
+    /// The access the person already gave this app on this API, if it's still connected, so the
+    /// consent screen can say that changing it signs out their other computers.
+    pub async fn current_access(&self, user: &User) -> laravel::Result<Option<Scope>> {
+        let grants = self.earlier_grants(user.id).await?;
+
+        Ok(grants.iter().find(|grant| !grant.is_idle()).map(|grant| grant.scope))
+    }
+
+    /// The person's grants for this app on this API, from earlier connections, newest first.
+    async fn earlier_grants(&self, user_id: u64) -> laravel::Result<Vec<OauthGrant>> {
+        OauthGrant::query()
+            .filter(OauthGrant::user_id.eq(user_id))
+            .filter(OauthGrant::client_id.eq(&self.client.id))
+            .filter(OauthGrant::resource.eq(self.resource.uri()))
+            .order_by(OauthGrant::id.desc())
+            .get()
+            .await
+    }
 }
 
 /// Checks a request in the order OAuth 2.1 asks: the app and its redirect URI first, since
@@ -142,6 +161,7 @@ pub async fn approve(actor: &Actor, request: &AuthorizationRequest, scope: Scope
             _ => scope.min(request.scope),
         };
 
+        let replaced = replace_other_access(user.id, request, scope).await?;
         let grant = create!(OauthGrant {
             user_id: user.id,
             client_id: &request.client.id,
@@ -160,16 +180,23 @@ pub async fn approve(actor: &Actor, request: &AuthorizationRequest, scope: Scope
         })
         .await?;
 
+        let mut details = json!({
+            "scope": scope,
+            "resource": request.resource.audit_name(),
+            "client_id": request.client.id,
+            "sends_back_to": grant.redirect_host,
+        });
+        let action = match replaced {
+            Some(from) => {
+                details["from_scope"] = json!(from);
+                AuditAction::AppAccessChanged
+            }
+            None => AuditAction::AppConnected,
+        };
+
         audit::record(
             Some(actor),
-            Entry::new(AuditAction::AppConnected)
-                .on(grant.id, &grant.client_name)
-                .details(json!({
-                    "scope": scope,
-                    "resource": request.resource.audit_name(),
-                    "client_id": request.client.id,
-                    "sends_back_to": grant.redirect_host,
-                })),
+            Entry::new(action).on(grant.id, &grant.client_name).details(details),
         )
         .await
     })
@@ -180,6 +207,30 @@ pub async fn approve(actor: &Actor, request: &AuthorizationRequest, scope: Scope
         &[("code", &code)],
         request.state.as_deref(),
     ))
+}
+
+/// Connecting an app again with different access replaces the access it had, so it shows once
+/// and its earlier tokens stop working. Returns the access it had. Connecting again with the same
+/// access leaves the earlier grant alone, since that's usually the same app on another computer,
+/// which would otherwise be signed out.
+async fn replace_other_access(
+    user_id: u64,
+    request: &AuthorizationRequest,
+    scope: Scope,
+) -> laravel::Result<Option<Scope>> {
+    let earlier: Vec<OauthGrant> = request
+        .earlier_grants(user_id)
+        .await?
+        .into_iter()
+        .filter(|grant| grant.scope != scope)
+        .collect();
+    let Some(from) = earlier.iter().find(|grant| !grant.is_idle()).map(|grant| grant.scope) else {
+        return Ok(None);
+    };
+    let ids: Vec<i64> = earlier.iter().map(|grant| grant.id).collect();
+    OauthGrant::query().filter(OauthGrant::id.is_in(&ids)).delete().await?;
+
+    Ok(Some(from))
 }
 
 /// The person said no.

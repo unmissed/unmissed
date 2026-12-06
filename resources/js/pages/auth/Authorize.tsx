@@ -18,6 +18,7 @@ type Props =
           on_this_computer: boolean;
           api: 'mcp' | 'api';
           can_write: boolean;
+          current_access: 'read' | 'write' | null;
           email: string;
       };
 
@@ -35,9 +36,15 @@ export default function Authorize(props: Props) {
         );
     }
 
-    const { app, sends_back_to, on_this_computer, api, can_write, email } = props;
+    const { app, sends_back_to, on_this_computer, api, can_write, current_access, email } = props;
     const from = app.first_party ? 'Made by Unmissed.' : app.site ? `From ${app.site}.` : null;
     const through = api === 'mcp' ? 'the MCP server' : 'the API';
+    const has = current_access === 'read' ? 'read-only access' : 'full access';
+    const change = can_write
+        ? current_access &&
+          `${app.name} has ${has} now. If you change it, you'll need to connect it again on your other computers.`
+        : current_access === 'write' &&
+          `${app.name} has full access now. Allowing this makes it read-only, and you'll need to connect it again on your other computers.`;
 
     return (
         <AuthLayout title={`Connect ${app.name}`} subtitle={`It will act as you, ${email}, through ${through}.`}>
@@ -75,6 +82,8 @@ export default function Authorize(props: Props) {
                                 </p>
                             </div>
                         )}
+
+                        {change && <p className="text-[13px] leading-5 text-ink-muted">{change}</p>}
 
                         <div>
                             <p className="text-sm text-ink">

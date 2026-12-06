@@ -672,6 +672,138 @@ async fn people_see_and_disconnect_their_apps(app: Application) -> laravel::Resu
     Ok(())
 }
 
+/// Connects the CLI as `user` with `from`, then again with `to`, and checks the second replaced
+/// the first: one app listed with the new access, the old tokens refused, and the change audited.
+async fn assert_reconnecting_changes_access(
+    app: &Application,
+    from: &str,
+    to: &str,
+    sentence: &str,
+) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let first = connect(app, &user, Resource::Api, from).await;
+    let second = connect(app, &user, Resource::Api, to).await;
+
+    app.get("/password/edit")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("apps", 1)
+        .equals("apps.0.name", "Unmissed CLI")
+        .equals("apps.0.scope", to);
+    app.get("/api/v1/webhooks")
+        .token(access(&first))
+        .await
+        .assert_status(401);
+    app.post("/oauth/token")
+        .form(refresh_form(first["refresh_token"].as_str().expect("a refresh token")))
+        .await
+        .assert_status(400)
+        .assert_json_path("error", "invalid_grant");
+    app.get("/api/v1/webhooks").token(access(&second)).await.assert_ok();
+    let refreshed = tokens(
+        app,
+        refresh_form(second["refresh_token"].as_str().expect("a refresh token")),
+    )
+    .await;
+    assert_eq!(refreshed["scope"], second["scope"]);
+
+    let entry = AuditEntry::query()
+        .order_by(AuditEntry::id.desc())
+        .first()
+        .await?
+        .expect("an entry");
+    assert_eq!(entry.action, AuditAction::AppAccessChanged);
+    assert_eq!(entry.sentence(), format!("{} {sentence}", user.email));
+    app.assert_database_count("audit_entries", 2).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn connecting_again_with_full_access_replaces_read_only(app: Application) -> laravel::Result<()> {
+    assert_reconnecting_changes_access(
+        &app,
+        "read",
+        "write",
+        "changed Unmissed CLI's access to the API from read-only to full access.",
+    )
+    .await
+}
+
+#[laravel::test]
+async fn connecting_again_read_only_replaces_full_access(app: Application) -> laravel::Result<()> {
+    assert_reconnecting_changes_access(
+        &app,
+        "write",
+        "read",
+        "changed Unmissed CLI's access to the API from full access to read-only.",
+    )
+    .await
+}
+
+#[laravel::test]
+async fn connecting_again_with_the_same_access_keeps_other_computers_signed_in(
+    app: Application,
+) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let laptop = connect(&app, &user, Resource::Api, "write").await;
+    let desktop = connect(&app, &user, Resource::Api, "write").await;
+    connect(&app, &user, Resource::Mcp, "read").await;
+
+    app.get("/api/v1/webhooks").token(access(&laptop)).await.assert_ok();
+    app.get("/api/v1/webhooks").token(access(&desktop)).await.assert_ok();
+    app.assert_database_count("oauth_grants", 3).await;
+    app.assert_database_missing("audit_entries", json!({ "action": "app_access_changed" }))
+        .await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn changing_access_signs_the_app_out_on_every_computer(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let consent = authorize_url(Resource::Api, &[]);
+
+    app.get(&consent)
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("current_access", Value::Null);
+    let laptop = connect(&app, &user, Resource::Api, "read").await;
+    let desktop = connect(&app, &user, Resource::Api, "read").await;
+    app.get(&consent)
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("current_access", "read");
+
+    connect(&app, &user, Resource::Api, "write").await;
+
+    for earlier in [laptop, desktop] {
+        app.post("/oauth/token")
+            .form(refresh_form(
+                earlier["refresh_token"].as_str().expect("a refresh token"),
+            ))
+            .await
+            .assert_status(400)
+            .assert_json_path("error", "invalid_grant");
+    }
+    app.get("/password/edit")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("apps", 1)
+        .equals("apps.0.scope", "write");
+    app.get(&consent)
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("current_access", "write");
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn becoming_a_viewer_makes_apps_read_only(app: Application) -> laravel::Result<()> {
     let admin = User::factory().create().await?;
@@ -966,8 +1098,9 @@ async fn the_cli_signs_out_by_revoking_its_token(app: Application) -> laravel::R
 #[laravel::test]
 async fn whoami_says_who_a_token_acts_for_and_how_much_it_may_do(app: Application) -> laravel::Result<()> {
     let admin = User::factory().create().await?;
+    let other_admin = User::factory().create().await?;
     let full = connect(&app, &admin, Resource::Api, "write").await;
-    let read = connect(&app, &admin, Resource::Api, "read").await;
+    let read = connect(&app, &other_admin, Resource::Api, "read").await;
 
     app.get("/api/v1/me")
         .token(access(&full))
