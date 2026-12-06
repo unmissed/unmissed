@@ -65,7 +65,7 @@ fn says_how_to_trust_a_certificate_authority_the_system_doesnt() {
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
         format!(
-            "This computer doesn't trust the certificate {} uses. If it's from your own certificate authority, add that to your system's trusted certificates and try again.\n",
+            "This computer doesn't trust the certificate {} uses. SSL_CERT_FILE is set, so the CLI isn't reading your system's trusted certificates. If the certificate is from your own certificate authority, add that where SSL_CERT_FILE points or unset SSL_CERT_FILE, then try again.\n",
             server.url
         )
     );

@@ -85,6 +85,22 @@ fn with_system(system: Vec<CertificateDer<'static>>) -> RootCerts {
 /// What to do when `server`'s certificate doesn't check out, or `None` when the call failed for
 /// another reason.
 pub fn certificate_problem(server: &str, error: &ureq::Error) -> Option<String> {
+    certificate_advice(server, error, trust_override())
+}
+
+/// The variable that makes the CLI read trusted certificates from somewhere other than the
+/// system's, as `rustls_native_certs` does.
+fn trust_override() -> Option<&'static str> {
+    if std::env::var_os("SSL_CERT_FILE").is_some() {
+        Some("SSL_CERT_FILE")
+    } else if std::env::var_os("SSL_CERT_DIR").is_some_and(|dir| !dir.is_empty()) {
+        Some("SSL_CERT_DIR")
+    } else {
+        None
+    }
+}
+
+fn certificate_advice(server: &str, error: &ureq::Error, trust_override: Option<&str>) -> Option<String> {
     let tls = match error {
         ureq::Error::Rustls(tls) => tls,
         ureq::Error::Io(io) => io.get_ref()?.downcast_ref::<TlsError>()?,
@@ -95,9 +111,14 @@ pub fn certificate_problem(server: &str, error: &ureq::Error) -> Option<String> 
     };
 
     Some(match problem {
-        CertificateError::UnknownIssuer => format!(
-            "This computer doesn't trust the certificate {server} uses. If it's from your own certificate authority, add that to your system's trusted certificates and try again."
-        ),
+        CertificateError::UnknownIssuer => match trust_override {
+            None => format!(
+                "This computer doesn't trust the certificate {server} uses. If it's from your own certificate authority, add that to your system's trusted certificates and try again."
+            ),
+            Some(variable) => format!(
+                "This computer doesn't trust the certificate {server} uses. {variable} is set, so the CLI isn't reading your system's trusted certificates. If the certificate is from your own certificate authority, add that where {variable} points or unset {variable}, then try again."
+            ),
+        },
         CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. } => format!(
             "The certificate {server} uses is for a different address. Check the address, or ask whoever runs the server."
         ),
@@ -179,9 +200,16 @@ mod tests {
         let error = agent().get(&server.url).call().unwrap_err();
 
         assert_eq!(
-            certificate_problem(&server.url, &error).unwrap(),
+            certificate_advice(&server.url, &error, None).unwrap(),
             format!(
                 "This computer doesn't trust the certificate {} uses. If it's from your own certificate authority, add that to your system's trusted certificates and try again.",
+                server.url
+            )
+        );
+        assert_eq!(
+            certificate_advice(&server.url, &error, Some("SSL_CERT_DIR")).unwrap(),
+            format!(
+                "This computer doesn't trust the certificate {} uses. SSL_CERT_DIR is set, so the CLI isn't reading your system's trusted certificates. If the certificate is from your own certificate authority, add that where SSL_CERT_DIR points or unset SSL_CERT_DIR, then try again.",
                 server.url
             )
         );
@@ -191,9 +219,10 @@ mod tests {
     #[test]
     fn says_what_else_is_wrong_with_a_certificate() {
         let problem = |problem| {
-            certificate_problem(
+            certificate_advice(
                 "https://hooks.example.com",
                 &TlsError::InvalidCertificate(problem).into(),
+                None,
             )
         };
 

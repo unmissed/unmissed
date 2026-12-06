@@ -367,7 +367,10 @@ mod tests {
         let error = whoami(&api, &mut out).unwrap_err();
 
         assert!(
-            error.ends_with("add that to your system's trusted certificates and try again."),
+            error.starts_with(&format!(
+                "This computer doesn't trust the certificate {} uses.",
+                server.url
+            )),
             "{error}"
         );
     }
