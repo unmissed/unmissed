@@ -35,6 +35,7 @@ pub enum AuditAction {
     AppConnected,
     AppDisconnected,
     AppLimited,
+    AppAccessChanged,
     AlertAdded,
     AlertRemoved,
     SignedIn,
@@ -66,7 +67,7 @@ pub enum AuditKind {
 }
 
 impl AuditAction {
-    const ALL: [AuditAction; 29] = [
+    const ALL: [AuditAction; 30] = [
         Self::SourceCreated,
         Self::SourceUpdated,
         Self::SourceDeleted,
@@ -93,6 +94,7 @@ impl AuditAction {
         Self::AppConnected,
         Self::AppDisconnected,
         Self::AppLimited,
+        Self::AppAccessChanged,
         Self::AlertAdded,
         Self::AlertRemoved,
         Self::SignedIn,
@@ -121,7 +123,7 @@ impl AuditAction {
             | Self::ResetLinkMade
             | Self::PasswordChanged => AuditKind::Team,
             Self::TokenCreated | Self::TokenRevoked => AuditKind::Tokens,
-            Self::AppConnected | Self::AppDisconnected | Self::AppLimited => AuditKind::Apps,
+            Self::AppConnected | Self::AppDisconnected | Self::AppLimited | Self::AppAccessChanged => AuditKind::Apps,
             Self::AlertAdded | Self::AlertRemoved => AuditKind::Alerts,
             Self::SignedIn => AuditKind::SignIns,
         }
@@ -280,6 +282,12 @@ impl AuditEntry {
             AuditAction::AppLimited => format!(
                 "{who} made {}'s connected app {name} read-only, since viewers can only look.",
                 self.detail("owner").unwrap_or("someone")
+            ),
+            AuditAction::AppAccessChanged => format!(
+                "{who} changed {name}'s access to {} from {} to {}.",
+                self.resource(),
+                access_level(self.detail("from_scope")),
+                access_level(self.detail("scope"))
             ),
             AuditAction::AlertAdded => format!("{who} added {} alert for {name}.", with_article(self.alert_kind())),
             AuditAction::AlertRemoved => format!("{who} removed the {} alert for {name}.", self.alert_kind()),
@@ -513,6 +521,14 @@ impl AuditEntry {
             },
             other => other.replace('_', " "),
         }
+    }
+}
+
+/// An access level on its own, as the consent screen offers it.
+fn access_level(scope: Option<&str>) -> &'static str {
+    match scope {
+        Some("read") => "read-only",
+        _ => "full access",
     }
 }
 
