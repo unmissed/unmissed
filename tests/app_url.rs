@@ -54,3 +54,24 @@ async fn a_trusted_network_can_opt_in_to_plain_http() {
 
     assert!(booted.is_ok(), "{booted:?}");
 }
+
+#[laravel::test]
+async fn an_app_url_that_isnt_a_web_address_stops_startup() {
+    for (url, allow_http) in [
+        ("hooks.example.com", "false"),
+        ("hooks.example.com:8080", "false"),
+        ("localhost:8080", "false"),
+        ("http://hooks.example.com:65536", "false"),
+        ("ftp://hooks.example.com", "false"),
+        ("hooks.example.com:8080", "true"),
+    ] {
+        let error = app_at(url, allow_http).boot().await.unwrap_err();
+
+        assert!(
+            error.to_string().contains(&format!(
+                "APP_URL is {url}, which isn't a web address. Set APP_URL to the https address people use, like https://hooks.example.com."
+            )),
+            "{error}"
+        );
+    }
+}

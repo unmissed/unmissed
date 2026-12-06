@@ -11,32 +11,28 @@ pub struct AppUrl {
     pub allow_http: bool,
 }
 
-/// Stops startup when `APP_URL` is plain http on a host other than this machine, unless
-/// `ALLOW_HTTP_APP_URL` says to run anyway.
+/// Stops startup when `APP_URL` isn't a web address, or is plain http on a host other than this
+/// machine, unless `ALLOW_HTTP_APP_URL` says to run anyway.
 pub fn check(config: &Config) -> laravel::Result<()> {
     let url = config.app.url.trim_end_matches('/');
-    if !is_plain_http_elsewhere(url) {
-        return Ok(());
+    let parsed = url::Url::parse(url).ok().filter(|parsed| parsed.host().is_some());
+
+    match parsed.as_ref().map(url::Url::scheme) {
+        Some("https") => Ok(()),
+        Some("http") if parsed.as_ref().is_some_and(is_this_machine) => Ok(()),
+        Some("http") if config.section::<AppUrl>().allow_http => {
+            tracing::warn!(
+                "APP_URL is {url}, plain http, and ALLOW_HTTP_APP_URL is on. Sign-ins and tokens cross the network unencrypted, so only do this on a network you trust."
+            );
+            Ok(())
+        }
+        Some("http") => Err(laravel::Error::msg(format!(
+            "APP_URL is {url}, which is plain http. Set APP_URL to the https address people use. HTTPS that ends at a reverse proxy is fine. On a trusted network without https, set ALLOW_HTTP_APP_URL=true instead."
+        ))),
+        _ => Err(laravel::Error::msg(format!(
+            "APP_URL is {url}, which isn't a web address. Set APP_URL to the https address people use, like https://hooks.example.com."
+        ))),
     }
-
-    if config.section::<AppUrl>().allow_http {
-        tracing::warn!(
-            "APP_URL is {url}, plain http, and ALLOW_HTTP_APP_URL is on. Sign-ins and tokens cross the network unencrypted, so only do this on a network you trust."
-        );
-        return Ok(());
-    }
-
-    Err(laravel::Error::msg(format!(
-        "APP_URL is {url}, which is plain http. Set APP_URL to the https address people use. HTTPS that ends at a reverse proxy is fine. On a trusted network without https, set ALLOW_HTTP_APP_URL=true instead."
-    )))
-}
-
-fn is_plain_http_elsewhere(url: &str) -> bool {
-    let Ok(url) = url::Url::parse(url) else {
-        return false;
-    };
-
-    url.scheme() == "http" && !is_this_machine(&url)
 }
 
 /// `localhost`, a `*.localhost` name such as a Porch dev URL, or a loopback address.
