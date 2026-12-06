@@ -21,6 +21,7 @@ services:
         command: web
         environment: &env
             APP_URL: ${APP_URL:-http://localhost:8080}
+            ALLOW_HTTP_APP_URL: ${ALLOW_HTTP_APP_URL:-false}
             APP_KEY: ${APP_KEY:-}
             DATABASE_URL: postgres://unmissed:unmissed@postgres:5432/unmissed
             MAIL_MAILER: ${MAIL_MAILER:-log}
