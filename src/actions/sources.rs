@@ -12,7 +12,8 @@ use crate::actions::audit::{self, Entry};
 use crate::actions::links;
 use crate::http::handlers::ingest;
 use crate::models::{
-    AuditAction, Connection, DedupeBy, Destination, FilterOn, Role, Secret, SignatureScheme, Source, TeamPolicy,
+    AuditAction, Connection, DedupeBy, Destination, DestinationId, FilterOn, Role, Secret, SignatureScheme, Source,
+    SourceId, TeamPolicy,
 };
 
 #[laravel::input(fills = Source)]
@@ -90,7 +91,7 @@ impl SourceInput {
     }
 
     /// `unmissed listen` picks a source by name, so two can't share one.
-    async fn check_name(&self, source_id: Option<i64>) -> laravel::Result<()> {
+    async fn check_name(&self, source_id: Option<SourceId>) -> laravel::Result<()> {
         if Source::name_taken(&self.name, source_id).await? {
             invalid!(name => "You already have a source with that name.");
         }
@@ -224,7 +225,7 @@ pub struct Details {
 pub struct Deleted {
     pub source: Source,
     pub webhooks: i64,
-    pub disconnected: Vec<i64>,
+    pub disconnected: Vec<DestinationId>,
 }
 
 /// Every source, by name.
@@ -232,13 +233,13 @@ pub async fn list(actor: &Actor) -> laravel::Result<Vec<Details>> {
     actor.authorize(TeamPolicy::view, ()).await?;
 
     let sources = Source::query().order_by(Source::name).get().await?;
-    let ids: Vec<i64> = sources.iter().map(|source| source.id).collect();
+    let ids: Vec<SourceId> = sources.iter().map(|source| source.id).collect();
     let connections = Connection::query()
         .filter(Connection::source_id.is_in(&ids))
         .order_by(Connection::destination_id)
         .get()
         .await?;
-    let destination_ids: Vec<i64> = connections.iter().map(|connection| connection.destination_id).collect();
+    let destination_ids: Vec<DestinationId> = connections.iter().map(|connection| connection.destination_id).collect();
     let destinations = Destination::query()
         .filter(Destination::id.is_in(&destination_ids))
         .get()
@@ -343,7 +344,7 @@ async fn save(actor: &Actor, source: &Source, edit: impl Fn(&Source) -> SourceIn
         // Read it again under a lock, so the save builds on, and the log compares with, what's
         // saved now. Not FOR UPDATE, which would wait on every webhook being received for it.
         let locked = db::query!("SELECT id FROM sources WHERE id = {source.id} FOR NO KEY UPDATE")
-            .scalar::<i64>()
+            .scalar::<SourceId>()
             .await?;
         let Some(mut saved) = Source::find(source.id).await?.filter(|_| locked.is_some()) else {
             laravel::abort!(404);
@@ -388,7 +389,7 @@ pub async fn delete(actor: &Actor, source: Source) -> laravel::Result<Deleted> {
         // Holds off webhooks arriving for it meanwhile, so the count is what's deleted. Someone
         // may have deleted it first.
         let locked = db::query!("SELECT id FROM sources WHERE id = {source.id} FOR UPDATE")
-            .scalar::<i64>()
+            .scalar::<SourceId>()
             .await?;
         if locked.is_none() {
             laravel::abort!(404);

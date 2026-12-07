@@ -17,7 +17,7 @@ pub async fn matching(me: &Actor, filters: &Filters) -> laravel::Result<Option<u
     };
 
     Ok(Some(
-        search::matching(filters, i64::MAX, MAX_BULK + 1, picking).await?.len(),
+        search::matching(filters, None, MAX_BULK + 1, picking).await?.len(),
     ))
 }
 

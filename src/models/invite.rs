@@ -3,12 +3,12 @@ use laravel::str;
 use laravel::time::Timestamp;
 use sha2::{Digest, Sha256};
 
-use crate::models::Role;
+use crate::models::{Id, Prefixed, Role};
 
 /// A link that lets someone create their own account, with the role they were invited as...
 #[model]
 pub struct Invite {
-    pub id: i64,
+    pub id: InviteId,
     pub email: String,
     #[serde(skip)]
     pub token_hash: String,
@@ -41,4 +41,11 @@ impl Invite {
             .first()
             .await
     }
+}
+
+pub type InviteId = Id<Invite>;
+
+impl Prefixed for Invite {
+    const PREFIX: &'static str = "inv";
+    const NOUN: &'static str = "an invite";
 }

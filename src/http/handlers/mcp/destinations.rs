@@ -10,7 +10,7 @@ use crate::actions::connections::{self, ConnectionInput, FilterChanges};
 use crate::actions::destinations::{self, Deletion, DestinationInput};
 use crate::http::handlers::api::destinations::DestinationView;
 use crate::http::handlers::api::sources::destinations::ConnectionView;
-use crate::models::{Destination, FilterOn, RatePer};
+use crate::models::{Destination, DestinationId, FilterOn, RatePer};
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -29,8 +29,8 @@ pub async fn index(actor: &Actor, _: ListDestinations) -> Result<Value, ToolErro
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ShowDestination {
-    /// The destination's id, from list_destinations.
-    destination: i64,
+    /// The destination's ID, from list_destinations.
+    destination: DestinationId,
 }
 
 pub async fn show(actor: &Actor, arguments: ShowDestination) -> Result<Value, ToolError> {
@@ -70,8 +70,8 @@ pub async fn store(actor: &Actor, arguments: CreateDestination) -> Result<Value,
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateDestination {
-    /// The destination's id.
-    destination: i64,
+    /// The destination's ID.
+    destination: DestinationId,
     /// A new address, like https://your-app.com/webhooks.
     #[serde(default)]
     #[schemars(with = "String")]
@@ -109,8 +109,8 @@ pub async fn update(actor: &Actor, arguments: UpdateDestination) -> Result<Value
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeleteDestination {
-    /// The destination's id.
-    destination: i64,
+    /// The destination's ID.
+    destination: DestinationId,
 }
 
 pub async fn destroy(actor: &Actor, arguments: DeleteDestination) -> Result<Value, ToolError> {
@@ -127,9 +127,9 @@ pub async fn destroy(actor: &Actor, arguments: DeleteDestination) -> Result<Valu
     };
 
     let message = match deliveries {
-        0 => format!("Deleted destination #{}.", destination.id),
-        1 => format!("Deleted destination #{} and its 1 delivery.", destination.id),
-        count => format!("Deleted destination #{} and its {count} deliveries.", destination.id),
+        0 => format!("Deleted destination {}.", destination.id),
+        1 => format!("Deleted destination {} and its 1 delivery.", destination.id),
+        count => format!("Deleted destination {} and its {count} deliveries.", destination.id),
     };
 
     Ok(json!({
@@ -142,10 +142,10 @@ pub async fn destroy(actor: &Actor, arguments: DeleteDestination) -> Result<Valu
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ConnectDestination {
-    /// The source: its name, or its id as a number.
+    /// The source: its name, or its ID.
     source: SourceRef,
-    /// The destination's id.
-    destination: i64,
+    /// The destination's ID.
+    destination: DestinationId,
     /// Where filter_field is: the body or a header. The body unless you say.
     filter_on: Option<FilterOn>,
     /// The field to match, like type, or a header's name.
@@ -157,7 +157,7 @@ pub struct ConnectDestination {
 pub async fn connect(actor: &Actor, arguments: ConnectDestination) -> Result<Value, ToolError> {
     let source = arguments.source.find().await?;
     let input = ConnectionInput {
-        destination_id: arguments.destination,
+        destination_id: arguments.destination.to_string(),
         filter_on: arguments.filter_on,
         filter_field: arguments.filter_field,
         filter_values: arguments.filter_values,
@@ -170,10 +170,10 @@ pub async fn connect(actor: &Actor, arguments: ConnectDestination) -> Result<Val
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateFilter {
-    /// The source: its name, or its id as a number.
+    /// The source: its name, or its ID.
     source: SourceRef,
-    /// The destination's id.
-    destination: i64,
+    /// The destination's ID.
+    destination: DestinationId,
     /// Where filter_field is: the body or a header.
     #[serde(default)]
     #[schemars(with = "Option<FilterOn>")]
@@ -204,10 +204,10 @@ pub async fn refilter(actor: &Actor, arguments: UpdateFilter) -> Result<Value, T
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DisconnectDestination {
-    /// The source: its name, or its id as a number.
+    /// The source: its name, or its ID.
     source: SourceRef,
-    /// The destination's id.
-    destination: i64,
+    /// The destination's ID.
+    destination: DestinationId,
 }
 
 pub async fn disconnect(actor: &Actor, arguments: DisconnectDestination) -> Result<Value, ToolError> {
@@ -221,7 +221,7 @@ pub async fn disconnect(actor: &Actor, arguments: DisconnectDestination) -> Resu
         "dropped": disconnected.dropped,
         "stopped": disconnected.stopped,
         "message": format!(
-            "Webhooks from {} stop going to destination #{}. The destination stays.",
+            "Webhooks from {} stop going to destination {}. The destination stays.",
             source.name, destination.id
         ),
     }))
@@ -233,12 +233,12 @@ async fn view(actor: &Actor, destination: Destination) -> laravel::Result<Value>
     Ok(serde_json::to_value(DestinationView::from(details))?)
 }
 
-async fn find(id: i64) -> laravel::Result<Destination> {
+async fn find(id: DestinationId) -> laravel::Result<Destination> {
     match Destination::find(id).await? {
         Some(destination) => Ok(destination),
         None => Err(laravel::abort_with(
             404,
-            format!("There's no destination #{id}. Find one with list_destinations."),
+            format!("There's no destination {id}. Find one with list_destinations."),
         )),
     }
 }

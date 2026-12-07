@@ -91,7 +91,7 @@ async fn sources_can_be_edited_and_deleted(app: Application) -> laravel::Result<
         .assert_redirect();
     app.assert_database_has(
         "sources",
-        json!({ "id": source.id, "name": "Renamed", "token": source.token }),
+        json!({ "id": source.id.uuid(), "name": "Renamed", "token": source.token }),
     )
     .await;
 
@@ -186,8 +186,11 @@ async fn the_resend_button_queues_the_webhook_again(app: Application) -> laravel
         .assert_redirect();
 
     app.assert_database_count("deliveries", 2).await;
-    app.assert_database_has("deliveries", json!({ "webhook_id": webhook.id, "status": "pending" }))
-        .await;
+    app.assert_database_has(
+        "deliveries",
+        json!({ "webhook_id": webhook.id.uuid(), "status": "pending" }),
+    )
+    .await;
 
     Ok(())
 }
@@ -248,7 +251,7 @@ async fn destinations_can_be_added_edited_and_disconnected(app: Application) -> 
         .assert_redirect();
     app.assert_database_has(
         "destinations",
-        json!({ "id": added.id, "url": "https://analytics.test/v2" }),
+        json!({ "id": added.id.uuid(), "url": "https://analytics.test/v2" }),
     )
     .await;
 

@@ -1,7 +1,9 @@
 use app::actions::actor::{Actor, Via};
 use app::actions::audit::{self, Entry};
 use app::actions::webhooks;
-use app::models::{ApiToken, AuditAction, AuditEntry, AuditVia, Destination, Invite, SignatureScheme, Source, User};
+use app::models::{
+    ApiToken, AuditAction, AuditEntry, AuditVia, Destination, Invite, SignatureScheme, Source, SourceId, User,
+};
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
@@ -81,14 +83,14 @@ async fn source_changes_are_logged_as_sentences(app: Application) -> laravel::Re
         .await?
         .id;
     assert_eq!(created.actor_id, Some(admin.id));
-    assert_eq!(created.subject_id, Some(source.id));
+    assert_eq!(created.subject_id, Some(source.id.uuid()));
     assert_eq!(
         created.lines(),
         [
             "Signature check: off.".to_owned(),
             "Duplicate check: off.".to_owned(),
             "Retention: forever.".to_owned(),
-            format!("Sends to destination #{sends_to} (https://app.test/…)."),
+            format!("Sends to destination {sends_to} (https://app.test/…)."),
         ],
         "a new source's settings stay readable after it's deleted"
     );
@@ -213,14 +215,14 @@ async fn destination_changes_are_logged(app: Application) -> laravel::Result<()>
         sentences().await?,
         [
             format!(
-                "{who} changed the rate limit on destination #{id} (https://app.test/…) from no limit to 10 per minute."
+                "{who} changed the rate limit on destination {id} (https://app.test/…) from no limit to 10 per minute."
             ),
-            format!("{who} changed 2 settings on destination #{id} (https://app.test/…)."),
-            format!("{who} connected {other} to destination #{id} (https://new.test/…)."),
-            format!("{who} added destination #{added} (https://audit.test/…) to {name}."),
-            format!("{who} disconnected {name} from destination #{id} (https://new.test/…)."),
-            format!("{who} disconnected {other} from destination #{id} (https://new.test/…)."),
-            format!("{who} deleted destination #{id} (https://new.test/…)."),
+            format!("{who} changed 2 settings on destination {id} (https://app.test/…)."),
+            format!("{who} connected {other} to destination {id} (https://new.test/…)."),
+            format!("{who} added destination {added} (https://audit.test/…) to {name}."),
+            format!("{who} disconnected {name} from destination {id} (https://new.test/…)."),
+            format!("{who} disconnected {other} from destination {id} (https://new.test/…)."),
+            format!("{who} deleted destination {id} (https://new.test/…)."),
         ]
     );
     let moved = AuditEntry::query()
@@ -293,14 +295,14 @@ async fn destination_urls_and_secret_filters_stay_out_of_the_log(app: Applicatio
     assert_eq!(
         entries[3].sentence(),
         format!(
-            "{who} changed the filter for {} on destination #{id} (https://hooks.slack.test/…).",
+            "{who} changed the filter for {} on destination {id} (https://hooks.slack.test/…).",
             github.name
         ),
         "a new hidden value is still a change"
     );
     assert_eq!(
         entries[0].sentence(),
-        format!("{who} changed the URL of destination #{id} (https://hooks.slack.test/…)."),
+        format!("{who} changed the URL of destination {id} (https://hooks.slack.test/…)."),
         "a new path on the same host is a change, without saying what"
     );
     assert_eq!(
@@ -471,7 +473,7 @@ async fn resends_are_logged_with_their_filter_and_count(app: Application) -> lar
     assert_eq!(
         sentences().await?,
         [
-            format!("{who} resent webhook #{} from {name}.", first.id),
+            format!("{who} resent webhook {} from {name}.", first.id),
             format!("{who} resent 2 webhooks from {name}."),
         ],
         "a bulk resend that sends nothing isn't logged"
@@ -488,7 +490,7 @@ async fn resends_are_logged_with_their_filter_and_count(app: Application) -> lar
             .first_or_fail()
             .await?
             .lines(),
-        [format!("Only to destination #{} (https://app.test/…).", destination.id)]
+        [format!("Only to destination {} (https://app.test/…).", destination.id)]
     );
 
     let mut signed = stripe().await?;
@@ -515,7 +517,7 @@ async fn resends_are_logged_with_their_filter_and_count(app: Application) -> lar
         sentences[2..],
         [
             format!(
-                "{who} forwarded webhook #{} from {name} anyway, after it failed its signature check.",
+                "{who} forwarded webhook {} from {name} anyway, after it failed its signature check.",
                 forged.id
             ),
             format!("{who} forwarded 1 rejected webhook from {name} anyway, after it failed its signature check."),
@@ -622,11 +624,15 @@ async fn a_change_through_a_cli_token_names_it(_app: Application) -> laravel::Re
             name: token.name.clone(),
         },
     );
-    audit::record(Some(&via_token), Entry::new(AuditAction::SourceDeleted).on(1, "Stripe")).await?;
+    audit::record(
+        Some(&via_token),
+        Entry::new(AuditAction::SourceDeleted).on(SourceId::new(), "Stripe"),
+    )
+    .await?;
 
     let entry = last().await?;
     assert_eq!(entry.actor_id, Some(user.id));
-    assert_eq!((entry.via, entry.via_id), (AuditVia::ApiToken, Some(token.id)));
+    assert_eq!((entry.via, entry.via_id), (AuditVia::ApiToken, Some(token.id.uuid())));
     assert_eq!(
         entry.sentence(),
         format!("{}, via CI, deleted the source Stripe.", user.email)
@@ -664,7 +670,7 @@ async fn admins_page_through_the_log_newest_first_and_filter_it(app: Application
     for index in 0..55 {
         audit::record(
             Some(&Actor::session(admin.clone())),
-            Entry::new(AuditAction::SourceCreated).on(index, format!("Source {index}")),
+            Entry::new(AuditAction::SourceCreated).on(SourceId::new(), format!("Source {index}")),
         )
         .await?;
     }
@@ -678,7 +684,10 @@ async fn admins_page_through_the_log_newest_first_and_filter_it(app: Application
         .equals("entries.0.kind", "sign_ins")
         .equals("paged", false)
         .has_count("people", 2);
-    let older = serde_json::to_value(page.page())?["props"]["older"].as_i64().unwrap();
+    let older = serde_json::to_value(page.page())?["props"]["older"]
+        .as_str()
+        .unwrap()
+        .to_owned();
 
     app.get(format!("/audit-log?before={older}"))
         .acting_as(&admin)

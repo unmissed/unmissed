@@ -11,7 +11,9 @@ use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
 use crate::actions::search::{self, EventStatus, Filters, Picking};
 use crate::actions::{deliveries, filters, webhooks};
-use crate::models::{AuditAction, Connection, Destination, Role, Source, TeamPolicy, Webhook};
+use crate::models::{
+    AuditAction, Connection, Destination, DestinationId, Role, Source, SourceId, TeamPolicy, Webhook, WebhookId,
+};
 
 /// The most webhooks one bulk resend sends, so a broad filter can't flood a destination by accident...
 pub const MAX_BULK: i64 = 1000;
@@ -22,7 +24,11 @@ const BODY_BATCH: usize = 10;
 
 /// Sends one webhook again: to `destination_id` alone, or where [`webhooks::resend_targets`] says.
 /// Returns the destinations it was queued for, or `None` when there's nowhere to send it.
-pub async fn one(actor: &Actor, webhook: &Webhook, destination_id: Option<i64>) -> laravel::Result<Option<Vec<i64>>> {
+pub async fn one(
+    actor: &Actor,
+    webhook: &Webhook,
+    destination_id: Option<DestinationId>,
+) -> laravel::Result<Option<Vec<DestinationId>>> {
     // Forwarding a webhook that failed its signature check overrides the source's settings, and
     // anyone who can see the receiving URL could have sent it. One check, so a read-only app is
     // asked for full access only when that would let its person do it.
@@ -34,9 +40,9 @@ pub async fn one(actor: &Actor, webhook: &Webhook, destination_id: Option<i64>) 
 
     let source = Source::find_or_fail(webhook.source_id).await?;
     let connections = source.connections().await?;
-    let all: Vec<i64> = connections.iter().map(|connection| connection.destination_id).collect();
+    let all: Vec<DestinationId> = connections.iter().map(|connection| connection.destination_id).collect();
 
-    let destinations: Vec<i64> = match destination_id {
+    let destinations: Vec<DestinationId> = match destination_id {
         Some(id) => all.into_iter().filter(|&destination_id| destination_id == id).collect(),
         None => {
             let targets = webhooks::resend_targets(webhook, &connections).await?;
@@ -70,7 +76,7 @@ pub async fn one(actor: &Actor, webhook: &Webhook, destination_id: Option<i64>) 
         audit::record(
             Some(actor),
             Entry::new(action)
-                .on(webhook.id, format!("#{}", webhook.id))
+                .on(webhook.id, webhook.id.to_string())
                 .details(json!({
                     "source": source.name,
                     "destination": only.as_ref().map(|destination| audit::url(&destination.url)),
@@ -98,14 +104,19 @@ pub struct BulkResend {
     pub capped: bool,
     pub limit: i64,
     /// When capped, pass as `before` to resend the rest.
-    pub next_before: Option<i64>,
+    pub next_before: Option<WebhookId>,
     pub message: String,
 }
 
 /// Sends every webhook matching the filters again, up to [`MAX_BULK`] of the newest older than
 /// `before`, oldest first. With a destination picked, they go to that destination alone. A dry run
 /// only counts them.
-pub async fn bulk(actor: &Actor, filters: &Filters, before: Option<i64>, dry_run: bool) -> laravel::Result<BulkResend> {
+pub async fn bulk(
+    actor: &Actor,
+    filters: &Filters,
+    before: Option<WebhookId>,
+    dry_run: bool,
+) -> laravel::Result<BulkResend> {
     // Only admins forward webhooks that failed their signature check, as with a single resend.
     if filters.status == Some(EventStatus::Rejected) {
         actor.authorize(TeamPolicy::manage, ()).await?;
@@ -124,7 +135,6 @@ pub async fn bulk(actor: &Actor, filters: &Filters, before: Option<i64>, dry_run
     let picking = Picking::Resending {
         admin: actor.role() == Role::Admin,
     };
-    let before = before.unwrap_or(i64::MAX);
     let mut picked = search::matching(filters, before, MAX_BULK + 1, picking).await?;
     let capped = picked.len() as i64 > MAX_BULK;
     picked.truncate(MAX_BULK as usize);
@@ -153,11 +163,11 @@ pub async fn bulk(actor: &Actor, filters: &Filters, before: Option<i64>, dry_run
     }
 
     // Queued oldest first, so apps see them roughly in order.
-    let mut ids: Vec<i64> = picked.iter().map(|webhook| webhook.id).collect();
+    let mut ids: Vec<WebhookId> = picked.iter().map(|webhook| webhook.id).collect();
     ids.sort_unstable();
     // Picked as delivered everywhere, so resending means sending to every destination again. The
     // rest were picked for what didn't arrive, and stay that way if a retry lands in the meantime.
-    let mut everywhere: Vec<i64> = picked
+    let mut everywhere: Vec<WebhookId> = picked
         .iter()
         .filter(|webhook| webhook.outcome == EventStatus::Delivered)
         .map(|webhook| webhook.id)
@@ -224,7 +234,11 @@ async fn audited_filters(filters: &Filters) -> laravel::Result<serde_json::Value
 
 /// Queues each webhook where a resend of it goes, or to `only` when a destination is picked, in a
 /// few statements rather than one per webhook. Returns the webhooks queued to at least one destination.
-async fn queue(ids: &[i64], everywhere: &[i64], only: Option<i64>) -> laravel::Result<Vec<i64>> {
+async fn queue(
+    ids: &[WebhookId],
+    everywhere: &[WebhookId],
+    only: Option<DestinationId>,
+) -> laravel::Result<Vec<WebhookId>> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -241,12 +255,12 @@ async fn queue(ids: &[i64], everywhere: &[i64], only: Option<i64>) -> laravel::R
          ORDER BY id
          FOR KEY SHARE"
     )
-    .select_as::<i64>()
+    .select_as::<DestinationId>()
     .await?;
     // Held until the deliveries are saved, so retention waits for this or has already won. Another
     // resend of the same webhooks waits too, then finds what this queued rather than queueing it twice.
     let present = db::query!("SELECT id FROM webhooks WHERE id IN ({...ids}) ORDER BY id FOR NO KEY UPDATE")
-        .select_as::<i64>()
+        .select_as::<WebhookId>()
         .await?;
     if present.is_empty() {
         return Ok(Vec::new());
@@ -286,7 +300,7 @@ async fn queue(ids: &[i64], everywhere: &[i64], only: Option<i64>) -> laravel::R
 
     deliveries::queue(&targets).await?;
 
-    let mut resent: Vec<i64> = targets.into_iter().map(|(webhook_id, _)| webhook_id).collect();
+    let mut resent: Vec<WebhookId> = targets.into_iter().map(|(webhook_id, _)| webhook_id).collect();
     resent.dedup();
 
     Ok(resent)
@@ -294,14 +308,14 @@ async fn queue(ids: &[i64], everywhere: &[i64], only: Option<i64>) -> laravel::R
 
 #[derive(db::FromRow)]
 struct Latest {
-    webhook_id: i64,
-    destination_id: i64,
+    webhook_id: WebhookId,
+    destination_id: DestinationId,
     delivered: bool,
 }
 
 /// For webhooks sent before, as [`webhooks::resend_targets`] decides it: the connected destinations
 /// that didn't get it. Those in `everywhere` that every destination got go to all of them again.
-async fn sent_before(ids: &[i64], everywhere: &[i64]) -> laravel::Result<Vec<(i64, i64)>> {
+async fn sent_before(ids: &[WebhookId], everywhere: &[WebhookId]) -> laravel::Result<Vec<(WebhookId, DestinationId)>> {
     let latest = db::query!(
         "SELECT DISTINCT ON (d.webhook_id, d.destination_id) d.webhook_id, d.destination_id,
                 d.status = 'delivered' AS delivered
@@ -334,13 +348,13 @@ async fn sent_before(ids: &[i64], everywhere: &[i64]) -> laravel::Result<Vec<(i6
 
 #[derive(db::FromRow)]
 struct Unsent {
-    id: i64,
-    source_id: i64,
+    id: WebhookId,
+    source_id: SourceId,
 }
 
 /// For webhooks never sent anywhere: the destinations whose filter matches. Only a filter needs the
 /// body, so bodies are read just for those, a few at a time.
-async fn never_sent(ids: &[i64]) -> laravel::Result<Vec<(i64, i64)>> {
+async fn never_sent(ids: &[WebhookId]) -> laravel::Result<Vec<(WebhookId, DestinationId)>> {
     let unsent = db::query!(
         "SELECT w.id, w.source_id FROM webhooks w
          WHERE w.id IN ({...ids}) AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.webhook_id = w.id)"
@@ -351,7 +365,7 @@ async fn never_sent(ids: &[i64]) -> laravel::Result<Vec<(i64, i64)>> {
         return Ok(Vec::new());
     }
 
-    let sources: Vec<i64> = unsent.iter().map(|webhook| webhook.source_id).collect();
+    let sources: Vec<SourceId> = unsent.iter().map(|webhook| webhook.source_id).collect();
     let connections = Connection::query()
         .filter(Connection::source_id.is_in(&sources))
         .order_by(Connection::destination_id)
@@ -457,7 +471,7 @@ fn dry_run_message(matched: u64, capped: bool, to_one: bool, delivered: bool) ->
     }
 }
 
-fn message(matched: u64, resent: u64, next_before: Option<i64>) -> String {
+fn message(matched: u64, resent: u64, next_before: Option<WebhookId>) -> String {
     match (resent, next_before) {
         (_, Some(before)) if resent == 0 => format!(
             "Matched {}, resent 0: none of the newest {} match a destination. To check the rest, send this again with before={before}.",

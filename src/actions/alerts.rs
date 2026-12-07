@@ -9,7 +9,7 @@ use serde_json::json;
 
 use crate::actions::{deliveries, mailer};
 use crate::http::handlers::destinations;
-use crate::models::{Alert, AlertKind, Delivery, Destination};
+use crate::models::{Alert, AlertKind, Delivery, Destination, DestinationId};
 
 /// How many tries in a row must fail before an app counts as down, so one blip doesn't page anyone...
 pub const DOWN_AFTER_ATTEMPTS: i32 = 3;
@@ -47,7 +47,7 @@ pub async fn failed(destination: &Destination, delivery: &Delivery, problem: &st
            AND (last_delivered_at IS NULL OR last_delivered_at <= {delivery.created_at})
          RETURNING id"
     )
-    .update_returning_all_as::<i64>()
+    .update_returning_all_as::<DestinationId>()
     .await?;
 
     if opened.is_empty() {
@@ -81,7 +81,7 @@ pub async fn delivered(destination: &Destination) -> laravel::Result<()> {
             "UPDATE destinations SET alerted_at = NULL, recovered_at = {now}
              WHERE id = {destination.id} AND url = {destination.url} AND alerted_at IS NOT NULL RETURNING id"
         )
-        .update_returning_all_as::<i64>()
+        .update_returning_all_as::<DestinationId>()
         .await?;
         if !closed.is_empty() {
             deliveries::release_held(destination.id).await?;
@@ -114,7 +114,7 @@ pub async fn delivered(destination: &Destination) -> laravel::Result<()> {
 pub struct Outage {
     pub host: String,
     pub since: Timestamp,
-    pub destination_id: i64,
+    pub destination_id: DestinationId,
     /// The names of the sources whose webhooks are waiting for it.
     pub sources: Vec<String>,
     pub waiting: i64,
@@ -122,7 +122,7 @@ pub struct Outage {
 
 #[derive(db::FromRow)]
 struct OutageRow {
-    id: i64,
+    id: DestinationId,
     url: String,
     since: Timestamp,
     #[db(json)]
@@ -190,7 +190,7 @@ pub async fn catch_up(alert: &Alert) -> CatchUp {
         match send_to(alert, &late_down(&outage)).await {
             Ok(()) => Ok::<_, laravel::Error>(Some(outage.host)),
             Err(error) => {
-                tracing::warn!(alert.id = alert.id, %error, "Late alert couldn't be sent");
+                tracing::warn!(alert.id = %alert.id, %error, "Late alert couldn't be sent");
                 Ok(None)
             }
         }
@@ -286,7 +286,7 @@ pub async fn send(message: &AlertMessage) {
 
     for alert in alerts {
         if let Err(error) = send_to(&alert, message).await {
-            tracing::warn!(alert.id = alert.id, %error, "Alert couldn't be sent");
+            tracing::warn!(alert.id = %alert.id, %error, "Alert couldn't be sent");
         }
     }
 }

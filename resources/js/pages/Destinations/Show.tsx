@@ -18,7 +18,7 @@ import type { DestinationDelivery, DestinationHealth } from '@/types';
 interface Props {
     destination: DestinationHealth;
     deliveries: DestinationDelivery[];
-    older: number | null;
+    older: string | null;
     paged: boolean;
 }
 
@@ -59,7 +59,6 @@ function EventName({ delivery }: { delivery: DestinationDelivery }) {
             <span className="min-w-0 truncate font-medium text-ink group-hover:text-kingfisher-deep" title={name}>
                 {name}
             </span>
-            <span className="shrink-0 text-ink-subtle tabular-nums">#{delivery.webhook_id}</span>
         </span>
     );
 }

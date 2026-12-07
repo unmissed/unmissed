@@ -63,7 +63,7 @@ async fn webhooks_are_filtered_by_outcome(app: Application) -> laravel::Result<(
 }
 
 #[laravel::test]
-async fn webhooks_are_searched_by_body_headers_or_number(app: Application) -> laravel::Result<()> {
+async fn webhooks_are_searched_by_body_headers_or_id(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let source = Source::factory()
         .forwarding_to("https://app.test/webhooks")
@@ -99,7 +99,7 @@ async fn webhooks_are_searched_by_body_headers_or_number(app: Application) -> la
         .assert_inertia()
         .has_count("events", 1)
         .first("events", |event| event.equals("id", unicode.id).etc());
-    search(&format!("#{}", tagged.id))
+    search(&tagged.id.to_string())
         .await
         .assert_inertia()
         .has_count("events", 1)

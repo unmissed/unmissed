@@ -11,7 +11,9 @@ use crate::actions::actor::{self, Actor};
 use crate::actions::audit::{self, Entry};
 use crate::actions::connections::{Filter, refilter};
 use crate::actions::deliveries;
-use crate::models::{AuditAction, Connection, Destination, FilterOn, RatePer, Source, TeamPolicy};
+use crate::models::{
+    AuditAction, Connection, Destination, DestinationId, FilterOn, RatePer, Source, SourceId, TeamPolicy,
+};
 
 #[laravel::input(fills = Destination)]
 pub struct DestinationInput {
@@ -148,12 +150,12 @@ pub async fn show(actor: &Actor, destination: Destination) -> laravel::Result<De
 }
 
 async fn details(destinations: Vec<Destination>) -> laravel::Result<Vec<Details>> {
-    let ids: Vec<i64> = destinations.iter().map(|destination| destination.id).collect();
+    let ids: Vec<DestinationId> = destinations.iter().map(|destination| destination.id).collect();
     let connections = Connection::query()
         .filter(Connection::destination_id.is_in(&ids))
         .get()
         .await?;
-    let source_ids: Vec<i64> = connections.iter().map(|connection| connection.source_id).collect();
+    let source_ids: Vec<SourceId> = connections.iter().map(|connection| connection.source_id).collect();
     let sources = Source::query()
         .filter(Source::id.is_in(&source_ids))
         .order_by(Source::name)

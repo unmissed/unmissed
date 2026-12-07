@@ -5,7 +5,10 @@ use std::sync::Mutex;
 
 use laravel::container::{Inject, resolve};
 use laravel::db;
+use laravel::str::Uuid;
 use serde::Serialize;
+
+use crate::models::{DestinationId, Id, SourceId};
 
 pub const RECEIVED: &str = "webhooks_received";
 pub const ATTEMPTS: &str = "delivery_attempts";
@@ -14,7 +17,7 @@ pub const GAVE_UP: &str = "deliveries_given_up";
 const OUTCOMES: [&str; 3] = ["accepted", "rejected", "duplicate"];
 const RESULTS: [&str; 2] = ["success", "failure"];
 
-type Key = (&'static str, i64, &'static str);
+type Key = (&'static str, Uuid, &'static str);
 
 /// Counts not yet written to the database. A busy source would otherwise have every incoming
 /// webhook wait its turn to update the same counter row.
@@ -37,7 +40,7 @@ impl PendingCounts {
 #[derive(Serialize)]
 struct Row {
     metric: &'static str,
-    subject_id: i64,
+    subject_id: Uuid,
     label: &'static str,
     value: i64,
 }
@@ -45,9 +48,9 @@ struct Row {
 /// Adds one to a counter. The flush tick writes it within a second, and at shutdown, so counts add
 /// up across the app and the worker and outlive retention cleanup. They're best effort: a process
 /// killed outright loses its last second or so.
-pub async fn count(metric: &'static str, subject_id: i64, label: &'static str) {
+pub async fn count<M>(metric: &'static str, subject: Id<M>, label: &'static str) {
     match resolve::<PendingCounts>().await {
-        Ok(pending) => pending.add_all(HashMap::from([((metric, subject_id, label), 1)])),
+        Ok(pending) => pending.add_all(HashMap::from([((metric, subject.uuid(), label), 1)])),
         Err(error) => tracing::warn!(%error, metric, "Couldn't count a metric"),
     }
 }
@@ -74,7 +77,7 @@ pub async fn flush(pending: Inject<PendingCounts>) -> laravel::Result<()> {
     let written = db::query!(
         "INSERT INTO metric_counts (metric, subject_id, label, value)
          SELECT metric, subject_id, label, value
-         FROM jsonb_to_recordset({rows}::jsonb) AS r(metric text, subject_id bigint, label text, value bigint)
+         FROM jsonb_to_recordset({rows}::jsonb) AS r(metric text, subject_id uuid, label text, value bigint)
          ORDER BY metric, subject_id, label
          ON CONFLICT (metric, subject_id, label) DO UPDATE SET value = metric_counts.value + EXCLUDED.value"
     )
@@ -94,25 +97,25 @@ struct Counter {
     metric: String,
     label: String,
     value: i64,
-    subject_id: i64,
+    subject_id: Uuid,
 }
 
 #[derive(db::FromRow)]
 struct SourceInfo {
-    id: i64,
+    id: SourceId,
     name: String,
 }
 
 #[derive(db::FromRow)]
 struct DestinationInfo {
-    destination_id: i64,
-    source_id: i64,
+    destination_id: DestinationId,
+    source_id: SourceId,
     url: String,
 }
 
 #[derive(db::FromRow)]
 struct Backlog {
-    destination_id: i64,
+    destination_id: DestinationId,
     waiting: i64,
     oldest_seconds: i64,
     down: bool,
@@ -124,14 +127,14 @@ struct Backlog {
 /// Series carry ids only, so renaming a source never starts a new series. The `_info` series
 /// carry the names, to join on.
 pub async fn render() -> laravel::Result<String> {
-    let counted: BTreeMap<(String, i64, String), i64> =
+    let counted: BTreeMap<(String, Uuid, String), i64> =
         db::query!("SELECT metric, label, value, subject_id FROM metric_counts")
             .select_as::<Counter>()
             .await?
             .into_iter()
             .map(|counter| ((counter.metric, counter.subject_id, counter.label), counter.value))
             .collect();
-    let value = |metric: &str, id: i64, label: &str| {
+    let value = |metric: &str, id: Uuid, label: &str| {
         counted
             .get(&(metric.to_owned(), id, label.to_owned()))
             .copied()
@@ -206,7 +209,7 @@ pub async fn render() -> laravel::Result<String> {
                 out,
                 "{name}{{source_id=\"{}\",outcome=\"{outcome}\"}} {}",
                 source.id,
-                value(RECEIVED, source.id, outcome)
+                value(RECEIVED, source.id.uuid(), outcome)
             );
         }
     }
@@ -224,7 +227,7 @@ pub async fn render() -> laravel::Result<String> {
             let _ = writeln!(
                 out,
                 "{name}{{destination_id=\"{id}\",result=\"{result}\"}} {}",
-                value(ATTEMPTS, id, result)
+                value(ATTEMPTS, id.uuid(), result)
             );
         }
     }
@@ -233,7 +236,11 @@ pub async fn render() -> laravel::Result<String> {
     family(&mut out, &name, "counter", "Webhooks that ran out of retries.");
     for destination in &destinations {
         let id = destination.destination_id;
-        let _ = writeln!(out, "{name}{{destination_id=\"{id}\"}} {}", value(GAVE_UP, id, ""));
+        let _ = writeln!(
+            out,
+            "{name}{{destination_id=\"{id}\"}} {}",
+            value(GAVE_UP, id.uuid(), "")
+        );
     }
 
     gauge(

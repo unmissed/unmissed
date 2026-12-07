@@ -11,7 +11,7 @@ use super::clients::{self, Client};
 use super::{Resource, issuer};
 use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
-use crate::models::{AuditAction, OauthCode, OauthGrant, OauthToken, Role, Scope, User};
+use crate::models::{AuditAction, OauthCode, OauthGrant, OauthGrantId, OauthToken, Role, Scope, User, UserId};
 
 const CODE_MINUTES: i64 = 5;
 
@@ -68,7 +68,7 @@ impl AuthorizationRequest {
     }
 
     /// The person's grants for this app on this API, from earlier connections, newest first.
-    async fn earlier_grants(&self, user_id: u64) -> laravel::Result<Vec<OauthGrant>> {
+    async fn earlier_grants(&self, user_id: UserId) -> laravel::Result<Vec<OauthGrant>> {
         OauthGrant::query()
             .filter(OauthGrant::user_id.eq(user_id))
             .filter(OauthGrant::client_id.eq(&self.client.id))
@@ -214,7 +214,7 @@ pub async fn approve(actor: &Actor, request: &AuthorizationRequest, scope: Scope
 /// access leaves the earlier grant alone, since that's usually the same app on another computer,
 /// which would otherwise be signed out.
 async fn replace_other_access(
-    user_id: u64,
+    user_id: UserId,
     request: &AuthorizationRequest,
     scope: Scope,
 ) -> laravel::Result<Option<Scope>> {
@@ -227,7 +227,7 @@ async fn replace_other_access(
     let Some(from) = earlier.iter().find(|grant| !grant.is_idle()).map(|grant| grant.scope) else {
         return Ok(None);
     };
-    let ids: Vec<i64> = earlier.iter().map(|grant| grant.id).collect();
+    let ids: Vec<OauthGrantId> = earlier.iter().map(|grant| grant.id).collect();
     OauthGrant::query().filter(OauthGrant::id.is_in(&ids)).delete().await?;
 
     Ok(Some(from))

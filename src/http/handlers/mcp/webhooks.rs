@@ -8,7 +8,7 @@ use crate::actions::actor::Actor;
 use crate::actions::search::{self, FilterInput};
 use crate::actions::{agent_safe, failures, resends};
 use crate::http::handlers::api;
-use crate::models::Webhook;
+use crate::models::{DestinationId, Webhook, WebhookId};
 
 const PER_PAGE: i64 = 20;
 const MAX_PER_PAGE: i64 = 100;
@@ -38,19 +38,19 @@ impl Status {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ListWebhooks {
-    /// Only this source: its name, or its id as a number. Leave it out for every source.
+    /// Only this source: its name, or its ID. Leave it out for every source.
     source: Option<SourceRef>,
-    /// Only webhooks sent to this destination, by id, from list_destinations.
-    destination: Option<i64>,
+    /// Only webhooks sent to this destination, by ID, from list_destinations.
+    destination: Option<DestinationId>,
     status: Option<Status>,
-    /// Text in a webhook's body or headers, or its id, like #123.
+    /// Text in a webhook's body or headers, or its ID, like wh_01jf3k8v9q2w7x4m5n6p8r0t1y.
     q: Option<String>,
     /// Received at or after this: a span like 30m, 1h or 7d, or a time like 2026-12-05T09:00:00Z.
     since: Option<String>,
     /// Received before this, in the same forms as since.
     until: Option<String>,
-    /// Webhooks older than this id: a previous page's next_before.
-    before: Option<i64>,
+    /// Webhooks older than this one: a previous page's next_before.
+    before: Option<WebhookId>,
     /// How many to list, 20 unless you say, at most 100.
     #[schemars(range(min = 1, max = 100))]
     limit: Option<i64>,
@@ -77,8 +77,8 @@ pub async fn index(actor: &Actor, arguments: ListWebhooks) -> Result<Value, Tool
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ShowWebhook {
-    /// The webhook's id.
-    id: i64,
+    /// The webhook's ID.
+    id: WebhookId,
     /// true for the whole body. Without it, only the first 4 KB.
     #[serde(default)]
     full_body: bool,
@@ -95,10 +95,10 @@ pub async fn show(actor: &Actor, arguments: ShowWebhook) -> Result<Value, ToolEr
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SummarizeFailures {
-    /// Only this source: its name, or its id as a number.
+    /// Only this source: its name, or its ID.
     source: Option<SourceRef>,
-    /// Only this destination, by id.
-    destination: Option<i64>,
+    /// Only this destination, by ID.
+    destination: Option<DestinationId>,
     /// Webhooks received at or after this: a span like 1h or 7d, or an exact time. The last 24 hours unless you say.
     since: Option<String>,
     /// Webhooks received before this, in the same forms as since.
@@ -128,10 +128,10 @@ pub async fn failures(actor: &Actor, arguments: SummarizeFailures) -> Result<Val
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ResendWebhook {
-    /// The webhook's id.
-    id: i64,
-    /// Only this destination, by id. Leave it out to send it where it didn't arrive.
-    destination: Option<i64>,
+    /// The webhook's ID.
+    id: WebhookId,
+    /// Only this destination, by ID. Leave it out to send it where it didn't arrive.
+    destination: Option<DestinationId>,
 }
 
 pub async fn resend(actor: &Actor, arguments: ResendWebhook) -> Result<Value, ToolError> {
@@ -154,18 +154,18 @@ pub struct ResendWebhooks {
     dry_run: bool,
     /// Which webhooks to resend, usually failed.
     status: Status,
-    /// Only this source: its name, or its id as a number.
+    /// Only this source: its name, or its ID.
     source: Option<SourceRef>,
-    /// Only to this destination, by id.
-    destination: Option<i64>,
+    /// Only to this destination, by ID.
+    destination: Option<DestinationId>,
     /// Text in a webhook's body or headers.
     q: Option<String>,
     /// Received at or after this: a span like 1h or 7d, or an exact time.
     since: Option<String>,
     /// Received before this, in the same forms as since.
     until: Option<String>,
-    /// Older than this id: a capped resend's next_before, to resend the rest.
-    before: Option<i64>,
+    /// Older than this one: a capped resend's next_before, to resend the rest.
+    before: Option<WebhookId>,
 }
 
 pub async fn bulk_resend(actor: &Actor, arguments: ResendWebhooks) -> Result<Value, ToolError> {
@@ -189,10 +189,7 @@ pub async fn bulk_resend(actor: &Actor, arguments: ResendWebhooks) -> Result<Val
 
 fn not_blank(arguments: &ResendWebhooks) -> laravel::Result<()> {
     let blank = |value: Option<&str>| value.is_some_and(|value| value.trim().is_empty());
-    let source = match &arguments.source {
-        Some(SourceRef::Name(name)) => Some(name.as_str()),
-        _ => None,
-    };
+    let source = arguments.source.as_ref().map(SourceRef::text);
     for (field, value) in [
         ("source", source),
         ("q", arguments.q.as_deref()),
@@ -214,12 +211,12 @@ fn page_size(limit: Option<i64>) -> laravel::Result<i64> {
     }
 }
 
-async fn find(id: i64) -> laravel::Result<Webhook> {
+async fn find(id: WebhookId) -> laravel::Result<Webhook> {
     match Webhook::find(id).await? {
         Some(webhook) => Ok(webhook),
         None => Err(laravel::abort_with(
             404,
-            format!("There's no webhook #{id}. Find one with list_webhooks."),
+            format!("There's no webhook {id}. Find one with list_webhooks."),
         )),
     }
 }

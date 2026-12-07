@@ -14,13 +14,15 @@ pub use crate::actions::search::EventStatus;
 use crate::actions::search::{self, Filters, Moment};
 use crate::actions::sources::{self, SourceInput};
 use crate::http::handlers::ingest;
-use crate::models::{Connection, Destination, FilterOn, Secret, Source, TeamPolicy};
+use crate::models::{
+    Connection, Destination, DestinationId, FilterOn, Secret, Source, SourceId, TeamPolicy, WebhookId,
+};
 
 #[laravel::query]
 #[derive(Clone, Serialize)]
 pub struct EventFilters {
     #[serde(skip_serializing)]
-    pub before: Option<i64>,
+    pub before: Option<String>,
     pub status: Option<EventStatus>,
     #[validate(max_length(200))]
     pub q: Option<String>,
@@ -119,7 +121,7 @@ struct ConnectedDestination {
 /// Another source's destination, named by its sources too, since two can share a URL.
 #[derive(Serialize, db::FromRow)]
 struct DestinationChoice {
-    id: i64,
+    id: DestinationId,
     url: String,
     #[db(json)]
     sources: Vec<String>,
@@ -127,13 +129,13 @@ struct DestinationChoice {
 
 async fn connected_destinations(source: &Source) -> laravel::Result<Vec<ConnectedDestination>> {
     let connected = source.connected().await?;
-    let ids: Vec<i64> = connected.iter().map(|(_, destination)| destination.id).collect();
+    let ids: Vec<DestinationId> = connected.iter().map(|(_, destination)| destination.id).collect();
     let others = Connection::query()
         .filter(Connection::destination_id.is_in(&ids))
         .filter(Connection::source_id.ne(source.id))
         .get()
         .await?;
-    let other_ids: Vec<i64> = others.iter().map(|connection| connection.source_id).collect();
+    let other_ids: Vec<SourceId> = others.iter().map(|connection| connection.source_id).collect();
     let other_sources = Source::query()
         .filter(Source::id.is_in(&other_ids))
         .order_by(Source::name)
@@ -163,7 +165,7 @@ async fn connected_destinations(source: &Source) -> laravel::Result<Vec<Connecte
 
 #[derive(db::FromRow)]
 struct SourceStats {
-    source_id: i64,
+    source_id: SourceId,
     webhooks_count: i64,
     last_received_at: Option<Timestamp>,
     down_count: i64,
@@ -322,7 +324,8 @@ pub async fn store(me: Actor, Valid(form): Valid<SourceInput>) -> laravel::Resul
 }
 
 pub async fn show(me: Actor, source: Source, Query(filters): Query<EventFilters>) -> laravel::Result<Page> {
-    let page = search::list(&me, &filters.on(&source), filters.before, EVENTS_PER_PAGE).await?;
+    let before = filters.before.as_deref().and_then(|id| id.parse::<WebhookId>().ok());
+    let page = search::list(&me, &filters.on(&source), before, EVENTS_PER_PAGE).await?;
     let events = page.webhooks;
     let older = page.next_before;
 

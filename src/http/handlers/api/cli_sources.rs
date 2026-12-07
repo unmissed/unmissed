@@ -2,11 +2,11 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::actions::actor::Actor;
-use crate::models::{Source, TeamPolicy};
+use crate::models::{Source, SourceId, TeamPolicy};
 
 #[derive(Serialize)]
 pub struct SourceName {
-    pub id: i64,
+    pub id: SourceId,
     pub name: String,
 }
 

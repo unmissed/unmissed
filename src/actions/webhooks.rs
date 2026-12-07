@@ -5,7 +5,10 @@ use serde::Serialize;
 
 use crate::actions::actor::Actor;
 use crate::actions::{dedupe, deliveries, filters, metrics, signatures};
-use crate::models::{Connection, Delivery, DeliveryAttempt, DeliveryStatus, Destination, Source, TeamPolicy, Webhook};
+use crate::models::{
+    Connection, Delivery, DeliveryAttempt, DeliveryStatus, Destination, DestinationId, Source, TeamPolicy, Webhook,
+    WebhookId,
+};
 
 /// What a secret header's value is saved as, so a team member can't read the secret from a webhook.
 pub const HIDDEN: &str = "hidden";
@@ -36,7 +39,7 @@ pub async fn receive(
                     .iter()
                     .filter(|connection| filters::matches(connection, &event))
                     .map(|connection| connection.destination_id)
-                    .collect::<Vec<i64>>(),
+                    .collect::<Vec<DestinationId>>(),
             )
         }
     };
@@ -85,12 +88,12 @@ pub async fn receive(
                 .statement()
                 .await?;
         }
-        let connected: Vec<i64> = Connection::query()
+        let connected: Vec<DestinationId> = Connection::query()
             .filter(Connection::source_id.eq(source.id))
             .pluck(Connection::destination_id)
             .await?;
 
-        let sends: Vec<(i64, i64)> = targets
+        let sends: Vec<(WebhookId, DestinationId)> = targets
             .iter()
             .filter(|id| connected.contains(id))
             .map(|&destination_id| (webhook.id, destination_id))
@@ -115,7 +118,7 @@ pub async fn receive(
 /// Where resending goes when no destination is picked. A webhook sent before goes to the
 /// destinations that didn't get it, or, when every one did, to all of them again. One never sent
 /// goes to those whose filter matches. Only destinations the source still sends to count.
-pub async fn resend_targets(webhook: &Webhook, connections: &[Connection]) -> laravel::Result<Vec<i64>> {
+pub async fn resend_targets(webhook: &Webhook, connections: &[Connection]) -> laravel::Result<Vec<DestinationId>> {
     let latest = Delivery::query()
         .filter(Delivery::webhook_id.eq(webhook.id))
         .order_by(Delivery::destination_id)
@@ -161,7 +164,7 @@ pub async fn resend_targets(webhook: &Webhook, connections: &[Connection]) -> la
 
 /// Sends a webhook again, to those of the destinations its source still sends to. Returns false when
 /// retention deleted it a moment ago, or none of them are connected any more.
-pub async fn resend(webhook: &Webhook, destination_ids: &[i64]) -> laravel::Result<bool> {
+pub async fn resend(webhook: &Webhook, destination_ids: &[DestinationId]) -> laravel::Result<bool> {
     db::transaction(async |_| {
         // Destinations first and in id order, as a source delete locks them, so the two can't deadlock.
         // A disconnect locks the destination too, so it either clears what this queues or this sees it gone.
@@ -177,14 +180,14 @@ pub async fn resend(webhook: &Webhook, destination_ids: &[i64]) -> laravel::Resu
         // Held until the deliveries are saved, so retention waits for this or has already won. Another
         // resend of this webhook waits too, then finds what this queued rather than queueing it twice.
         if db::query!("SELECT id FROM webhooks WHERE id = {webhook.id} FOR NO KEY UPDATE")
-            .scalar::<i64>()
+            .scalar::<WebhookId>()
             .await?
             .is_none()
         {
             return Ok(false);
         }
 
-        let connected: Vec<i64> = Connection::query()
+        let connected: Vec<DestinationId> = Connection::query()
             .filter(Connection::source_id.eq(webhook.source_id))
             .pluck(Connection::destination_id)
             .await?;
@@ -193,7 +196,8 @@ pub async fn resend(webhook: &Webhook, destination_ids: &[i64]) -> laravel::Resu
             return Ok(false);
         }
 
-        let sends: Vec<(i64, i64)> = ids.iter().map(|&destination_id| (webhook.id, destination_id)).collect();
+        let sends: Vec<(WebhookId, DestinationId)> =
+            ids.iter().map(|&destination_id| (webhook.id, destination_id)).collect();
         deliveries::queue(&sends).await?;
 
         Ok(true)
@@ -241,7 +245,7 @@ pub async fn show(actor: &Actor, webhook: Webhook) -> laravel::Result<Details> {
         .order_by(Delivery::id.desc())
         .get()
         .await?;
-    let delivered_to: Vec<i64> = deliveries.iter().map(|delivery| delivery.destination_id).collect();
+    let delivered_to: Vec<DestinationId> = deliveries.iter().map(|delivery| delivery.destination_id).collect();
     let addresses = Destination::query()
         .filter(Destination::id.is_in(&delivered_to))
         .get()

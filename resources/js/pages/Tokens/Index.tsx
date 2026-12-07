@@ -7,7 +7,7 @@ import { timeAgo } from '@/lib/format';
 import type { Source } from '@/types';
 
 interface Token {
-    id: number;
+    id: string;
     name: string;
     last_used_at: string | null;
     created_at: string;

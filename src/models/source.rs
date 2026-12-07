@@ -7,7 +7,7 @@ use laravel::time::Timestamp;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::models::{Connection, Destination, FilterOn};
+use crate::models::{Connection, Destination, DestinationId, FilterOn, Id, Prefixed};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -56,7 +56,7 @@ pub enum DedupeBy {
 
 #[model]
 pub struct Source {
-    pub id: i64,
+    pub id: SourceId,
     pub name: String,
     /// The secret part of the receiving URL. Pages get the whole URL from `ingest::store` instead.
     #[serde(skip)]
@@ -136,11 +136,12 @@ impl Source {
     }
 
     /// Whether another source already has this name, ignoring case.
-    pub async fn name_taken(name: &str, except: Option<i64>) -> laravel::Result<bool> {
-        let except = except.unwrap_or(0);
-        let taken = db::query!("SELECT 1 FROM sources WHERE lower(name) = lower({name}) AND id <> {except}")
-            .scalar::<i32>()
-            .await?;
+    pub async fn name_taken(name: &str, except: Option<SourceId>) -> laravel::Result<bool> {
+        let taken = db::query!(
+            "SELECT 1 FROM sources WHERE lower(name) = lower({name}) AND ({except}::uuid IS NULL OR id <> {except})"
+        )
+        .scalar::<i32>()
+        .await?;
 
         Ok(taken.is_some())
     }
@@ -165,7 +166,7 @@ impl Source {
     /// Each destination this source sends to, with the connection that holds its filter.
     pub async fn connected(&self) -> laravel::Result<Vec<(Connection, Destination)>> {
         let connections = self.connections().await?;
-        let ids: Vec<i64> = connections.iter().map(|connection| connection.destination_id).collect();
+        let ids: Vec<DestinationId> = connections.iter().map(|connection| connection.destination_id).collect();
         let mut destinations = Destination::query()
             .filter(Destination::id.is_in(&ids))
             .order_by(Destination::id)
@@ -199,6 +200,13 @@ impl Source {
         })
         .await
     }
+}
+
+pub type SourceId = Id<Source>;
+
+impl Prefixed for Source {
+    const PREFIX: &'static str = "src";
+    const NOUN: &'static str = "a source";
 }
 
 #[factory(Source)]

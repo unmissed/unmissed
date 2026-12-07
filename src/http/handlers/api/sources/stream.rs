@@ -3,36 +3,40 @@ use base64::engine::general_purpose::STANDARD;
 use laravel::db;
 use laravel::http::sse::{Event, EventStream};
 use laravel::prelude::*;
+use laravel::str::Uuid;
 use laravel::task;
 use laravel::time::Timestamp;
+use laravel::validation::invalid;
 use serde::Serialize;
 
 use crate::actions::actor::{Actor, Via};
 use crate::actions::oauth::clients;
-use crate::models::{ApiToken, OauthGrant, OauthToken, Role, Scope, Source, TeamPolicy, TokenKind, User, Webhook};
+use crate::models::{
+    ApiToken, OauthGrant, OauthToken, Role, Scope, Source, SourceId, TeamPolicy, TokenKind, User, Webhook, WebhookId,
+};
 
 // Bodies can be up to 25 MB each, so a catch-up never holds more than a few in memory...
 const BATCH: u64 = 10;
 /// How often, in seconds, the stream checks that the client and its token are still there.
 const CHECK_EVERY: i64 = 15;
-/// How long a skipped id is watched for a webhook whose insert commits late.
+/// How long a skipped range is watched for a webhook whose insert commits late.
 const LATE_SECONDS: i64 = 30;
 const MAX_GAPS: usize = 500;
 
 #[laravel::query]
 pub struct StreamFrom {
     /// Picks up after this webhook, so a reconnecting CLI misses nothing...
-    pub after: Option<i64>,
+    pub after: Option<String>,
 }
 
 #[derive(Serialize)]
 pub struct StreamedWebhook {
-    pub id: i64,
+    pub id: WebhookId,
     pub method: String,
     pub headers: Vec<(String, String)>,
     pub body: String,
     pub rejection: Option<String>,
-    pub duplicate_of: Option<i64>,
+    pub duplicate_of: Option<WebhookId>,
     pub created_at: Timestamp,
 }
 
@@ -51,7 +55,7 @@ impl From<Webhook> for StreamedWebhook {
 }
 
 /// Webhooks received after `after`, oldest first, at most `limit`...
-pub async fn received_after(source_id: i64, after: i64, limit: u64) -> laravel::Result<Vec<Webhook>> {
+pub async fn received_after(source_id: SourceId, after: WebhookId, limit: u64) -> laravel::Result<Vec<Webhook>> {
     Webhook::query()
         .filter(Webhook::source_id.eq(source_id))
         .filter(Webhook::id.gt(after))
@@ -63,24 +67,24 @@ pub async fn received_after(source_id: i64, after: i64, limit: u64) -> laravel::
 
 /// Where a stream is in a source's webhooks.
 ///
-/// Ids are handed out when an insert starts, not when it commits, so a webhook can show up after
-/// one with a higher id. The ids skipped over are watched for a while, and a webhook that lands in
-/// one is still sent. A stream picking up where another left off first sends the source's last
+/// IDs are made when an insert starts, not when it commits, so a webhook can show up after one
+/// with a higher ID. The range between each webhook sent and the one before is watched for a
+/// while, and a webhook that lands in one is still sent. A stream picking up where another left off first sends the source's last
 /// few seconds of webhooks again, since the old stream's gaps were lost, and the CLI skips the
 /// ones it already has.
 pub struct Cursor {
-    pub after: i64,
+    pub after: WebhookId,
     /// Sorted by `above`, and never overlapping.
     gaps: Vec<Gap>,
-    /// While resuming, the id the replay of recent webhooks has reached.
-    replayed: Option<i64>,
+    /// While resuming, the ID the replay of recent webhooks has reached.
+    replayed: Option<WebhookId>,
     replay_since: Timestamp,
 }
 
-/// Ids between `above` and `below`, not seen yet, that a late commit could still fill.
+/// IDs between `above` and `below`, not seen yet, that a late commit could still fill.
 struct Gap {
-    above: i64,
-    below: i64,
+    above: WebhookId,
+    below: WebhookId,
     until: Timestamp,
     polls_left: u32,
 }
@@ -88,7 +92,7 @@ struct Gap {
 impl Gap {
     /// Watched for at least `LATE_SECONDS` and as many polls, so a stream held up sending a big
     /// webhook doesn't stop watching before it's looked again.
-    fn new(above: i64, below: i64, now: Timestamp) -> Self {
+    fn new(above: WebhookId, below: WebhookId, now: Timestamp) -> Self {
         Self {
             above,
             below,
@@ -99,7 +103,7 @@ impl Gap {
 }
 
 impl Cursor {
-    pub fn new(after: i64) -> Self {
+    pub fn new(after: WebhookId) -> Self {
         Self {
             after,
             gaps: Vec::new(),
@@ -108,9 +112,9 @@ impl Cursor {
         }
     }
 
-    pub fn resume(after: i64) -> Self {
+    pub fn resume(after: WebhookId) -> Self {
         Self {
-            replayed: Some(0),
+            replayed: Some(WebhookId::from_uuid(Uuid::nil())),
             replay_since: laravel::now().timestamp().minus(LATE_SECONDS.seconds()),
             ..Self::new(after)
         }
@@ -119,7 +123,7 @@ impl Cursor {
     /// The next webhooks to send, at most `BATCH`: recent ones again when resuming, then any
     /// that committed late, then new ones in order. The second value says whether more are
     /// ready.
-    pub async fn next(&mut self, source_id: i64) -> laravel::Result<(Vec<Webhook>, bool)> {
+    pub async fn next(&mut self, source_id: SourceId) -> laravel::Result<(Vec<Webhook>, bool)> {
         if let Some(replayed) = self.replayed {
             let webhooks = Webhook::query()
                 .filter(Webhook::source_id.eq(source_id))
@@ -152,13 +156,10 @@ impl Cursor {
         let more = new.len() as u64 == room;
 
         for webhook in &new {
-            if webhook.id > self.after + 1 {
-                self.gaps.push(Gap::new(self.after, webhook.id, now));
-            }
+            self.gaps.push(Gap::new(self.after, webhook.id, now));
             self.after = webhook.id;
         }
-        // A busy install opens a gap between nearly every webhook of a source; the oldest are the
-        // least likely to still fill.
+        // A busy source opens a gap with every webhook; the oldest are the least likely to still fill.
         if self.gaps.len() > MAX_GAPS {
             self.gaps.drain(..self.gaps.len() - MAX_GAPS);
         }
@@ -168,22 +169,22 @@ impl Cursor {
     }
 
     /// Up to `BATCH` webhooks that landed in a gap, looked up range by range on the index.
-    async fn late(&mut self, source_id: i64) -> laravel::Result<Vec<Webhook>> {
+    async fn late(&mut self, source_id: SourceId) -> laravel::Result<Vec<Webhook>> {
         if self.gaps.is_empty() {
             return Ok(Vec::new());
         }
 
-        let join = |values: Vec<i64>| values.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+        let join = |ids: Vec<WebhookId>| ids.iter().map(|id| id.uuid().to_string()).collect::<Vec<_>>().join(",");
         let aboves = join(self.gaps.iter().map(|gap| gap.above).collect());
         let belows = join(self.gaps.iter().map(|gap| gap.below).collect());
-        let ids: Vec<i64> = db::query!(
-            "SELECT w.id FROM unnest(string_to_array({aboves}, ',')::bigint[], string_to_array({belows}, ',')::bigint[])
+        let ids: Vec<WebhookId> = db::query!(
+            "SELECT w.id FROM unnest(string_to_array({aboves}, ',')::uuid[], string_to_array({belows}, ',')::uuid[])
                  AS gap(above, below)
              JOIN webhooks w ON w.source_id = {source_id} AND w.id > gap.above AND w.id < gap.below
              ORDER BY w.id
              LIMIT {BATCH}"
         )
-        .select_as::<i64>()
+        .select_as::<WebhookId>()
         .await?;
         if ids.is_empty() {
             return Ok(Vec::new());
@@ -201,7 +202,7 @@ impl Cursor {
             gap.below = *id;
             self.gaps.insert(index + 1, upper);
         }
-        self.gaps.retain(|gap| gap.below > gap.above + 1);
+        self.gaps.retain(|gap| gap.below > gap.above);
 
         Webhook::query()
             .filter(Webhook::id.is_in(ids))
@@ -264,13 +265,16 @@ pub async fn show(
     let source_id = source.id;
     let token_hash = request.bearer_token().map(ApiToken::hash).unwrap_or_default();
     let via = me.via.clone();
-    let mut cursor = match from.after {
-        Some(after) => Cursor::resume(after),
+    let mut cursor = match from.after.as_deref().map(str::trim).filter(|after| !after.is_empty()) {
+        Some(after) => match after.parse::<WebhookId>() {
+            Ok(after) => Cursor::resume(after),
+            Err(error) => invalid!(after => error.to_string()),
+        },
         None => Cursor::new(
-            db::query!("SELECT COALESCE(MAX(id), 0) FROM webhooks WHERE source_id = {source_id}")
-                .scalar::<i64>()
+            db::query!("SELECT id FROM webhooks WHERE source_id = {source_id} ORDER BY id DESC LIMIT 1")
+                .scalar::<WebhookId>()
                 .await?
-                .unwrap_or(0),
+                .unwrap_or(WebhookId::from_uuid(Uuid::nil())),
         ),
     };
 

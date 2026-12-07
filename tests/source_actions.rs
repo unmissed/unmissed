@@ -2,7 +2,7 @@ use app::actions::actor::{Actor, Via};
 use app::actions::connections::{self, ConnectionInput, FilterChanges};
 use app::actions::destinations::{self, Deletion, DestinationInput};
 use app::actions::sources::{self, SourceChanges, SourceInput};
-use app::models::{AuditAction, AuditEntry, AuditVia, Connection, Destination, Role, Source, User};
+use app::models::{ApiTokenId, AuditAction, AuditEntry, AuditVia, Connection, Destination, Role, Source, User};
 use laravel::testing::prelude::*;
 use laravel::validation::Sometimes;
 
@@ -41,7 +41,7 @@ fn destination_at(url: &str) -> DestinationInput {
 
 fn connection_to(destination: &Destination) -> ConnectionInput {
     ConnectionInput {
-        destination_id: destination.id,
+        destination_id: destination.id.to_string(),
         filter_on: None,
         filter_field: None,
         filter_values: None,
@@ -223,10 +223,11 @@ async fn an_admin_does_everything_and_each_change_is_logged(_app: Application) -
 #[laravel::test]
 async fn a_change_through_a_token_is_logged_with_the_token(_app: Application) -> laravel::Result<()> {
     let admin = User::factory().create().await?;
+    let token = ApiTokenId::new();
     let agent = Actor::new(
         admin.clone(),
         Via::ApiToken {
-            id: 7,
+            id: token,
             name: "Claude".to_owned(),
         },
     );
@@ -234,11 +235,11 @@ async fn a_change_through_a_token_is_logged_with_the_token(_app: Application) ->
     let destination = destinations::create(&agent, destination_at("https://app.test/hooks?key=abc"), None).await?;
 
     let entry = AuditEntry::query().first().await?.unwrap();
-    assert_eq!((entry.via, entry.via_id), (AuditVia::ApiToken, Some(7)));
+    assert_eq!((entry.via, entry.via_id), (AuditVia::ApiToken, Some(token.uuid())));
     assert_eq!(
         entry.sentence(),
         format!(
-            "{}, via Claude, added destination #{} (https://app.test/…).",
+            "{}, via Claude, added destination {} (https://app.test/…).",
             admin.email, destination.id
         )
     );

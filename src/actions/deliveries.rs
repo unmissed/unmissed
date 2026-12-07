@@ -9,7 +9,9 @@ use laravel::time::Timestamp;
 use tracing::Instrument;
 
 use crate::actions::{agent_safe, alerts, metrics, webhooks};
-use crate::models::{Delivery, DeliveryAttempt, DeliveryStatus, Destination, Source, Webhook};
+use crate::models::{
+    Delivery, DeliveryAttempt, DeliveryId, DeliveryStatus, Destination, DestinationId, Source, Webhook, WebhookId,
+};
 
 const BACKOFF_SECONDS: [i64; 10] = [10, 30, 60, 300, 900, 1800, 3600, 7200, 14400, 28800];
 const RETRY_WINDOW_HOURS: i64 = 72;
@@ -58,14 +60,15 @@ impl Outcome {
 }
 
 struct Send {
-    webhook_id: i64,
-    destination_id: i64,
+    id: DeliveryId,
+    webhook_id: WebhookId,
+    destination_id: DestinationId,
 }
 
 /// Queues each webhook to its destination, given as `(webhook_id, destination_id)`. One already
 /// waiting to go there is sent now rather than queued twice: the database keeps one unfinished send
 /// per webhook and destination, so two resends at once can't both queue it.
-pub async fn queue(sends: &[(i64, i64)]) -> laravel::Result<()> {
+pub async fn queue(sends: &[(WebhookId, DestinationId)]) -> laravel::Result<()> {
     let mut sends = sends.to_vec();
     sends.sort_unstable();
     sends.dedup();
@@ -75,14 +78,15 @@ pub async fn queue(sends: &[(i64, i64)]) -> laravel::Result<()> {
         let rows: Vec<Send> = batch
             .iter()
             .map(|&(webhook_id, destination_id)| Send {
+                id: DeliveryId::new(),
                 webhook_id,
                 destination_id,
             })
             .collect();
         db::query!(
-            "INSERT INTO deliveries (webhook_id, destination_id, status, attempts_count, next_attempt_at, created_at, updated_at)
-             SELECT t.webhook_id, t.destination_id, 'pending', 0, {now}, {now}, {now}
-             FROM (VALUES {...rows(webhook_id, destination_id)}) AS t(webhook_id, destination_id)
+            "INSERT INTO deliveries (id, webhook_id, destination_id, status, attempts_count, next_attempt_at, created_at, updated_at)
+             SELECT t.id, t.webhook_id, t.destination_id, 'pending', 0, {now}, {now}, {now}
+             FROM (VALUES {...rows(id, webhook_id, destination_id)}) AS t(id, webhook_id, destination_id)
              ORDER BY t.webhook_id, t.destination_id
              ON CONFLICT (webhook_id, destination_id) WHERE status IN ('pending', 'retrying')
              DO UPDATE SET next_attempt_at = EXCLUDED.next_attempt_at, updated_at = EXCLUDED.updated_at"
@@ -95,7 +99,7 @@ pub async fn queue(sends: &[(i64, i64)]) -> laravel::Result<()> {
 }
 
 /// Claims due deliveries for this worker, holding back any destination that has used up its rate limit...
-pub async fn claim(limit: i64) -> laravel::Result<Vec<i64>> {
+pub async fn claim(limit: i64) -> laravel::Result<Vec<DeliveryId>> {
     let now = laravel::now().timestamp();
     let lease = now.plus(LEASE_SECONDS.seconds());
     let second_ago = now.minus(1.seconds());
@@ -140,13 +144,13 @@ pub async fn claim(limit: i64) -> laravel::Result<Vec<i64>> {
              )
              SELECT id FROM claimed ORDER BY next_attempt_at, id"
         )
-        .update_returning_all_as::<i64>()
+        .update_returning_all_as::<DeliveryId>()
         .await
     })
     .await
 }
 
-pub async fn deliver(id: i64) -> laravel::Result<()> {
+pub async fn deliver(id: DeliveryId) -> laravel::Result<()> {
     let Some(mut delivery) = Delivery::find(id).await? else {
         return Ok(());
     };
@@ -205,7 +209,7 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
         metrics::count(metrics::ATTEMPTS, destination.id, "success").await;
 
         if let Err(error) = alerts::delivered(&destination).await {
-            tracing::warn!(destination.id = destination.id, %error, "Recovery alert failed");
+            tracing::warn!(destination.id = %destination.id, %error, "Recovery alert failed");
         }
 
         return Ok(());
@@ -273,7 +277,7 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
         (None, None) => "no answer".to_owned(),
     };
     if let Err(error) = alerts::failed(&destination, &delivery, &problem).await {
-        tracing::warn!(destination.id = destination.id, %error, "Down alert failed");
+        tracing::warn!(destination.id = %destination.id, %error, "Down alert failed");
     }
 
     Ok(())
@@ -282,7 +286,7 @@ pub async fn deliver(id: i64) -> laravel::Result<()> {
 /// Once an app is back, or has a new address, what it missed goes now instead of waiting out a
 /// backoff that can be hours. Oldest first, as `claim` orders equal times by id, and within the
 /// destination's rate limit. Returns how many were released.
-pub async fn release_held(destination_id: i64) -> laravel::Result<u64> {
+pub async fn release_held(destination_id: DestinationId) -> laravel::Result<u64> {
     let now = laravel::now().timestamp();
     db::query!(
         "UPDATE deliveries SET next_attempt_at = {now}
@@ -310,7 +314,7 @@ pub async fn work(batch: i64, concurrency: usize) -> laravel::Result<usize> {
 
     task::map(ids, concurrency, async |id| {
         if let Err(error) = deliver(id).await {
-            tracing::error!(delivery.id = id, %error, "Delivery failed to record");
+            tracing::error!(delivery.id = %id, %error, "Delivery failed to record");
         }
 
         Ok::<_, laravel::Error>(())
@@ -353,7 +357,7 @@ async fn send(webhook: &Webhook, secret_header: Option<&(String, String)>, url: 
         .header("x-unmissed-webhook-id", webhook.id.to_string())
         .header("x-unmissed-attempt", attempt.to_string());
 
-    let span = tracing::info_span!("deliver", otel.name = "deliver", webhook.id = webhook.id);
+    let span = tracing::info_span!("deliver", otel.name = "deliver", webhook.id = %webhook.id);
     crate::telemetry::continue_senders_trace(&span, &forwarded);
 
     let started = Instant::now();
@@ -400,10 +404,12 @@ fn hide_echoed(mut text: String, secret_header: Option<&(String, String)>, forwa
     text
 }
 
-fn backoff(delivery_id: i64, attempt: i32) -> i64 {
+fn backoff(delivery_id: DeliveryId, attempt: i32) -> i64 {
     let index = (attempt.max(1) as usize - 1).min(BACKOFF_SECONDS.len() - 1);
     let base = BACKOFF_SECONDS[index];
-    let jitter_percent = (delivery_id * 7919 + i64::from(attempt) * 104_729).rem_euclid(41) - 20;
+    // A UUID v7's last bits are random, so deliveries failing together spread out.
+    let seed = (delivery_id.uuid().as_u128() & 0xffff_ffff) as i64;
+    let jitter_percent = (seed * 7919 + i64::from(attempt) * 104_729).rem_euclid(41) - 20;
 
     base + base * jitter_percent / 100
 }

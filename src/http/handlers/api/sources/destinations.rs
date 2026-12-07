@@ -3,13 +3,13 @@ use serde::Serialize;
 
 use crate::actions::actor::Actor;
 use crate::actions::connections::{self, ConnectionInput, FilterChanges};
-use crate::models::{Connection, Destination, FilterOn, Source};
+use crate::models::{Connection, Destination, DestinationId, FilterOn, Source, SourceId};
 
 /// A source sending to a destination, with which of its webhooks go there.
 #[derive(Serialize)]
 pub struct ConnectionView {
-    pub source_id: i64,
-    pub destination_id: i64,
+    pub source_id: SourceId,
+    pub destination_id: DestinationId,
     pub filter_on: Option<FilterOn>,
     pub filter_field: Option<String>,
     pub filter_values: Option<String>,
@@ -29,8 +29,8 @@ impl From<Connection> for ConnectionView {
 
 #[derive(Serialize)]
 pub struct Disconnected {
-    pub source_id: i64,
-    pub destination_id: i64,
+    pub source_id: SourceId,
+    pub destination_id: DestinationId,
     /// Webhooks waiting for their first try there, which won't be sent.
     pub dropped: u64,
     /// Webhooks being retried there, which stop and count as failed.
@@ -68,7 +68,7 @@ pub async fn destroy(me: Actor, source: Source, destination: Destination) -> lar
         dropped: disconnected.dropped,
         stopped: disconnected.stopped,
         message: format!(
-            "Webhooks from {} stop going to destination #{}. The destination stays.",
+            "Webhooks from {} stop going to destination {}. The destination stays.",
             source.name, destination.id
         ),
     }))

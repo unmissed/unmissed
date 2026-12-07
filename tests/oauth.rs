@@ -218,7 +218,7 @@ async fn the_cli_connects_and_acts_as_its_person(app: Application) -> laravel::R
     );
     let resent = &entries[1];
     assert_eq!(resent.via, AuditVia::OauthClient);
-    assert_eq!(resent.via_id, Some(grant.id));
+    assert_eq!(resent.via_id, Some(grant.id.uuid()));
     assert!(
         resent
             .sentence()

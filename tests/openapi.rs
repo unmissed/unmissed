@@ -2,6 +2,7 @@ use std::any::type_name;
 use std::collections::BTreeSet;
 
 use app::http::middleware::HandleInertiaRequests;
+use app::models::{Delivery, Destination, Id, Prefixed, Source, Webhook};
 use laravel::routing::RouteInfo;
 use laravel::testing::prelude::*;
 use oas3::Spec;
@@ -114,6 +115,71 @@ fn the_spec_is_valid_openapi_3_1() {
                 "{name} doesn't describe its {{{name_in_path}}} parameter as a required path parameter"
             );
         }
+    }
+}
+
+#[test]
+fn ids_are_described_as_the_app_writes_them() {
+    let document = serde_json::to_value(spec()).expect("the spec serializes");
+    assert!(!SPEC.contains("int64"), "an ID is still described as a number");
+
+    let schemas = [
+        described::<Source>("SourceId"),
+        described::<Destination>("DestinationId"),
+        described::<Webhook>("WebhookId"),
+        described::<Delivery>("DeliveryId"),
+    ];
+    for (name, check) in schemas {
+        let schema = &document["components"]["schemas"][name];
+        check(schema);
+    }
+
+    for (parameter, schema) in path_parameters_of(&document) {
+        let expected = match parameter {
+            "source" => "SourceId",
+            "destination" => "DestinationId",
+            "webhook" => "WebhookId",
+            _ => continue,
+        };
+        assert_eq!(
+            schema,
+            format!("#/components/schemas/{expected}"),
+            "the {{{parameter}}} path parameter"
+        );
+    }
+}
+
+/// Checks an ID schema's pattern and example against the app's own IDs of that kind.
+fn described<M: Prefixed>(name: &'static str) -> (&'static str, fn(&Value)) {
+    (name, |schema| {
+        let prefix = M::PREFIX;
+        assert_eq!(schema["type"], "string", "{prefix}");
+        assert_eq!(schema["pattern"], format!("^{prefix}_[0-7][0-9a-hjkmnp-tv-z]{{25}}$"));
+        let example = schema["example"].as_str().expect("an example");
+        assert!(example.parse::<Id<M>>().is_ok(), "{example} isn't {}", M::NOUN);
+        assert!(Id::<M>::new().to_string().starts_with(&format!("{prefix}_")));
+    })
+}
+
+/// Each path parameter's name and the schema it refers to, but for the receiving URL's, which is
+/// the source's token rather than its ID.
+fn path_parameters_of(value: &Value) -> Vec<(&str, &str)> {
+    match value {
+        Value::Object(object) => {
+            let receiving = object
+                .get("description")
+                .and_then(Value::as_str)
+                .is_some_and(|description| description.contains("receiving URL"));
+            let here = (object.get("in").and_then(Value::as_str) == Some("path") && !receiving)
+                .then(|| object.get("name").and_then(Value::as_str))
+                .flatten()
+                .map(|name| (name, object["schema"]["$ref"].as_str().unwrap_or_default()));
+            here.into_iter()
+                .chain(object.values().flat_map(path_parameters_of))
+                .collect()
+        }
+        Value::Array(items) => items.iter().flat_map(path_parameters_of).collect(),
+        _ => Vec::new(),
     }
 }
 

@@ -8,12 +8,12 @@ pub mod stream;
 use crate::actions::actor::Actor;
 use crate::actions::agent_safe;
 use crate::actions::sources::{self, Details, SourceChanges, SourceInput};
-use crate::models::{Connection, DedupeBy, Destination, FilterOn, SignatureScheme, Source};
+use crate::models::{Connection, DedupeBy, Destination, DestinationId, FilterOn, SignatureScheme, Source, SourceId};
 
 /// A source as the API shows it. Its signing secret is never returned, only whether one is set.
 #[derive(Serialize)]
 pub struct SourceView {
-    pub id: i64,
+    pub id: SourceId,
     pub name: String,
     /// Where the sender posts webhooks. `null` for viewers, since anyone with it can send webhooks.
     pub receiving_url: Option<String>,
@@ -36,7 +36,7 @@ pub struct SourceView {
 /// A destination the source sends to, with this source's filter for it.
 #[derive(Serialize)]
 pub struct ConnectedDestination {
-    pub id: i64,
+    pub id: DestinationId,
     pub url: String,
     pub filter_on: Option<FilterOn>,
     pub filter_field: Option<String>,
@@ -98,12 +98,12 @@ pub struct DeletedSourceCounts {
     pub source: SourceRef,
     pub webhooks: i64,
     /// The destinations it sent to. They stay, for other sources or to connect again.
-    pub disconnected_destination_ids: Vec<i64>,
+    pub disconnected_destination_ids: Vec<DestinationId>,
 }
 
 #[derive(Serialize)]
 pub struct SourceRef {
-    pub id: i64,
+    pub id: SourceId,
     pub name: String,
 }
 

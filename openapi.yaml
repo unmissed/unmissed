@@ -19,6 +19,11 @@ info:
         Signing secrets are write-only: you can set, replace or remove one, and responses only say
         whether one is set. Destination URLs come back as their host only, since the rest often holds a secret.
 
+        Every record has an ID made of a prefix for its kind and 26 letters and digits, like
+        `src_01m8qtdwp0f6z8p94yf18m8tf0` for a source or `wh_01m8tg8fsmeegv9dm2v41zzgs0` for a webhook.
+        IDs sort by when the record was made. An ID of the wrong kind gets an error saying which kind
+        to pass. A CLI from before these IDs gets `426` and is told to update.
+
         Each person gets 120 API requests a minute. Past that, the API answers `429` with a
         `Retry-After` header saying how many seconds to wait.
 
@@ -166,7 +171,7 @@ paths:
             summary: List sources
             description: |
                 Every source on the server, by name, with the destinations each sends to. The CLI uses
-                it to find a source by name, and any filter that takes a source takes its name or id.
+                it to find a source by name, and any filter that takes a source takes its name or ID.
 
                 Admins and members get each source's receiving URL. Viewers get `null`, since anyone
                 with it can send webhooks on to your app.
@@ -341,10 +346,10 @@ paths:
                             example:
                                 deleted:
                                     source:
-                                        id: 1
+                                        id: src_01m8qtdwp0f6z8p94yf18m8tf0
                                         name: Stripe
                                     webhooks: 12
-                                    disconnected_destination_ids: [3]
+                                    disconnected_destination_ids: [dst_01m8qtdxn8fej9xaw69mkc37sz]
                                 message: Deleted Stripe and its 12 webhooks. Its destination stays.
                 '401':
                     $ref: '#/components/responses/Unauthenticated'
@@ -375,9 +380,9 @@ paths:
 
                 The stream has three kinds of event:
 
-                - `ready` comes first. Its data is the id the stream starts after, as text: `after` when
-                  you give it, otherwise the source's newest webhook, or `0` if it has none.
-                - `webhook` is one webhook. Its `id` field is the webhook's id, and its data is a
+                - `ready` comes first. Its data is the ID the stream starts after, as text: `after` when
+                  you give it, otherwise the source's newest webhook, or `wh_00000000000000000000000000` if it has none.
+                - `webhook` is one webhook. Its `id` field is the webhook's ID, and its data is a
                   `StreamedWebhook` as JSON (see the schema below). Webhooks come oldest first, including
                   ones Unmissed rejected or marked as duplicates.
                 - `ping` comes about every 15 seconds, so a client can tell a quiet source from a dead
@@ -393,12 +398,12 @@ paths:
                 Of the apps that connect with OAuth, only the `unmissed` CLI can open the stream, since it
                 sends every header. Other apps get `403`.
 
-                To pick up after a dropped connection, pass the highest webhook id you've received as
-                `after`, or the `ready` id if you haven't received any. The stream then first sends the
-                source's webhooks from the last 30 seconds again, up to and including `after`, since one
-                can be saved after a webhook with a higher id. Skip the ones you already have. A webhook
-                can also arrive out of id order for the same reason, so keep the highest id, not the
-                latest.
+                To pick up after a dropped connection, pass the highest webhook ID you've received as
+                `after`, or the `ready` ID if you haven't received any. IDs sort as text. The stream then
+                first sends the source's webhooks from the last 30 seconds again, up to and including
+                `after`, since one can be saved after a webhook with a higher ID. Skip the ones you already
+                have. A webhook can also arrive out of ID order for the same reason, so keep the highest
+                ID, not the latest.
             tags: [Sources]
             security:
                 - apiToken: []
@@ -407,20 +412,18 @@ paths:
                 - name: source
                   in: path
                   required: true
-                  description: The source's id, from [List sources](#tag/Sources/operation/listSources).
+                  description: The source's ID, from [List sources](#tag/Sources/operation/listSources).
                   schema:
-                      type: integer
-                      format: int64
+                      $ref: '#/components/schemas/SourceId'
                 - name: after
                   in: query
                   required: false
                   description: |
-                      Start after this webhook id, to pick up where a dropped stream left off. Without it,
-                      or if it isn't a whole number, the stream starts with the next new webhook. `0` sends
-                      everything the source still has.
+                      Start after this webhook, to pick up where a dropped stream left off. Without it,
+                      the stream starts with the next new webhook. `wh_00000000000000000000000000` sends everything
+                      the source still has. An ID that isn't a webhook's gets `422`.
                   schema:
-                      type: integer
-                      format: int64
+                      $ref: '#/components/schemas/WebhookId'
             responses:
                 '200':
                     description: An endless stream of events.
@@ -431,11 +434,11 @@ paths:
                                 description: Server-sent events named `ready`, `webhook` and `ping`.
                             example: |+
                                 event: ready
-                                data: 41
+                                data: wh_01m8tg8fa0ekwv8qgh0r3ek34a
 
                                 event: webhook
-                                data: {"id":42,"method":"POST","headers":[["content-type","application/json"],["stripe-signature","t=1764936000,v1=5257a8..."]],"body":"eyJpZCI6ImV2XzEifQ==","rejection":null,"duplicate_of":null,"created_at":"2026-12-05T12:00:00Z"}
-                                id: 42
+                                data: {"id":"wh_01m8tg8fsmeegv9dm2v41zzgs0","method":"POST","headers":[["content-type","application/json"],["stripe-signature","t=1764936000,v1=5257a8..."]],"body":"eyJpZCI6ImV2XzEifQ==","rejection":null,"duplicate_of":null,"created_at":"2026-12-05T12:00:00Z"}
+                                id: wh_01m8tg8fsmeegv9dm2v41zzgs0
 
                                 event: ping
                                 data:
@@ -446,7 +449,7 @@ paths:
                 '403':
                     $ref: '#/components/responses/Forbidden'
                 '404':
-                    description: There's no source with that id.
+                    description: There's no source with that ID.
                     content:
                         application/json:
                             schema:
@@ -482,7 +485,7 @@ paths:
                         schema:
                             $ref: '#/components/schemas/ConnectionInput'
                         example:
-                            destination_id: 3
+                            destination_id: dst_01m8qtdxn8fej9xaw69mkc37sz
                             filter_on: body
                             filter_field: type
                             filter_values: invoice.*
@@ -583,11 +586,11 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Disconnected'
                             example:
-                                source_id: 1
-                                destination_id: 3
+                                source_id: src_01m8qtdwp0f6z8p94yf18m8tf0
+                                destination_id: dst_01m8qtdxn8fej9xaw69mkc37sz
                                 dropped: 0
                                 stopped: 2
-                                message: 'Webhooks from Stripe stop going to destination #3. The destination stays.'
+                                message: 'Webhooks from Stripe stop going to destination dst_01m8qtdxn8fej9xaw69mkc37sz. The destination stays.'
                 '401':
                     $ref: '#/components/responses/Unauthenticated'
                 '403':
@@ -770,10 +773,10 @@ paths:
                             example:
                                 deleted:
                                     destination:
-                                        id: 3
+                                        id: dst_01m8qtdxn8fej9xaw69mkc37sz
                                         url: 'https://app.example.com/…'
                                     deliveries: 40
-                                message: 'Deleted destination #3 and its 40 deliveries.'
+                                message: 'Deleted destination dst_01m8qtdxn8fej9xaw69mkc37sz and its 40 deliveries.'
                 '401':
                     $ref: '#/components/responses/Unauthenticated'
                 '403':
@@ -822,10 +825,9 @@ paths:
                 - name: before
                   in: query
                   required: false
-                  description: Only webhooks older than this id. Pass the last page's `next_before` to get the next page.
+                  description: Only webhooks older than this one. Pass the last page's `next_before` to get the next page.
                   schema:
-                      type: integer
-                      format: int64
+                      $ref: '#/components/schemas/WebhookId'
                 - name: limit
                   in: query
                   required: false
@@ -918,10 +920,9 @@ paths:
                 - name: destination
                   in: query
                   required: false
-                  description: Only this destination, by id. It has to be one the webhook's source sends to.
+                  description: Only this destination, by ID. It has to be one the webhook's source sends to.
                   schema:
-                      type: integer
-                      format: int64
+                      $ref: '#/components/schemas/DestinationId'
             responses:
                 '202':
                     description: The resend is queued.
@@ -930,7 +931,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Resent'
                             example:
-                                destination_ids: [3]
+                                destination_ids: [dst_01m8qtdxn8fej9xaw69mkc37sz]
                                 message: Resend queued.
                 '401':
                     $ref: '#/components/responses/Unauthenticated'
@@ -941,7 +942,7 @@ paths:
                 '422':
                     description: |
                         There's nowhere to send it, like when its source has no destinations, or
-                        `destination` isn't a whole number.
+                        `destination` isn't a destination's ID.
                     content:
                         application/json:
                             schema:
@@ -982,8 +983,7 @@ paths:
                   required: false
                   description: Only webhooks sent to this destination, matched by how they went there. The resend goes to this destination only.
                   schema:
-                      type: integer
-                      format: int64
+                      $ref: '#/components/schemas/DestinationId'
                 - name: status
                   in: query
                   required: true
@@ -996,10 +996,9 @@ paths:
                 - name: before
                   in: query
                   required: false
-                  description: Only webhooks older than this id. Pass a capped resend's `next_before` to resend the rest.
+                  description: Only webhooks older than this one. Pass a capped resend's `next_before` to resend the rest.
                   schema:
-                      type: integer
-                      format: int64
+                      $ref: '#/components/schemas/WebhookId'
                 - name: dry_run
                   in: query
                   required: false
@@ -1034,8 +1033,8 @@ paths:
                                 resent: 1000
                                 capped: true
                                 limit: 1000
-                                next_before: 8812
-                                message: Matched 1,204 webhooks, resent 1,000, the newest first. To resend the rest, send this again with before=8812.
+                                next_before: wh_01m8tg8fa0ekwv8qgh0r3ek34a
+                                message: Matched 1,204 webhooks, resent 1,000, the newest first. To resend the rest, send this again with before=wh_01m8tg8fa0ekwv8qgh0r3ek34a.
                 '401':
                     $ref: '#/components/responses/Unauthenticated'
                 '403':
@@ -1055,7 +1054,7 @@ paths:
             description: |
                 Deliveries whose latest try failed, grouped by destination and by the status code or
                 error they got, biggest group first, at most 50 groups. Each group counts the webhooks
-                still being retried and those Unmissed gave up on, and has the newest one's id and the
+                still being retried and those Unmissed gave up on, and has the newest one's ID and the
                 response the app sent for it.
 
                 Counts webhooks received since `since`, or in the last 24 hours.
@@ -1077,14 +1076,14 @@ paths:
                                 $ref: '#/components/schemas/FailureList'
                             example:
                                 failures:
-                                    - destination_id: 3
+                                    - destination_id: dst_01m8qtdxn8fej9xaw69mkc37sz
                                       url: 'https://app.example.com/…'
                                       status_code: 500
                                       error: null
                                       count: 42
                                       retrying: 42
                                       gave_up: 0
-                                      sample_webhook_id: 1093
+                                      sample_webhook_id: wh_01m8tg8fsmeegv9dm2v41zzgs0
                                       sample_response: 'Undefined index: customer'
                                       last_failed_at: '2026-12-05T12:00:00Z'
                 '401':
@@ -1126,7 +1125,7 @@ paths:
                                 access: full
                                 via:
                                     kind: oauth_client
-                                    id: 7
+                                    id: app_01m8qtdzkreq5tbk8jmdp2vgrg
                                     name: Unmissed CLI
                 '401':
                     $ref: '#/components/responses/Unauthenticated'
@@ -1142,8 +1141,8 @@ paths:
             summary: List sources (old path)
             deprecated: true
             description: |
-                The sources' ids and names, oldest first, at the path `unmissed` CLI 0.1.0 calls. It keeps
-                working as it was, so an older CLI goes on working. Use [List sources](#tag/Sources/operation/listSources).
+                The sources' IDs and names, oldest first, at the path `unmissed` CLI 0.1.0 called. A CLI
+                from before IDs like `src_…` gets `426` and is told to update. Use [List sources](#tag/Sources/operation/listSources).
             tags: [CLI 0.1.0]
             security:
                 - apiToken: []
@@ -1183,17 +1182,15 @@ paths:
                 - name: source
                   in: path
                   required: true
-                  description: The source's id.
+                  description: The source's ID.
                   schema:
-                      type: integer
-                      format: int64
+                      $ref: '#/components/schemas/SourceId'
                 - name: after
                   in: query
                   required: false
-                  description: Start after this webhook id.
+                  description: Start after this webhook.
                   schema:
-                      type: integer
-                      format: int64
+                      $ref: '#/components/schemas/WebhookId'
             responses:
                 '200':
                     description: An endless stream of events.
@@ -1475,7 +1472,7 @@ paths:
                                 type: string
                             example: |
                                 # TYPE unmissed_webhooks_received_total counter
-                                unmissed_webhooks_received_total{source_id="1",outcome="accepted"} 12
+                                unmissed_webhooks_received_total{source_id="src_01m8qtdwp0f6z8p94yf18m8tf0",outcome="accepted"} 12
                 '401':
                     description: The bearer token is missing or isn't `METRICS_TOKEN`.
                     content:
@@ -1549,31 +1546,28 @@ components:
             name: webhook
             in: path
             required: true
-            description: The webhook's id.
+            description: The webhook's ID.
             schema:
-                type: integer
-                format: int64
+                $ref: '#/components/schemas/WebhookId'
         SourceId:
             name: source
             in: path
             required: true
-            description: The source's id, from [List sources](#tag/Sources/operation/listSources).
+            description: The source's ID, from [List sources](#tag/Sources/operation/listSources).
             schema:
-                type: integer
-                format: int64
+                $ref: '#/components/schemas/SourceId'
         DestinationId:
             name: destination
             in: path
             required: true
-            description: The destination's id, from [List destinations](#tag/Destinations/operation/listDestinations).
+            description: The destination's ID, from [List destinations](#tag/Destinations/operation/listDestinations).
             schema:
-                type: integer
-                format: int64
+                $ref: '#/components/schemas/DestinationId'
         SourceFilter:
             name: source
             in: query
             required: false
-            description: Only this source's webhooks, by its id or its name. Names match regardless of case.
+            description: Only this source's webhooks, by its ID or its name. Names match regardless of case.
             schema:
                 type: string
             example: Stripe
@@ -1582,11 +1576,10 @@ components:
             in: query
             required: false
             description: |
-                Only webhooks sent to this destination, by id. With a status, the status is that
+                Only webhooks sent to this destination, by ID. With a status, the status is that
                 destination's alone.
             schema:
-                type: integer
-                format: int64
+                $ref: '#/components/schemas/DestinationId'
         StatusFilter:
             name: status
             in: query
@@ -1600,7 +1593,7 @@ components:
             name: q
             in: query
             required: false
-            description: Text in the body or headers, or a webhook id like `#42`. Up to 200 characters.
+            description: Text in the body or headers, or a webhook's ID like `wh_01m8tg8fsmeegv9dm2v41zzgs0`. Up to 200 characters.
             schema:
                 type: string
                 maxLength: 200
@@ -1819,7 +1812,7 @@ components:
                             name:
                                 - You already have a source with that name.
         ApiNotFound:
-            description: There's nothing with that id. It may have been deleted, or removed by the source's retention.
+            description: There's nothing with that ID, or it's the ID of something else. It may have been deleted, or removed by the source's retention.
             content:
                 application/json:
                     schema:
@@ -1899,6 +1892,26 @@ components:
                     example:
                         message: Unauthenticated.
     schemas:
+        SourceId:
+            type: string
+            description: A source's ID.
+            pattern: '^src_[0-7][0-9a-hjkmnp-tv-z]{25}$'
+            example: src_01m8qtdwp0f6z8p94yf18m8tf0
+        DestinationId:
+            type: string
+            description: A destination's ID.
+            pattern: '^dst_[0-7][0-9a-hjkmnp-tv-z]{25}$'
+            example: dst_01m8qtdxn8fej9xaw69mkc37sz
+        WebhookId:
+            type: string
+            description: A webhook's ID. IDs sort by when the webhook arrived.
+            pattern: '^wh_[0-7][0-9a-hjkmnp-tv-z]{25}$'
+            example: wh_01m8tg8fsmeegv9dm2v41zzgs0
+        DeliveryId:
+            type: string
+            description: A delivery's ID.
+            pattern: '^dlv_[0-7][0-9a-hjkmnp-tv-z]{25}$'
+            example: dlv_01m8tg8fwrejp8zyz3q9epa7r0
         Source:
             type: object
             description: The service that sends webhooks, like Stripe, with where it sends them.
@@ -1920,8 +1933,7 @@ components:
                 - updated_at
             properties:
                 id:
-                    type: integer
-                    format: int64
+                    $ref: '#/components/schemas/SourceId'
                 name:
                     type: string
                 receiving_url:
@@ -2069,8 +2081,7 @@ components:
             required: [id, url, filter_on, filter_field, filter_values]
             properties:
                 id:
-                    type: integer
-                    format: int64
+                    $ref: '#/components/schemas/DestinationId'
                 url:
                     type: string
                     description: Where it sends, as its host only, like `https://app.example.com/…`. The rest of an address often holds a secret.
@@ -2088,8 +2099,7 @@ components:
             required: [destination_id]
             properties:
                 destination_id:
-                    type: integer
-                    format: int64
+                    $ref: '#/components/schemas/DestinationId'
                 filter_on:
                     type: [string, 'null']
                     enum: [body, header, null]
@@ -2125,11 +2135,9 @@ components:
             required: [source_id, destination_id, filter_on, filter_field, filter_values]
             properties:
                 source_id:
-                    type: integer
-                    format: int64
+                    $ref: '#/components/schemas/SourceId'
                 destination_id:
-                    type: integer
-                    format: int64
+                    $ref: '#/components/schemas/DestinationId'
                 filter_on:
                     type: [string, 'null']
                     enum: [body, header, null]
@@ -2143,11 +2151,9 @@ components:
             required: [source_id, destination_id, dropped, stopped, message]
             properties:
                 source_id:
-                    type: integer
-                    format: int64
+                    $ref: '#/components/schemas/SourceId'
                 destination_id:
-                    type: integer
-                    format: int64
+                    $ref: '#/components/schemas/DestinationId'
                 dropped:
                     type: integer
                     description: Webhooks from this source still waiting for their first try there, which won't be sent.
@@ -2174,8 +2180,7 @@ components:
                             type: array
                             description: The destinations it sent to. They stay.
                             items:
-                                type: integer
-                                format: int64
+                                $ref: '#/components/schemas/DestinationId'
                     additionalProperties: false
                 message:
                     type: string
@@ -2195,8 +2200,7 @@ components:
                 - updated_at
             properties:
                 id:
-                    type: integer
-                    format: int64
+                    $ref: '#/components/schemas/DestinationId'
                 url:
                     type: string
                     description: Where it sends, as its host only, like `https://app.example.com/…`. The rest of an address often holds a secret.
@@ -2230,8 +2234,7 @@ components:
             required: [id, name, filter_on, filter_field, filter_values]
             properties:
                 id:
-                    type: integer
-                    format: int64
+                    $ref: '#/components/schemas/SourceId'
                 name:
                     type: string
                 filter_on:
@@ -2287,8 +2290,7 @@ components:
                             required: [id, url]
                             properties:
                                 id:
-                                    type: integer
-                                    format: int64
+                                    $ref: '#/components/schemas/DestinationId'
                                 url:
                                     type: string
                                     description: Where it sent, as its host only.
@@ -2316,8 +2318,7 @@ components:
             required: [id, name]
             properties:
                 id:
-                    type: integer
-                    format: int64
+                    $ref: '#/components/schemas/SourceId'
                 name:
                     type: string
             additionalProperties: false
@@ -2330,8 +2331,9 @@ components:
                     items:
                         $ref: '#/components/schemas/WebhookSummary'
                 next_before:
-                    type: [integer, 'null']
-                    format: int64
+                    oneOf:
+                        - $ref: '#/components/schemas/WebhookId'
+                        - type: 'null'
                     description: Pass as `before` for the next, older page, or `null` on the last page.
             additionalProperties: false
         WebhookSummary:
@@ -2355,8 +2357,7 @@ components:
                 - created_at
             properties:
                 id:
-                    type: integer
-                    format: int64
+                    $ref: '#/components/schemas/WebhookId'
                 source:
                     $ref: '#/components/schemas/SourceName'
                 method:
@@ -2375,8 +2376,9 @@ components:
                     type: [string, 'null']
                     description: Why the signature check failed, or `null`.
                 duplicate_of:
-                    type: [integer, 'null']
-                    format: int64
+                    oneOf:
+                        - $ref: '#/components/schemas/WebhookId'
+                        - type: 'null'
                 destinations_count:
                     type: integer
                 delivered_count:
@@ -2432,8 +2434,7 @@ components:
                 - deliveries
             properties:
                 id:
-                    type: integer
-                    format: int64
+                    $ref: '#/components/schemas/WebhookId'
                 source:
                     $ref: '#/components/schemas/SourceName'
                 method:
@@ -2445,8 +2446,9 @@ components:
                 rejection:
                     type: [string, 'null']
                 duplicate_of:
-                    type: [integer, 'null']
-                    format: int64
+                    oneOf:
+                        - $ref: '#/components/schemas/WebhookId'
+                        - type: 'null'
                 created_at:
                     type: string
                     format: date-time
@@ -2480,8 +2482,7 @@ components:
             required: [id, url, matches]
             properties:
                 id:
-                    type: integer
-                    format: int64
+                    $ref: '#/components/schemas/DestinationId'
                 url:
                     type: string
                     description: Where it sends, as its host only, like `https://app.example.com/…`. The rest of an address often holds a secret.
@@ -2504,11 +2505,9 @@ components:
                 - attempts
             properties:
                 id:
-                    type: integer
-                    format: int64
+                    $ref: '#/components/schemas/DeliveryId'
                 destination_id:
-                    type: integer
-                    format: int64
+                    $ref: '#/components/schemas/DestinationId'
                 url:
                     type: [string, 'null']
                     description: Where it went, as its host only, like `https://app.example.com/…`. The rest of an address often holds a secret.
@@ -2579,8 +2578,7 @@ components:
                 - last_failed_at
             properties:
                 destination_id:
-                    type: integer
-                    format: int64
+                    $ref: '#/components/schemas/DestinationId'
                 url:
                     type: string
                     description: Where it sends, as its host only, like `https://app.example.com/…`. The rest of an address often holds a secret.
@@ -2600,8 +2598,7 @@ components:
                     type: integer
                     description: Of those, the ones Unmissed gave up on after 3 days.
                 sample_webhook_id:
-                    type: integer
-                    format: int64
+                    $ref: '#/components/schemas/WebhookId'
                     description: A recent one, to open with [Show a webhook](#tag/Webhooks/operation/getWebhook).
                 sample_response:
                     type: [string, 'null']
@@ -2618,8 +2615,7 @@ components:
                     type: array
                     description: The destinations it's queued for.
                     items:
-                        type: integer
-                        format: int64
+                        $ref: '#/components/schemas/DestinationId'
                 message:
                     type: string
             additionalProperties: false
@@ -2642,8 +2638,9 @@ components:
                     type: integer
                     description: The most webhooks one resend sends, 1,000.
                 next_before:
-                    type: [integer, 'null']
-                    format: int64
+                    oneOf:
+                        - $ref: '#/components/schemas/WebhookId'
+                        - type: 'null'
                     description: When capped, pass as `before` to resend the rest. Otherwise `null`.
                 message:
                     type: string
@@ -2668,8 +2665,7 @@ components:
             required: [id, method, headers, body, rejection, duplicate_of, created_at]
             properties:
                 id:
-                    type: integer
-                    format: int64
+                    $ref: '#/components/schemas/WebhookId'
                 method:
                     type: string
                     description: The method the source sent it with.
@@ -2692,9 +2688,10 @@ components:
                     type: [string, 'null']
                     description: Why the signature check failed, or `null` if it passed or there wasn't one.
                 duplicate_of:
-                    type: [integer, 'null']
-                    format: int64
-                    description: The id of the webhook this one repeats, or `null`.
+                    oneOf:
+                        - $ref: '#/components/schemas/WebhookId'
+                        - type: 'null'
+                    description: The ID of the webhook this one repeats, or `null`.
                 created_at:
                     type: string
                     format: date-time
@@ -2749,9 +2746,8 @@ components:
                             type: string
                             enum: [api_token, oauth_client]
                         id:
-                            type: integer
-                            format: int64
-                            description: The API token's id, or the connected app's.
+                            type: string
+                            description: The CLI token's ID, like `tok_…`, or the connected app's, like `app_…`.
                         name:
                             type: string
                             description: The API token's name, or the app's, like `Unmissed CLI`.

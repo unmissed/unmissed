@@ -39,11 +39,7 @@ pub async fn users_password(
     db::transaction(async |_| {
         reset_links::revoke(user.id).await?;
         update!(user { password: &password }).await?;
-        audit::record(
-            None,
-            Entry::new(AuditAction::PasswordChanged).on(user.id as i64, &user.email),
-        )
-        .await
+        audit::record(None, Entry::new(AuditAction::PasswordChanged).on(user.id, &user.email)).await
     })
     .await?;
 

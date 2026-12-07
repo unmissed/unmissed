@@ -9,7 +9,7 @@ use laravel::context::{self, Context};
 use laravel::http::header;
 use laravel::prelude::*;
 use laravel::rate_limit::TooManyAttempts;
-use laravel::validation::{InvalidInput, invalid};
+use laravel::validation::InvalidInput;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, ListToolsResult,
     PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
@@ -29,6 +29,7 @@ mod webhooks;
 
 use crate::actions::actor::Actor;
 use crate::actions::oauth::{self, Resource};
+use crate::actions::search;
 use crate::http::middleware::OriginalContentType;
 use crate::models::Source;
 
@@ -229,7 +230,11 @@ async fn call(actor: &Actor, name: &str, arguments: Value) -> Result<Value, Tool
 }
 
 fn parse<T: DeserializeOwned>(arguments: Value) -> Result<T, ToolError> {
-    serde_json::from_value(arguments).map_err(|error| ToolError::Arguments(format!("Check the arguments: {error}.")))
+    serde_json::from_value(arguments).map_err(|error| {
+        let error = error.to_string();
+        let end = if error.ends_with(['.', '…']) { "" } else { "." };
+        ToolError::Arguments(format!("Check the arguments: {error}{end}"))
+    })
 }
 
 /// Text arguments without the spaces around them, as the app and the API trim what they're sent.
@@ -242,32 +247,29 @@ fn trimmed(arguments: Value) -> Value {
     }
 }
 
-/// A source by its name, like "Stripe", or by its id as a number. A number is only ever an id
-/// and text only ever a name, so a source named "42" can't be mistaken for source #42.
-#[derive(Deserialize, JsonSchema)]
-#[serde(untagged)]
-pub enum SourceRef {
-    Id(i64),
-    Name(String),
+/// A source by its name, like "Stripe", or by its ID, like src_01jf3k8v9q2w7x4m5n6p8r0t1y.
+#[derive(JsonSchema)]
+pub struct SourceRef(String);
+
+impl<'de> Deserialize<'de> for SourceRef {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match Value::deserialize(deserializer)? {
+            Value::String(text) => Ok(Self(text)),
+            _ => Err(serde::de::Error::custom("Pass a source's name, or its ID, like src_…")),
+        }
+    }
 }
 
 impl SourceRef {
-    async fn find(self) -> laravel::Result<Source> {
-        let found = match &self {
-            Self::Id(id) => Source::find(*id).await?,
-            Self::Name(name) => Source::named(name).await?,
-        };
-
-        match (found, self) {
-            (Some(source), _) => Ok(source),
-            (None, Self::Id(id)) => invalid!(source => format!("There's no source #{id}. Find one with list_sources.")),
-            (None, Self::Name(_)) => {
-                invalid!(source => "There's no source with that name. Find one with list_sources, or send its id as a number.")
-            }
-        }
+    fn text(&self) -> &str {
+        &self.0
     }
 
-    /// The source's id, for the webhook filters.
+    async fn find(self) -> laravel::Result<Source> {
+        search::find_source(&self.0).await
+    }
+
+    /// The source's ID, for the webhook filters.
     async fn id(source: Option<Self>) -> laravel::Result<Option<String>> {
         Ok(match source {
             Some(source) => Some(source.find().await?.id.to_string()),

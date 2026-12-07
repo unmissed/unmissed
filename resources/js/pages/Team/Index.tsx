@@ -6,7 +6,7 @@ import { timeAgo } from '@/lib/format';
 import type { Role } from '@/types';
 
 interface Member {
-    id: number;
+    id: string;
     email: string;
     role: Role;
     created_at: string;
@@ -14,7 +14,7 @@ interface Member {
 }
 
 interface Invite {
-    id: number;
+    id: string;
     email: string;
     role: Role;
     expires_at: string;

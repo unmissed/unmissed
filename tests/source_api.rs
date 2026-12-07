@@ -1,7 +1,7 @@
 use app::actions::{deliveries, webhooks};
 use app::models::{
-    ApiToken, AuditAction, AuditEntry, AuditVia, Connection, Delivery, Destination, Secret, SignatureScheme, Source,
-    User, Webhook,
+    ApiToken, AuditAction, AuditEntry, AuditVia, Connection, Delivery, Destination, DestinationId, Secret,
+    SignatureScheme, Source, User, Webhook,
 };
 use laravel::http::client;
 use laravel::model::create;
@@ -299,7 +299,9 @@ async fn destinations_stand_on_their_own_and_hide_their_secrets(app: Application
         .assert_json_path("rate_limit_per", "second")
         .assert_json_count_at("sources", 0)
         .json()["id"]
-        .as_i64()
+        .as_str()
+        .unwrap()
+        .parse::<DestinationId>()
         .unwrap();
 
     app.post(format!("/api/v1/sources/{}/destinations", stripe.id))
@@ -461,7 +463,7 @@ async fn a_destination_is_deleted_only_once_no_source_sends_there(app: Applicati
         .assert_ok()
         .assert_json_path("deleted.destination.id", destination.id)
         .assert_json_path("deleted.deliveries", 0)
-        .assert_json_path("message", format!("Deleted destination #{}.", destination.id));
+        .assert_json_path("message", format!("Deleted destination {}.", destination.id));
     app.assert_database_count("destinations", 0).await;
     app.assert_database_count("webhooks", 1).await;
 

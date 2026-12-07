@@ -18,7 +18,7 @@ export type SignatureScheme =
     | 'hmac';
 
 export interface Source {
-    id: number;
+    id: string;
     name: string;
     signature_scheme: SignatureScheme | null;
     signature_header: string | null;
@@ -33,7 +33,7 @@ export interface Source {
 export type FilterOn = 'body' | 'header';
 
 export interface Destination {
-    id: number;
+    id: string;
     url: string;
     rate_limit: number | null;
     rate_limit_per: RatePer | null;
@@ -51,7 +51,7 @@ export interface ConnectedDestination extends Destination {
 
 /** A destination another source uses, offered for connecting. */
 export interface DestinationChoice {
-    id: number;
+    id: string;
     url: string;
     sources: string[];
 }
@@ -61,13 +61,13 @@ export interface DestinationHealth extends Destination {
     rate: string | null;
     down_since: string | null;
     waiting: number;
-    sources: { id: number; name: string; waiting: number }[];
+    sources: { id: string; name: string; waiting: number }[];
 }
 
 export interface DestinationDelivery {
-    id: number;
-    webhook_id: number;
-    source_id: number;
+    id: string;
+    webhook_id: string;
+    source_id: string;
     source_name: string;
     event_type: string | null;
     method: string;
@@ -95,14 +95,14 @@ export interface SourceSummary extends Source {
 }
 
 export interface EventRow {
-    id: number;
+    id: string;
     method: string;
     event_type: string | null;
     size: number;
     content_type: string | null;
     created_at: string;
     rejection: string | null;
-    duplicate_of: number | null;
+    duplicate_of: string | null;
     status: DeliveryStatus | null;
     destinations_count: number;
     delivered_count: number;
@@ -120,19 +120,19 @@ export interface EventFilters {
 }
 
 export interface Webhook {
-    id: number;
-    source_id: number;
+    id: string;
+    source_id: string;
     method: string;
     event_type: string | null;
     content_type: string | null;
     size: number;
     rejection: string | null;
-    duplicate_of: number | null;
+    duplicate_of: string | null;
     created_at: string;
 }
 
 export interface DeliveryAttempt {
-    id: number;
+    id: string;
     number: number;
     url: string;
     status_code: number | null;
@@ -143,8 +143,8 @@ export interface DeliveryAttempt {
 }
 
 export interface Delivery {
-    id: number;
-    destination_id: number;
+    id: string;
+    destination_id: string;
     url: string | null;
     status: DeliveryStatus;
     attempts_count: number;
@@ -178,7 +178,7 @@ declare module '@inertiajs/core' {
 export type AlertKind = 'email' | 'webhook';
 
 export interface Alert {
-    id: number;
+    id: string;
     kind: AlertKind;
     target: string;
 }
@@ -186,7 +186,7 @@ export interface Alert {
 export interface Outage {
     host: string;
     since: string;
-    destination_id: number;
+    destination_id: string;
     sources: string[];
     waiting: number;
 }

@@ -85,7 +85,7 @@ pub async fn store(
         audit::record(
             Some(&Actor::session(user.clone())),
             Entry::new(AuditAction::MemberJoined)
-                .on(user.id as i64, &user.email)
+                .on(user.id, &user.email)
                 .details(json!({ "role": user.role })),
         )
         .await?;

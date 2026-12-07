@@ -1,10 +1,12 @@
 use laravel::model::model;
 use laravel::time::Timestamp;
 
+use crate::models::{Id, Prefixed, SourceId};
+
 #[model]
 pub struct Webhook {
-    pub id: i64,
-    pub source_id: i64,
+    pub id: WebhookId,
+    pub source_id: SourceId,
     pub method: String,
     pub headers: serde_json::Value,
     #[serde(skip)]
@@ -15,7 +17,7 @@ pub struct Webhook {
     pub rejection: Option<String>,
     #[serde(skip)]
     pub dedupe_key: Option<String>,
-    pub duplicate_of: Option<i64>,
+    pub duplicate_of: Option<WebhookId>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -24,4 +26,11 @@ impl Webhook {
     pub fn header_pairs(&self) -> Vec<(String, String)> {
         serde_json::from_value(self.headers.clone()).unwrap_or_default()
     }
+}
+
+pub type WebhookId = Id<Webhook>;
+
+impl Prefixed for Webhook {
+    const PREFIX: &'static str = "wh";
+    const NOUN: &'static str = "a webhook";
 }

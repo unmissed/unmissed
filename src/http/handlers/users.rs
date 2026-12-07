@@ -10,7 +10,7 @@ use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
 use crate::actions::oauth;
 use crate::http::handlers::team;
-use crate::models::{AuditAction, Change, Role, TeamPolicy, User};
+use crate::models::{ApiTokenId, AuditAction, Change, Role, TeamPolicy, User};
 
 #[laravel::input]
 #[validate(authorize(TeamPolicy::manage))]
@@ -73,7 +73,7 @@ pub async fn update(me: Actor, user: User, Valid(form): Valid<RoleForm>) -> lara
             audit::record(
                 Some(&me),
                 Entry::new(AuditAction::RoleChanged)
-                    .on(user.id as i64, &user.email)
+                    .on(user.id, &user.email)
                     .changes(vec![Change {
                         field: "role".to_owned(),
                         from: Some(from),
@@ -99,7 +99,7 @@ pub async fn update(me: Actor, user: User, Valid(form): Valid<RoleForm>) -> lara
 
 #[derive(db::FromRow)]
 struct Revoked {
-    id: i64,
+    id: ApiTokenId,
     name: String,
 }
 
@@ -138,7 +138,7 @@ pub async fn destroy(me: Actor, user: User) -> laravel::Result<Redirect> {
             User::query().filter(User::id.eq(user.id)).delete().await?;
             audit::record(
                 Some(&me),
-                Entry::new(AuditAction::MemberRemoved).on(user.id as i64, &user.email),
+                Entry::new(AuditAction::MemberRemoved).on(user.id, &user.email),
             )
             .await?;
         }

@@ -2,7 +2,7 @@ use laravel::axum::extract::RawQuery;
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
-use super::webhooks::whole_number;
+use super::webhooks::webhook_id;
 use crate::actions::actor::Actor;
 use crate::actions::resends::{self, BulkResend};
 use crate::actions::search::FilterInput;
@@ -18,15 +18,15 @@ pub async fn store(me: Actor, RawQuery(raw): RawQuery) -> laravel::Result<(Statu
         Some("true" | "1") => true,
         Some(_) => invalid!(dry_run => "Use true or false."),
     };
-    let destination = strict(&raw, "destination", "Use a destination's id, or leave destination out.")?;
+    let destination = strict(&raw, "destination", "Use a destination's ID, or leave destination out.")?;
     let before = strict(
         &raw,
         "before",
         "Use a capped resend's next_before, or leave before out.",
     )?;
-    let before = whole_number(before.as_deref(), "before", 1)?;
+    let before = webhook_id(before.as_deref(), "before")?;
     let filters = FilterInput {
-        source: strict(&raw, "source", "Use a source's name or id, or leave source out.")?,
+        source: strict(&raw, "source", "Use a source's name or ID, or leave source out.")?,
         destination,
         status: strict(&raw, "status", "Use a status, like failed, or leave status out.")?,
         q: strict(&raw, "q", "Use some text to search for, or leave q out.")?,

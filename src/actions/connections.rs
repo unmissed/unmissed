@@ -11,15 +11,13 @@ use crate::actions::actor::{self, Actor};
 use crate::actions::audit::{self, Entry};
 use crate::actions::destinations::{connection, locked};
 use crate::actions::filters;
-use crate::models::{AuditAction, Connection, Destination, FilterOn, Source, TeamPolicy};
+use crate::models::{AuditAction, Connection, Destination, DestinationId, FilterOn, Source, TeamPolicy};
 
 #[laravel::input]
 pub struct ConnectionInput {
-    #[validate(
-        required.message("Choose a destination."),
-        exists(Destination::id).message("That destination was removed. Choose another.")
-    )]
-    pub destination_id: i64,
+    /// Checked by [`connect`], which says which kind of ID it got when it isn't a destination's.
+    #[validate(required.message("Choose a destination."))]
+    pub destination_id: String,
     #[validate(invalid = "Choose the body or a header.")]
     pub filter_on: Option<FilterOn>,
     #[validate(
@@ -137,20 +135,25 @@ pub async fn connect(actor: &Actor, source: &Source, input: ConnectionInput) -> 
     input.validate().await?;
     let filter = Filter::new(input.filter_on, input.filter_field, input.filter_values)?;
 
+    let destination_id = match input.destination_id.parse::<DestinationId>() {
+        Ok(id) => id,
+        Err(error) => invalid!(destination_id => error.to_string()),
+    };
+
     db::transaction(async |_| {
         // Holds off a destination delete meanwhile, and queues a second connect of the same pair
         // behind this one, so it finds this connection rather than failing on the unique index.
-        let exists = db::query!("SELECT id FROM destinations WHERE id = {input.destination_id} FOR NO KEY UPDATE")
-            .scalar::<i64>()
+        let exists = db::query!("SELECT id FROM destinations WHERE id = {destination_id} FOR NO KEY UPDATE")
+            .scalar::<DestinationId>()
             .await?
             .is_some();
-        let Some(destination) = Destination::find(input.destination_id).await?.filter(|_| exists) else {
+        let Some(destination) = Destination::find(destination_id).await?.filter(|_| exists) else {
             invalid!(destination_id => "That destination was removed. Choose another.");
         };
 
         let connected = Connection::query()
             .filter(Connection::source_id.eq(source.id))
-            .filter(Connection::destination_id.eq(input.destination_id))
+            .filter(Connection::destination_id.eq(destination_id))
             .exists()
             .await?;
         if connected {
@@ -159,7 +162,7 @@ pub async fn connect(actor: &Actor, source: &Source, input: ConnectionInput) -> 
 
         let connection = create!(Connection {
             source_id: source.id,
-            destination_id: input.destination_id,
+            destination_id: destination_id,
             filter_on: filter.on,
             filter_field: filter.field.clone(),
             filter_values: filter.values.clone(),
