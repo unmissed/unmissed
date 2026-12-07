@@ -18,7 +18,7 @@ export default function Error({ error }: Props) {
             <Head title={`${error.status} · Unmissed`} />
             <img src={mark} alt="" className="h-16 w-auto" />
             <p className="mt-6 font-mono text-sm text-ink-subtle">{error.status}</p>
-            <h1 className="mt-1 text-xl font-bold text-ink">{error.message}</h1>
+            <h1 className="mt-1 text-title text-ink">{error.message}</h1>
             <Link href={signedIn ? '/sources' : '/login'} className={cn(buttonClass('secondary'), 'mt-6')}>
                 {signedIn ? 'Back to your sources' : 'Go to sign in'}
             </Link>

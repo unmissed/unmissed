@@ -19,6 +19,31 @@ export function dateTime(iso: string): string {
     });
 }
 
+/** The time of day alone, like "12:32 AM", for a list already grouped by day. */
+export function clock(iso: string): string {
+    return new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+}
+
+function startOfDay(date: Date) {
+    return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
+
+/** "Today", "Yesterday", or the date, like "Monday, December 7", with the year only when it isn't this one. */
+export function dayName(iso: string, now: Date = new Date()): string {
+    const date = new Date(iso);
+    const days = Math.round((startOfDay(now) - startOfDay(date)) / 86_400_000);
+
+    if (days === 0) return 'Today';
+    if (days === 1) return 'Yesterday';
+
+    return date.toLocaleDateString(undefined, {
+        weekday: 'long',
+        month: 'long',
+        day: 'numeric',
+        year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric',
+    });
+}
+
 /** "Stripe, GitHub and Polar", the way the server writes lists in alerts. */
 export function listOf(names: string[]): string {
     if (names.length < 2) return names.join('');

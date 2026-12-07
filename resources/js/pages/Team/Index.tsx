@@ -1,8 +1,9 @@
 import { Form, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import ConfirmDialog from '@/components/ConfirmDialog';
-import { Button, Card, Chip, CopyField, FieldError, PageHeader, Section } from '@/components/ui';
-import { timeAgo } from '@/lib/format';
+import { cn } from 'cn';
+import { Button, buttonClass, Card, Chip, CopyField, FieldError, PageHeader, Section } from '@/components/ui';
+import { dateTime, timeAgo } from '@/lib/format';
 import type { Role } from '@/types';
 
 interface Member {
@@ -35,6 +36,20 @@ function RoleOptions() {
             {roles[role].label}
         </option>
     ));
+}
+
+function Avatar({ email, pending = false }: { email: string; pending?: boolean }) {
+    return (
+        <span
+            aria-hidden
+            className={cn(
+                'grid size-8 shrink-0 place-items-center rounded-full text-sm font-semibold uppercase',
+                pending ? 'border border-dashed border-ink/30 text-ink-subtle' : 'bg-ink text-paper',
+            )}
+        >
+            {email.charAt(0)}
+        </span>
+    );
 }
 
 function RoleBadge({ role }: { role: Role }) {
@@ -73,29 +88,46 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                         .map((role) => role.description)
                         .join(' ')}
                 >
-                    <Card className="px-6 py-2">
+                    <Card>
                         <ul className="divide-y divide-ink/8">
                             {users.map((member) => (
-                                <li key={member.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-4">
-                                    <span className="min-w-0 flex-1 basis-56 text-sm font-medium wrap-anywhere text-ink">
-                                        {member.email}
-                                        {member.you && <span className="font-normal text-ink-subtle"> (you)</span>}
+                                <li
+                                    key={member.id}
+                                    className="flex flex-wrap items-center gap-x-3 gap-y-3 px-4 py-3.5 sm:px-5"
+                                >
+                                    <Avatar email={member.email} />
+                                    <span className="min-w-0 flex-1 basis-48">
+                                        <span className="block text-sm font-medium wrap-anywhere text-ink">
+                                            {member.email}
+                                            {member.you && <span className="font-normal text-ink-subtle"> (you)</span>}
+                                        </span>
+                                        <span
+                                            className="block text-[13px] text-ink-subtle"
+                                            title={dateTime(member.created_at)}
+                                        >
+                                            Joined {timeAgo(member.created_at)}
+                                        </span>
                                     </span>
                                     {admin && !member.you ? (
-                                        <>
+                                        <span className="flex flex-wrap items-center gap-1.5 max-sm:w-full max-sm:pl-11">
                                             <select
                                                 value={member.role}
                                                 onChange={(event) => changeRole(member, event.target.value as Role)}
                                                 aria-label={`Role for ${member.email}`}
-                                                className={selectClass}
+                                                className={cn(selectClass, 'min-h-8 py-1 text-[13px]')}
                                             >
                                                 <RoleOptions />
                                             </select>
-                                            <Button variant="secondary" onClick={() => resetPassword(member)}>
+                                            <button
+                                                type="button"
+                                                onClick={() => resetPassword(member)}
+                                                className={buttonClass('secondary', 'sm')}
+                                            >
                                                 Reset password
-                                            </Button>
+                                            </button>
                                             <ConfirmDialog
                                                 destructive
+                                                size="sm"
                                                 title={`Remove ${member.email}?`}
                                                 description="They won't be able to sign in."
                                                 action="Remove member"
@@ -108,7 +140,7 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                                             >
                                                 Remove
                                             </ConfirmDialog>
-                                        </>
+                                        </span>
                                     ) : (
                                         <RoleBadge role={member.role} />
                                     )}
@@ -117,28 +149,42 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                             {invites.map((invite) => (
                                 <li
                                     key={`invite-${invite.id}`}
-                                    className="flex flex-wrap items-center gap-x-3 gap-y-2 py-4"
+                                    className="flex flex-wrap items-center gap-x-3 gap-y-3 px-4 py-3.5 sm:px-5"
                                 >
-                                    <span className="min-w-0 flex-1 basis-56 text-sm wrap-anywhere text-ink-muted">
-                                        {invite.email}
-                                        <span className="block text-xs text-ink-subtle">
-                                            invited by {invite.emailed ? 'email' : 'link'}, link expires{' '}
-                                            {timeAgo(invite.expires_at)}
+                                    <Avatar email={invite.email} pending />
+                                    <span className="min-w-0 flex-1 basis-48">
+                                        <span className="block text-sm wrap-anywhere text-ink-muted">
+                                            {invite.email}
+                                        </span>
+                                        <span className="block text-[13px] text-ink-subtle">
+                                            Invited by {invite.emailed ? 'email' : 'link'}. The link expires{' '}
+                                            {timeAgo(invite.expires_at)}.
                                         </span>
                                     </span>
-                                    <RoleBadge role={invite.role} />
-                                    {admin && (
-                                        <Button variant="secondary" onClick={() => cancel(invite)}>
-                                            Cancel invite
-                                        </Button>
-                                    )}
+                                    <span className="flex items-center gap-1.5 max-sm:w-full max-sm:pl-11">
+                                        <RoleBadge role={invite.role} />
+                                        {admin && (
+                                            <button
+                                                type="button"
+                                                onClick={() => cancel(invite)}
+                                                className={buttonClass('quiet', 'sm')}
+                                            >
+                                                Cancel invite
+                                            </button>
+                                        )}
+                                    </span>
                                 </li>
                             ))}
                         </ul>
                     </Card>
+                    {!admin && (
+                        <p className="mt-3 text-[13px] text-ink-subtle">
+                            Only admins can invite people or change roles. Ask an admin on your team.
+                        </p>
+                    )}
 
                     {typeof reset_link === 'string' && (
-                        <div className="mt-4 animate-rise rounded-xl bg-white p-4 ring-1 ring-kingfisher/40">
+                        <div className="mt-4 animate-rise rounded-panel bg-sheet p-4 ring-1 ring-kingfisher/40">
                             <div className="text-sm font-semibold break-words text-ink">
                                 Send {typeof reset_email === 'string' ? reset_email : 'them'} this link
                             </div>
@@ -160,7 +206,7 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                     >
                         <Card className="p-6">
                             {typeof invite_link === 'string' && (
-                                <div className="mb-5 animate-rise rounded-lg bg-kingfisher/8 p-4 ring-1 ring-kingfisher/30">
+                                <div className="mb-5 animate-rise rounded-control bg-kingfisher/8 p-4 ring-1 ring-kingfisher/30">
                                     <div className="text-sm font-semibold text-ink">Send them this link</div>
                                     <p className="mt-1 text-[13px] leading-5 text-ink-subtle">
                                         It works once, for 7 days. It's only shown now, so copy it before you leave.

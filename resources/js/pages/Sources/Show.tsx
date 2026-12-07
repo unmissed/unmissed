@@ -543,7 +543,7 @@ export default function Show({
                     >
                         {events.length === 0 && filtered ? (
                             <Card className="mt-4 px-6 py-12 text-center">
-                                <h3 className="font-bold wrap-anywhere text-ink">
+                                <h3 className="font-semibold wrap-anywhere text-ink">
                                     {filters.q ? `Nothing matches “${filters.q}”` : 'No webhooks match'}
                                 </h3>
                                 <p className="mx-auto mt-2 max-w-md text-sm text-pretty text-ink-muted">

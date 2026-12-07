@@ -43,7 +43,7 @@ Follow these on every dashboard page. They're how Unmissed should look, read and
 
 ### Look
 
-- **Colour tokens only**, from `resources/css/app.css`, never raw hex. Ink is for dark surfaces and text on light ones; Paper is the page; Sheet is a panel on the page. Kingfisher is for links, focus rings and the current nav item. Amber is the one primary button on a screen and the dot that means "a webhook is arriving", nothing else, so it keeps its meaning. Red is for failures and destructive actions.
+- **Colour tokens only**, from `resources/css/app.css`, never raw hex. Ink is for dark surfaces and text on light ones; Paper is the page; Sheet is a panel on the page. Kingfisher is for links, focus rings and the current nav item. Amber is the one primary button on a screen and the dot that means "a webhook is arriving", nothing else, so it keeps its meaning. Red is for failures and destructive actions. Inside an Ink panel (`on-ink`), chips switch to their Ink tones so they stay readable.
 - **Type**: Figtree for the interface, JetBrains Mono for URLs, IDs, headers and code. Page titles use `text-title`. Sentence case everywhere; no all-caps labels.
 - **Shape**: panels are `rounded-panel` and flat (a hairline ring, no shadow); controls are `rounded-control`; buttons are pills from `buttonClass`/`Button`. Only floating layers (menus, dialogs, toasts) cast a shadow.
 
@@ -51,11 +51,13 @@ Follow these on every dashboard page. They're how Unmissed should look, read and
 
 - Pages render inside `AppLayout`: an Ink sidebar from `lg` up (the flow first, Sources and Destinations, then the tools), an Ink top bar with a menu sheet below it. Content is at most `max-w-5xl`.
 - Every page opens with `PageHeader`: the way back up as the eyebrow, a title of a few words, at most one short line under it, actions on the right.
-- A source's pages share `SourceHeader`: the receiving URL on Ink beside "Sends to", then the Webhooks, Destinations and Settings tabs.
+- A source's pages share `SourceHeader`: the receiving URL on Ink beside "Sends to", then the Webhooks, Destinations and Settings tabs. The header is identical on every tab, with no per-tab hints or buttons in it, so switching tabs never moves it. Pages always reserve room for the scrollbar for the same reason.
 - **One primary action per screen.** Everything else is `secondary` or `quiet`. Destructive actions go through `ConfirmDialog`.
 - Creating something and editing it use the same form component in the same layout (`SourceForm` for both New source and Settings).
 - Put the next step where the person already is. A new source lands on a setup guide: give the sender the receiving URL, choose where webhooks go (inline), send a test.
 - Adding a destination is one form with one button (`AddDestination`): type a new URL or pick an existing destination, and picking one connects it. Wherever destinations are listed, show "Add another destination" so people learn a source can send to several.
+- Lists put trouble first: a destination that's down sorts to the top, with a red edge and a "Down · N held" chip.
+- Offers that aren't urgent stay quiet: one line of text with a link button, never a banner. Webhooks that arrived before a source had a destination are offered this way ("Send them now").
 - Optional settings fold away behind a named toggle (`Option`, or `<details>` for fields that must still submit). Closing an option drops its setting.
 
 ### States and feedback
@@ -79,7 +81,7 @@ Follow these on every dashboard page. They're how Unmissed should look, read and
 
 ### Phone
 
-- Every page works at 390px wide with no sideways scrolling: rows stack, long URLs wrap or truncate with a `title`, tables become lists.
+- Every page works at 390px wide with no sideways scrolling: rows stack, long URLs wrap or truncate with a `title`, tables become lists. A URL that wraps uses `BreakableUrl`, so it breaks after a slash, not mid-word. Side columns (like the audit log's time) move above the row.
 
 ### Words
 

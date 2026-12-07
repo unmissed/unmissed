@@ -2,7 +2,7 @@ import { Form, Link, router } from '@inertiajs/react';
 import { CaretRightIcon } from '@phosphor-icons/react/dist/ssr/CaretRight';
 import { useState } from 'react';
 import ConfirmDialog from '@/components/ConfirmDialog';
-import { Button, Card, Chip, Dot, FieldError, PageHeader, Section } from '@/components/ui';
+import { Button, buttonClass, Card, Chip, Dot, FieldError, PageHeader, Section } from '@/components/ui';
 import { dateTime, listOf, timeAgo } from '@/lib/format';
 import type { Alert, AlertKind, Outage } from '@/types';
 
@@ -33,7 +33,7 @@ export default function Index({ alerts, outages, email_ready }: Props) {
                 </Section>
 
                 <Section title="Where alerts go" description="One alert when an app goes down, one when it recovers.">
-                    <Card className="p-6">
+                    <Card className="p-5 sm:p-6">
                         {alerts.length > 0 && (
                             <ul className="-mt-2 mb-5 divide-y divide-ink/8 border-b border-ink/10 pb-1">
                                 {alerts.map((alert) => (
@@ -49,8 +49,9 @@ export default function Index({ alerts, outages, email_ready }: Props) {
                                                 {alert.target}
                                             </span>
                                         </span>
-                                        <Button
-                                            variant="secondary"
+                                        <button
+                                            type="button"
+                                            className={buttonClass('secondary', 'sm')}
                                             onClick={() =>
                                                 router.post(`/alerts/${alert.id}/pings`, undefined, {
                                                     preserveScroll: true,
@@ -58,9 +59,10 @@ export default function Index({ alerts, outages, email_ready }: Props) {
                                             }
                                         >
                                             Send test
-                                        </Button>
+                                        </button>
                                         <ConfirmDialog
                                             destructive
+                                            size="sm"
                                             title="Stop these alerts?"
                                             description={`Alerts stop going to ${alert.target}.`}
                                             action="Stop alerts"
@@ -114,13 +116,20 @@ export default function Index({ alerts, outages, email_ready }: Props) {
                                     {errors.target && (
                                         <FieldError id={'alert-target-error'}>{errors.target}</FieldError>
                                     )}
-                                    <p className="mt-2 text-[13px] leading-5 text-ink-subtle">
-                                        {kind === 'email'
-                                            ? email_ready
+                                    {kind === 'email' && !email_ready ? (
+                                        <p className="mt-3 rounded-control bg-amber/12 px-3 py-2 text-[13px] leading-5 text-amber-ink ring-1 ring-amber/30">
+                                            This server can't send email yet, so alert emails only go to its log. Set{' '}
+                                            <code className="font-mono">MAIL_MAILER=resend</code> and{' '}
+                                            <code className="font-mono">RESEND_API_KEY</code> on the server to send
+                                            them.
+                                        </p>
+                                    ) : (
+                                        <p className="mt-2 text-[13px] leading-5 text-ink-subtle">
+                                            {kind === 'email'
                                                 ? 'Sent from this server.'
-                                                : 'Email needs a mail provider: set MAIL_MAILER=resend and RESEND_API_KEY on your server. Until then, emails are only written to the log.'
-                                            : 'Paste a Slack or Discord incoming webhook URL, or any URL that accepts JSON.'}
-                                    </p>
+                                                : 'Paste a Slack or Discord incoming webhook URL, or any URL that accepts JSON.'}
+                                        </p>
+                                    )}
                                 </>
                             )}
                         </Form>
@@ -209,5 +218,5 @@ function outageLine({ since, waiting }: Outage): string {
     // One webhook can be waiting at two endpoints on the same host, so these are deliveries.
     const deliveries = waiting === 1 ? '1 delivery' : `${waiting.toLocaleString()} deliveries`;
 
-    return `Went down ${timeAgo(since)} · ${deliveries} waiting`;
+    return `Went down ${timeAgo(since)} · ${deliveries} held`;
 }

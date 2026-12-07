@@ -118,7 +118,7 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                 )}
             </PageHeader>
 
-            <dl className="mt-6 grid grid-cols-2 gap-px overflow-hidden rounded-xl bg-ink/10 shadow-[0_1px_2px_rgb(14_20_40/0.05)] ring-1 ring-ink/10 md:grid-cols-4">
+            <dl className="mt-6 grid grid-cols-2 gap-px overflow-hidden rounded-panel bg-ink/10 ring-1 ring-ink/10 md:grid-cols-4">
                 <Stat label="Received" value={timeAgo(webhook.created_at)} title={dateTime(webhook.created_at)} />
                 <Stat label="Method" value={webhook.method} mono />
                 <Stat label="Size" value={bytes(webhook.size)} />
@@ -127,7 +127,7 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
 
             <div className="mt-8 grid gap-8 lg:grid-cols-5">
                 <section className="min-w-0 lg:sticky lg:top-24 lg:col-span-2 lg:max-h-[calc(100dvh-7rem)] lg:self-start lg:overflow-y-auto lg:p-1 lg:-m-1">
-                    <h2 className="text-lg font-bold text-ink">Deliveries</h2>
+                    <h2 className="text-lg font-semibold text-ink">Deliveries</h2>
                     <div className="mt-3 space-y-4">
                         {webhook.rejection && (
                             <Card className="px-4 py-3 text-sm ring-red-600/25">
@@ -258,8 +258,8 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                     </div>
                 </section>
                 <section className="min-w-0 lg:col-span-3">
-                    <h2 className="text-lg font-bold text-ink">Body</h2>
-                    <div className="mt-3 overflow-hidden rounded-xl bg-white ring-1 ring-ink/10 has-[pre]:ring-0">
+                    <h2 className="text-lg font-semibold text-ink">Body</h2>
+                    <div className="mt-3 overflow-hidden rounded-panel bg-sheet ring-1 ring-ink/10 has-[pre]:ring-0">
                         {body === null ? (
                             <p className="px-5 py-4 text-sm text-ink-muted">
                                 Binary body ({bytes(webhook.size)}). It is forwarded byte for byte.
@@ -278,7 +278,7 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                         )}
                     </div>
 
-                    <h2 className="mt-8 text-lg font-bold text-ink">Headers</h2>
+                    <h2 className="mt-8 text-lg font-semibold text-ink">Headers</h2>
                     <Card className="mt-3 overflow-hidden">
                         <table className="w-full text-left font-mono text-xs">
                             <tbody className="divide-y divide-ink/8">
@@ -307,7 +307,7 @@ Show.layout = ({ webhook }: Props) => ({
 
 function Stat({ label, value, title, mono }: { label: string; value: string; title?: string; mono?: boolean }) {
     return (
-        <div className="min-w-0 bg-white px-4 py-3">
+        <div className="min-w-0 bg-sheet px-4 py-3">
             <dt className={labelClass}>{label}</dt>
             <dd
                 className={cn('mt-1 truncate text-sm text-ink tabular-nums', mono ? 'font-mono' : 'font-semibold')}
@@ -379,13 +379,13 @@ function Attempt({ attempt }: { attempt: DeliveryAttempt }) {
                         {attempt.url}
                     </div>
                     {attempt.error && (
-                        <div className="rounded-md bg-red-600/8 px-3 py-2 font-mono break-words text-red-800">
+                        <div className="rounded-control bg-red-600/8 px-3 py-2 font-mono break-words text-red-800">
                             {attempt.error}
                         </div>
                     )}
                     <LocalhostAttemptHint attempt={attempt} />
                     {attempt.response_body && (
-                        <pre className="max-h-48 overflow-auto rounded-md bg-paper px-3 py-2 font-mono whitespace-pre-wrap text-ink-muted">
+                        <pre className="max-h-48 overflow-auto rounded-control bg-paper px-3 py-2 font-mono whitespace-pre-wrap text-ink-muted">
                             {attempt.response_body}
                         </pre>
                     )}

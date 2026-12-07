@@ -85,6 +85,12 @@
         scrollbar-gutter: stable;
     }
 
+    /* A page that's Ink edge to edge paints the scrollbar's room Ink too. */
+    html:has(.ink-page),
+    html:has(.ink-page) body {
+        background: var(--color-ink);
+    }
+
     body {
         background: var(--color-paper);
         color: var(--color-ink);

@@ -2,7 +2,15 @@ import { CheckIcon } from '@phosphor-icons/react/dist/ssr/Check';
 import { CopyIcon } from '@phosphor-icons/react/dist/ssr/Copy';
 import { WarningCircleIcon } from '@phosphor-icons/react/dist/ssr/WarningCircle';
 import { cn } from 'cn';
-import { useId, useRef, useState, type ButtonHTMLAttributes, type ComponentProps, type ReactNode } from 'react';
+import {
+    Fragment,
+    useId,
+    useRef,
+    useState,
+    type ButtonHTMLAttributes,
+    type ComponentProps,
+    type ReactNode,
+} from 'react';
 import type { DeliveryStatus } from '@/types';
 
 // One amber button per screen: it's the thing to do next. Everything else is secondary or quiet.
@@ -95,12 +103,37 @@ export function Field({
     );
 }
 
+// Each tone has an Ink version too, for a chip on a dark panel.
 const tones = {
-    neutral: { chip: 'bg-ink/7 text-ink-muted', dot: 'bg-ink/40' },
-    amber: { chip: 'bg-amber/15 text-amber-ink', dot: 'bg-amber' },
-    good: { chip: 'bg-kingfisher/12 text-kingfisher-deep', dot: 'bg-kingfisher' },
-    red: { chip: 'bg-red-600/10 text-red-700', dot: 'bg-red-600' },
+    neutral: { chip: 'bg-ink/7 text-ink-muted in-[.on-ink]:bg-paper/12 in-[.on-ink]:text-paper/80', dot: 'bg-ink/40' },
+    amber: { chip: 'bg-amber/15 text-amber-ink in-[.on-ink]:bg-amber/20 in-[.on-ink]:text-amber', dot: 'bg-amber' },
+    good: {
+        chip: 'bg-kingfisher/12 text-kingfisher-deep in-[.on-ink]:bg-kingfisher/20 in-[.on-ink]:text-kingfisher',
+        dot: 'bg-kingfisher',
+    },
+    red: { chip: 'bg-red-600/10 text-red-700 in-[.on-ink]:bg-red-500/25 in-[.on-ink]:text-red-200', dot: 'bg-red-600' },
 };
+
+/** A URL that wraps after its slashes rather than mid-word. */
+export function BreakableUrl({ url }: { url: string }) {
+    let at = 0;
+    const parts = url.split(/(?<=\/)/).map((text) => {
+        const part = { text, at };
+        at += text.length;
+        return part;
+    });
+
+    return (
+        <>
+            {parts.map((part, index) => (
+                <Fragment key={part.at}>
+                    {part.text}
+                    {index < parts.length - 1 && <wbr />}
+                </Fragment>
+            ))}
+        </>
+    );
+}
 
 export type Tone = keyof typeof tones;
 
