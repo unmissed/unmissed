@@ -41,6 +41,7 @@ pub fn routes(route: &mut Router) {
         resource!(sources::connections::{store});
         resource!(destinations::{index, show, destroy});
         resource!(sources::replays::{store});
+        resource!(sources::backlog::{store});
         resource!(alerts::{index, store, destroy});
         route.get("/team", team::index);
         route.get("/audit-log", audit_log::index);

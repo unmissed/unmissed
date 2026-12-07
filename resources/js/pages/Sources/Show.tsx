@@ -6,7 +6,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import AddDestination from '@/components/AddDestination';
 import CodeBlock from '@/components/CodeBlock';
 import ConfirmDialog from '@/components/ConfirmDialog';
-import SourceHeader, { ReceivingUrl } from '@/components/SourceHeader';
+import SourceHeader, { Backlog } from '@/components/SourceHeader';
 import { retentionLabel, senderName } from '@/components/SourceForm';
 import { buttonClass, Card, Chip, labelClass, linkClass, StatusBadge } from '@/components/ui';
 import { bytes, count, dateTime, timeAgo } from '@/lib/format';
@@ -24,6 +24,7 @@ interface Props {
     filters: EventFilters;
     signatures_unchecked: boolean;
     matching?: number | null;
+    backlog: number;
 }
 
 function UncheckedBanner({ source, admin }: { source: Source; admin: boolean }) {
@@ -106,8 +107,11 @@ function SetupGuide({
     return (
         <ol aria-label={`Set up ${source.name}`} className="mt-8">
             <Step number={1} title={`Give ${source.name} the receiving URL`}>
-                <p>Paste it where {source.name} asks for a webhook endpoint.</p>
-                <ReceivingUrl source={source} url={receivingUrl} hint={false} className="mt-4" />
+                <p>
+                    {receivingUrl
+                        ? `Copy it from above and paste it where ${source.name} asks for a webhook endpoint.`
+                        : `An admin pastes it where ${source.name} asks for a webhook endpoint.`}
+                </p>
             </Step>
             <Step
                 number={2}
@@ -115,27 +119,14 @@ function SetupGuide({
                 title={connected ? `Sends to ${count(destinations.length, 'destination')}` : 'Choose where webhooks go'}
             >
                 {connected ? (
-                    <>
-                        <ul className="mt-3 space-y-1.5">
-                            {destinations.map((destination) => (
-                                <li
-                                    key={destination.id}
-                                    className="truncate rounded-control bg-sheet px-3 py-2 font-mono text-[13px] text-ink ring-1 ring-ink/10"
-                                    title={destination.url}
-                                >
-                                    {destination.url}
-                                </li>
-                            ))}
-                        </ul>
+                    <p>
+                        Each one gets every webhook its filter lets through.{' '}
                         {admin && (
-                            <Link
-                                href={`/sources/${source.id}/destinations`}
-                                className={cn(buttonClass('secondary', 'sm'), 'mt-3')}
-                            >
+                            <Link href={`/sources/${source.id}/destinations`} className={linkClass}>
                                 Add another destination
                             </Link>
                         )}
-                    </>
+                    </p>
                 ) : admin ? (
                     <>
                         <p>Your app, or any URL that should get these webhooks. You can add more than one.</p>
@@ -224,7 +215,7 @@ const statusLabels = {
     delivered: 'Delivered',
     rejected: 'Rejected',
     duplicate: 'Duplicate',
-    skipped: 'Filtered out',
+    skipped: 'Not sent',
 };
 
 const sinceLabels = { '1h': 'Last hour', '24h': 'Last 24 hours', '7d': 'Last 7 days', '30d': 'Last 30 days' };
@@ -345,7 +336,7 @@ function FilterBar({
                 <option value="delivered">Delivered</option>
                 <option value="rejected">Rejected</option>
                 <option value="duplicate">Duplicate</option>
-                <option value="skipped">Filtered out</option>
+                <option value="skipped">Not sent</option>
             </select>
             <select
                 value={filters.since ?? ''}
@@ -386,7 +377,7 @@ function EventStatus({ event }: { event: EventRow }) {
 
     return (
         <Chip tone="neutral" dot={false}>
-            Filtered out
+            Not sent
         </Chip>
     );
 }
@@ -412,7 +403,7 @@ function Attempts({ event, brief = false }: { event: EventRow; brief?: boolean }
     return (
         <>
             {event.status === null ? (
-                <span>{event.duplicate_of ? `Duplicate of ${event.duplicate_of}` : 'Not forwarded'}</span>
+                <span>{event.duplicate_of ? `Duplicate of #${event.duplicate_of}` : 'No destination took it'}</span>
             ) : (
                 <span className="text-ink-muted">{attempts(event)}</span>
             )}
@@ -436,6 +427,7 @@ export default function Show({
     filters,
     signatures_unchecked,
     matching,
+    backlog,
 }: Props) {
     // A function, because usePoll keeps plain options from mount and filters change without remounting.
     usePoll(3000, () => ({ only: filtered ? ['events', 'older', 'matching'] : ['events', 'older'] }));
@@ -458,7 +450,6 @@ export default function Show({
                 receivingUrl={receiving_url}
                 destinations={destinations.map((destination) => destination.url)}
                 tab="webhooks"
-                route={!settingUp}
             />
 
             {signatures_unchecked && <UncheckedBanner source={source} admin={admin} />}
@@ -486,6 +477,8 @@ export default function Show({
                             )}
                         </p>
                     )}
+
+                    {!filtered && !paged && <Backlog source={source} waiting={backlog} className="mt-6" />}
 
                     {(filtered || events.length > 0 || paged) && (
                         <FilterBar

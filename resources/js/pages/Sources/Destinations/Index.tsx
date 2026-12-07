@@ -12,7 +12,7 @@ import {
     RateFields,
 } from '@/components/DestinationFields';
 import { LocalhostHint } from '@/components/LocalhostHint';
-import SourceHeader from '@/components/SourceHeader';
+import SourceHeader, { Backlog } from '@/components/SourceHeader';
 import { Button, buttonClass, Card, FieldError } from '@/components/ui';
 import { count, listOf } from '@/lib/format';
 import type { ConnectedDestination, DestinationChoice, Source } from '@/types';
@@ -22,6 +22,7 @@ interface Props {
     receiving_url: string | null;
     destinations: ConnectedDestination[];
     others: DestinationChoice[];
+    backlog: number;
 }
 
 function filterSummary(destination: ConnectedDestination) {
@@ -202,7 +203,7 @@ function Row({ source, destination, admin }: { source: Source; destination: Conn
     );
 }
 
-export default function Index({ source, receiving_url, destinations, others }: Props) {
+export default function Index({ source, receiving_url, destinations, others, backlog }: Props) {
     const admin = usePage().props.auth.user?.role === 'admin';
     const [adding, setAdding] = useState(false);
     const addButton = useRef<HTMLButtonElement>(null);
@@ -230,6 +231,7 @@ export default function Index({ source, receiving_url, destinations, others }: P
                         ? 'New webhooks are kept but not sent anywhere. Resend them once there’s a destination.'
                         : 'Each one gets every webhook its filter lets through, and retries on its own.'}
                 </p>
+                <Backlog source={source} waiting={backlog} className="mt-2" />
 
                 {!none && (
                     <Card className="mt-5">

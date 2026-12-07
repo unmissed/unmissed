@@ -80,6 +80,11 @@
 }
 
 @layer base {
+    /* Room for the scrollbar on every page, so a short page and a long one line up. */
+    html {
+        scrollbar-gutter: stable;
+    }
+
     body {
         background: var(--color-paper);
         color: var(--color-ink);

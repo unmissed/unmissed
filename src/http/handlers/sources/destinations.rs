@@ -4,6 +4,7 @@ use laravel::prelude::*;
 use crate::actions::actor::Actor;
 use crate::actions::connections;
 use crate::actions::destinations::{self, DestinationInput};
+use crate::actions::resends;
 use crate::http::handlers::sources;
 use crate::models::{Destination, Role, Source, TeamPolicy};
 
@@ -19,10 +20,11 @@ pub async fn index(me: Actor, source: Source) -> laravel::Result<Page> {
     } else {
         Vec::new()
     };
+    let backlog = resends::backlog_count(&me, &source).await?;
 
     Ok(inertia::render(
         "Sources/Destinations/Index",
-        props! { source, receiving_url, destinations, others },
+        props! { source, receiving_url, destinations, others, backlog },
     ))
 }
 

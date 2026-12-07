@@ -4,11 +4,13 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
+pub mod backlog;
 pub mod connections;
 pub mod destinations;
 pub mod replays;
 
 use crate::actions::actor::Actor;
+use crate::actions::resends;
 pub use crate::actions::search::EventStatus;
 use crate::actions::search::{self, Filters, Moment};
 use crate::actions::sources::{self, SourceInput};
@@ -355,11 +357,12 @@ pub async fn show(me: Actor, source: Source, Query(filters): Query<EventFilters>
     } else {
         Vec::new()
     };
+    let backlog = resends::backlog_count(&me, &source).await?;
 
     Ok(inertia::render(
         "Sources/Show",
         props! {
-            source, receiving_url, destinations, others, events, older, paged, filtered, filters, signatures_unchecked,
+            source, receiving_url, destinations, others, events, older, paged, filtered, filters, signatures_unchecked, backlog,
             matching => inertia::defer(async move || replays::matching(&me, &matching_filters).await),
         },
     ))

@@ -251,3 +251,60 @@ async fn a_capped_bulk_resend_queues_the_oldest_of_the_newest_first(app: Applica
 
     Ok(())
 }
+
+#[laravel::test]
+async fn webhooks_from_before_the_first_destination_can_be_sent_once_there_is_one(
+    app: Application,
+) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let viewer = User::factory().viewer().create().await?;
+    let source = Source::factory().create().await?;
+    receive(&source, "a").await?;
+    receive(&source, "b").await?;
+    let tab = format!("/sources/{}/destinations", source.id);
+
+    // With nowhere to send them, there's nothing to offer yet.
+    app.get(&tab)
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("backlog", 0);
+
+    app.post(&tab)
+        .acting_as(&admin)
+        .form([("url", "https://app.test/webhooks")])
+        .await
+        .assert_redirect();
+    receive(&source, "c").await?;
+
+    app.get(&tab)
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("backlog", 2);
+    app.get(format!("/sources/{}", source.id))
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("backlog", 2);
+    app.get(&tab)
+        .acting_as(&viewer)
+        .await
+        .assert_inertia()
+        .equals("backlog", 0);
+
+    app.post(format!("/sources/{}/backlog", source.id))
+        .acting_as(&admin)
+        .header("referer", &tab)
+        .await
+        .assert_redirect_to(&tab);
+
+    app.assert_database_count("deliveries", 3).await;
+    app.get(&tab)
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("backlog", 0);
+
+    Ok(())
+}
