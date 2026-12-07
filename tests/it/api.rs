@@ -714,7 +714,7 @@ async fn an_id_of_the_wrong_kind_says_which_kind_to_pass(app: Application) -> la
 async fn a_cli_from_before_prefixed_ids_is_told_to_update(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let token = token_for(&user).await?;
-    let update = "Update the Unmissed CLI to use this server: brew upgrade unmissed, or run the install script again.";
+    let update = "Update the Unmissed CLI to use this server: run brew upgrade unmissed, or get the latest release at https://github.com/unmissed/cli/releases.";
 
     for path in ["/api/v1/sources", "/api/sources", "/api/v1/me"] {
         app.get(path)

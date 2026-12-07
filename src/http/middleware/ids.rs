@@ -18,7 +18,7 @@ pub async fn prefixed_ids(request: Request, next: Next) -> laravel::Result<Respo
     if cli && request.header(PREFIXED_IDS_HEADER) != Some("prefixed") {
         return Ok(refuse(
             StatusCode::UPGRADE_REQUIRED,
-            "Update the Unmissed CLI to use this server: brew upgrade unmissed, or run the install script again.",
+            "Update the Unmissed CLI to use this server: run brew upgrade unmissed, or get the latest release at https://github.com/unmissed/cli/releases.",
         ));
     }
 

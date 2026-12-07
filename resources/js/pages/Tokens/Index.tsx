@@ -51,7 +51,7 @@ export default function Index({ tokens, source, server }: Props) {
                         <CodeBlock
                             note="Install script"
                             label="Copy install command"
-                            code="curl -fsSL https://github.com/unmissed/unmissed/releases/latest/download/unmissed-cli-installer.sh | sh"
+                            code="curl -fsSL https://github.com/unmissed/cli/releases/latest/download/unmissed-cli-installer.sh | sh"
                         />
                     </div>
                 </Section>

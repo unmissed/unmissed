@@ -1,6 +1,5 @@
 # Rust
 /target
-/cli/target
 
 # Node and Vite
 /node_modules

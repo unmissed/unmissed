@@ -17,7 +17,7 @@ Unmissed is very early, so code, APIs and plans change fast. A few habits keep y
 
 To set up your machine, follow [Development](README.md#development) in the README.
 
-Maintainers cutting a CLI release: see [RELEASING.md](RELEASING.md).
+The `unmissed` CLI lives in its own repo, [unmissed/cli](https://github.com/unmissed/cli). Report its bugs and send its pull requests there.
 
 ## Other ways to help
 
