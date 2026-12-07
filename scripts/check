@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs every check: scripts/check [--all]
 #
-# The cheap checks run alongside Clippy and the Rust tests. When nothing but docs, plain-text copy
+# The checks run at once, the cheap ones alongside Clippy and the Rust tests. When only docs, copy
 # or images changed since origin/main, the Rust build and tests are skipped; --all runs them anyway.
 # CI runs everything. Prints a line per check and the test counts, and keeps the full output in
 # target/check.log.
@@ -76,7 +76,7 @@ check() {
 }
 
 if $rust; then
-    echo "Running every check: Clippy, then the Rust tests, with the rest alongside..."
+    echo "Running every check at once..."
 else
     echo "Only docs, copy or images changed since origin/main: skipping the Rust build and tests (--all runs them)."
 fi
@@ -84,11 +84,10 @@ fi
 check 1-fmt cargo fmt --check &
 check 2-frontend bun run check &
 check 3-frontend-tests bun run test &
+# Clippy only checks, and the tests build, so they share little; Cargo's lock serializes the rest.
 if $rust; then
-    (
-        check 4-clippy cargo clippy --all-targets -- -D warnings
-        check 5-tests cargo test --no-fail-fast
-    ) &
+    check 4-clippy cargo clippy --all-targets -- -D warnings &
+    check 5-tests cargo test --no-fail-fast &
 fi
 wait
 
