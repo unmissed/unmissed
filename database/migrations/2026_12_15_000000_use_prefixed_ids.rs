@@ -13,6 +13,15 @@ use crate::models::{DestinationId, SourceId, WebhookId};
 //
 // Sessions hold the old numbers, so everyone signs in again.
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    // A version still running, like a worker not yet replaced, waits here, so it can't add a row
+    // the map hasn't seen.
+    let tables = TABLES.map(|(table, _)| table).join(", ");
+    run(
+        tx,
+        &format!("LOCK TABLE {tables}, metric_counts, sessions IN ACCESS EXCLUSIVE MODE"),
+    )
+    .await?;
+
     run(
         tx,
         "CREATE TABLE prefixed_id_map (kind text, old bigint, new uuid NOT NULL, PRIMARY KEY (kind, old))",

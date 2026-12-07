@@ -53,44 +53,36 @@ const REMEMBER_HANDLED: Duration = Duration::from_secs(120);
 const LOCAL_RETRY_WAITS: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)];
 
 pub fn run(api: &Api, wanted: Option<&str>, forward: &str) -> Result<(), String> {
-    let (sources, paths) = sources(api)?;
+    let sources = sources(api)?;
     let source = pick(&sources, wanted)?;
 
-    listen(api, &source, forward, paths)
+    listen(api, &source, forward)
 }
 
-/// Where a server keeps its API: `/api/v1`, or `/api` on servers from before it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Paths {
-    V1,
-    Old,
-}
+const OLDER_SERVER: &str =
+    "Your Unmissed server is older than this CLI. Update the server: https://unmissed.dev/docs/upgrade";
 
-impl Paths {
-    fn stream(self, source: &str) -> String {
-        match self {
-            Self::V1 => format!("/api/v1/sources/{source}/stream"),
-            Self::Old => format!("/api/sources/{source}/stream"),
-        }
-    }
-}
-
-/// The sources' ids and names, from a server of any age.
-pub fn sources(api: &Api) -> Result<(Vec<Source>, Paths), String> {
-    let (list, paths) = match api.send(&Call::get("/api/v1/sources")) {
-        Ok(list) => (list, Paths::V1),
-        Err(failure) if failure.status == Some(404) => (api.send(&Call::get("/api/sources"))?, Paths::Old),
+/// The sources' IDs and names. A server from before prefixed IDs answers with numbers, or has no
+/// `/api/v1` at all.
+pub fn sources(api: &Api) -> Result<Vec<Source>, String> {
+    let list = match api.send(&Call::get("/api/v1/sources")) {
+        Ok(list) => list,
+        Err(failure) if failure.status == Some(404) => return Err(OLDER_SERVER.to_owned()),
         Err(failure) => return Err(failure.message),
     };
+    if list
+        .as_array()
+        .is_some_and(|sources| sources.iter().any(|source| source["id"].is_number()))
+    {
+        return Err(OLDER_SERVER.to_owned());
+    }
 
-    let sources = serde_json::from_value(list).map_err(|_| {
+    serde_json::from_value(list).map_err(|_| {
         format!(
             "{} didn't answer like an Unmissed server. Check the address.",
             api.server
         )
-    })?;
-
-    Ok((sources, paths))
+    })
 }
 
 pub fn pick(sources: &[Source], wanted: Option<&str>) -> Result<Source, String> {
@@ -130,7 +122,7 @@ pub fn pick(sources: &[Source], wanted: Option<&str>) -> Result<Source, String> 
         })
 }
 
-fn listen(api: &Api, source: &Source, forward: &str, paths: Paths) -> Result<(), String> {
+fn listen(api: &Api, source: &Source, forward: &str) -> Result<(), String> {
     let stream_agent = http::stream_agent();
     let forward_agent = http::forwarding_agent();
     // Without tz data, or with a bad TZDIR, times fall back to UTC rather than stopping the CLI.
@@ -141,7 +133,7 @@ fn listen(api: &Api, source: &Source, forward: &str, paths: Paths) -> Result<(),
     let mut wait = Duration::from_secs(1);
 
     loop {
-        let call = Call::get(paths.stream(&source.id))
+        let call = Call::get(format!("/api/v1/sources/{}/stream", source.id))
             .query("after", after.as_deref())
             .about(format!("source {}", source.name));
         let connected = Instant::now();
@@ -391,25 +383,23 @@ mod tests {
     }
 
     #[test]
-    fn uses_the_old_paths_on_a_server_from_before_v1() {
-        let old = TestServer::start(|request| match request.path.as_str() {
-            "/api/sources" => Reply::json(200, json!([{"id": STRIPE, "name": "Stripe"}])),
+    fn says_to_update_a_server_from_before_prefixed_ids() {
+        let numbered =
+            TestServer::start(|_| Reply::json(200, json!([{"id": 1, "name": "Stripe", "receiving_url": null}])));
+        let before_v1 = TestServer::start(|request| match request.path.as_str() {
+            "/api/sources" => Reply::json(200, json!([{"id": 1, "name": "Stripe"}])),
             _ => Reply::json(404, json!({"message": "Not Found"})),
         });
-        let new =
+        let current =
             TestServer::start(|_| Reply::json(200, json!([{"id": STRIPE, "name": "Stripe", "receiving_url": null}])));
         let api = |server: &TestServer| Api {
             server: server.url.clone(),
             auth: Auth::Token("unm_test".into()),
         };
 
-        let (found, paths) = super::sources(&api(&old)).unwrap();
-        assert_eq!((found[0].id.as_str(), paths), (STRIPE, Paths::Old));
-        assert_eq!(paths.stream(STRIPE), format!("/api/sources/{STRIPE}/stream"));
-
-        let (found, paths) = super::sources(&api(&new)).unwrap();
-        assert_eq!((found[0].name.as_str(), paths), ("Stripe", Paths::V1));
-        assert_eq!(paths.stream(STRIPE), format!("/api/v1/sources/{STRIPE}/stream"));
+        assert_eq!(super::sources(&api(&numbered)).unwrap_err(), OLDER_SERVER);
+        assert_eq!(super::sources(&api(&before_v1)).unwrap_err(), OLDER_SERVER);
+        assert_eq!(super::sources(&api(&current)).unwrap()[0].id, STRIPE);
     }
 
     #[test]
@@ -443,7 +433,7 @@ mod tests {
         };
         let started = Instant::now();
 
-        let error = listen(&api, &source, "http://127.0.0.1:9/webhooks", Paths::V1).unwrap_err();
+        let error = listen(&api, &source, "http://127.0.0.1:9/webhooks").unwrap_err();
 
         assert_eq!(error, "There's no source Stripe. It may have been deleted.");
         let streams = server.requests_to(&format!("/api/v1/sources/{STRIPE}/stream"));
