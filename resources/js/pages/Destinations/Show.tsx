@@ -68,7 +68,7 @@ function EventName({ delivery }: { delivery: DestinationDelivery }) {
 
     return (
         <span className="flex min-w-0 items-baseline gap-1.5 font-mono text-[13px]">
-            <span className="min-w-0 truncate font-medium text-ink group-hover:text-kingfisher-deep" title={name}>
+            <span className="min-w-0 truncate font-medium text-fg group-hover:text-accent" title={name}>
                 {name}
             </span>
         </span>
@@ -102,11 +102,11 @@ export default function Show({ destination, deliveries, older, paged }: Props) {
             <div className="relative mt-6 grid gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)] md:gap-3">
                 <section
                     aria-label="Gets webhooks from"
-                    className="flex min-w-0 flex-col rounded-panel bg-sheet p-4 ring-1 ring-ink/10 sm:p-5"
+                    className="flex min-w-0 flex-col rounded-panel bg-surface p-4 ring-1 ring-line sm:p-5"
                 >
-                    <h2 className="text-[13px] font-semibold text-ink-muted">Gets webhooks from</h2>
+                    <h2 className="text-[13px] font-semibold text-fg-muted">Gets webhooks from</h2>
                     {sources.length === 0 ? (
-                        <p className="mt-2.5 text-sm text-ink-muted">
+                        <p className="mt-2.5 text-sm text-fg-muted">
                             No source sends here. Connect it from a source to use it again.
                         </p>
                     ) : (
@@ -117,7 +117,7 @@ export default function Show({ destination, deliveries, older, paged }: Props) {
                                         {source.name}
                                     </Link>
                                     {source.waiting > 0 && (
-                                        <span className="shrink-0 text-[13px] text-ink-subtle tabular-nums">
+                                        <span className="shrink-0 text-[13px] text-fg-subtle tabular-nums">
                                             {source.waiting.toLocaleString()}{' '}
                                             {destination.down_since ? 'held' : 'sending'}
                                         </span>
@@ -129,11 +129,14 @@ export default function Show({ destination, deliveries, older, paged }: Props) {
                 </section>
                 <span
                     aria-hidden
-                    className="absolute top-1/2 left-1/2 z-10 hidden size-7 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-paper text-ink ring-1 ring-ink/15 md:left-[calc(37%+0.1rem)] md:grid"
+                    className="absolute top-1/2 left-1/2 z-10 hidden size-7 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-canvas text-fg ring-1 ring-line-strong md:left-[calc(37%+0.1rem)] md:grid"
                 >
                     <ArrowRightIcon weight="bold" className="size-3.5" />
                 </span>
-                <section aria-label="Address" className="on-ink rounded-panel bg-ink p-4 text-paper sm:p-5">
+                <section
+                    aria-label="Address"
+                    className="on-ink rounded-panel bg-ink p-4 text-paper ring-1 ring-ink-edge sm:p-5"
+                >
                     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
                         <h2 className="text-[13px] font-semibold text-paper/70">Address</h2>
                         <Status destination={destination} />
@@ -168,7 +171,7 @@ export default function Show({ destination, deliveries, older, paged }: Props) {
 
             {admin &&
                 (sources.length > 0 ? (
-                    <p className="mt-3 text-[13px] text-ink-subtle">
+                    <p className="mt-3 text-[13px] text-fg-subtle">
                         Change its address, rate limit or filter from{' '}
                         <Link href={`/sources/${sources[0].id}/destinations`} className={linkClass}>
                             {sources.length === 1 ? sources[0].name : 'any source sending here'}
@@ -190,29 +193,29 @@ export default function Show({ destination, deliveries, older, paged }: Props) {
                     </div>
                 ))}
 
-            <h2 className="mt-10 text-lg font-semibold text-ink">Deliveries</h2>
+            <h2 className="mt-10 text-lg font-semibold text-fg">Deliveries</h2>
 
             {deliveries.length === 0 ? (
                 <Card className="mt-4 px-6 py-12 text-center">
-                    <h3 className="font-semibold text-ink">{paged ? 'No older deliveries' : 'No deliveries yet'}</h3>
+                    <h3 className="font-semibold text-fg">{paged ? 'No older deliveries' : 'No deliveries yet'}</h3>
                     {!paged && (
-                        <p className="mx-auto mt-2 max-w-md text-sm text-pretty text-ink-muted">
+                        <p className="mx-auto mt-2 max-w-md text-sm text-pretty text-fg-muted">
                             Webhooks from its sources show up here as they're sent.
                         </p>
                     )}
                 </Card>
             ) : (
                 <Card className="mt-4 overflow-hidden">
-                    <ul className="divide-y divide-ink/8 sm:hidden">
+                    <ul className="divide-y divide-line sm:hidden">
                         {deliveries.map((delivery) => (
                             <li key={delivery.id}>
                                 <Link
                                     href={`/webhooks/${delivery.webhook_id}`}
-                                    className="group flex items-start justify-between gap-3 px-4 py-3 -outline-offset-2 active:bg-paper"
+                                    className="group flex items-start justify-between gap-3 px-4 py-3 -outline-offset-2 active:bg-wash"
                                 >
                                     <span className="min-w-0">
                                         <EventName delivery={delivery} />
-                                        <span className="mt-1 block text-[13px] leading-5 text-ink-subtle">
+                                        <span className="mt-1 block text-[13px] leading-5 text-fg-subtle">
                                             {delivery.source_name} ·{' '}
                                             <span title={dateTime(delivery.created_at)}>
                                                 {timeAgo(delivery.created_at)}
@@ -227,7 +230,7 @@ export default function Show({ destination, deliveries, older, paged }: Props) {
                         ))}
                     </ul>
                     <table className="hidden w-full text-sm sm:table">
-                        <thead className={cn(labelClass, 'border-b border-ink/10 bg-paper/50 text-left')}>
+                        <thead className={cn(labelClass, 'border-b border-line bg-wash text-left')}>
                             <tr>
                                 <th className="px-5 py-3 font-semibold">Event</th>
                                 <th className="px-5 py-3 font-semibold">Source</th>
@@ -236,32 +239,32 @@ export default function Show({ destination, deliveries, older, paged }: Props) {
                                 <th className="px-5 py-3 font-semibold">Received</th>
                             </tr>
                         </thead>
-                        <tbody className="divide-y divide-ink/8">
+                        <tbody className="divide-y divide-line">
                             {deliveries.map((delivery) => (
                                 <tr
                                     key={delivery.id}
-                                    className="group relative transition-colors duration-100 hover:bg-paper/70 has-[a:focus-visible]:bg-paper/70"
+                                    className="group relative transition-colors duration-100 hover:bg-wash has-[a:focus-visible]:bg-wash"
                                 >
                                     <td className="max-w-0 px-5 py-3 md:w-2/5">
                                         <Link
                                             href={`/webhooks/${delivery.webhook_id}`}
-                                            className="flex min-w-0 outline-hidden after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-kingfisher-deep focus-visible:after:ring-inset"
+                                            className="flex min-w-0 outline-hidden after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-focus focus-visible:after:ring-inset"
                                             aria-label={`Webhook ${delivery.webhook_id}${delivery.event_type ? `, ${delivery.event_type}` : ''}, from ${delivery.source_name}`}
                                         >
                                             <EventName delivery={delivery} />
                                         </Link>
                                     </td>
-                                    <td className="max-w-40 truncate px-5 py-3 text-ink-muted">
+                                    <td className="max-w-40 truncate px-5 py-3 text-fg-muted">
                                         {delivery.source_name}
                                     </td>
                                     <td className="px-5 py-3">
                                         <StatusBadge status={delivery.status} />
                                     </td>
-                                    <td className="hidden px-5 py-3 whitespace-nowrap text-ink-subtle tabular-nums md:table-cell">
+                                    <td className="hidden px-5 py-3 whitespace-nowrap text-fg-subtle tabular-nums md:table-cell">
                                         {tries(delivery)}
                                     </td>
                                     <td
-                                        className="px-5 py-3 whitespace-nowrap text-ink-muted tabular-nums"
+                                        className="px-5 py-3 whitespace-nowrap text-fg-muted tabular-nums"
                                         title={dateTime(delivery.created_at)}
                                     >
                                         {timeAgo(delivery.created_at)}

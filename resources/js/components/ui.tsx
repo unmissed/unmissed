@@ -12,15 +12,17 @@ import {
     type ReactNode,
 } from 'react';
 import type { DeliveryStatus } from '@/types';
+import markOnDark from '../../images/unmissed-mark-on-dark.svg';
+import markOnLight from '../../images/unmissed-mark-on-light.svg';
 
 // One amber button per screen: it's the thing to do next. Everything else is secondary or quiet.
 const buttonVariants = {
     primary: 'bg-amber text-ink shadow-[inset_0_-2px_0_rgb(14_20_40/0.18)] hover:bg-amber-deep',
-    secondary: 'bg-sheet text-ink ring-1 ring-ink/20 ring-inset hover:bg-white hover:ring-ink/40',
-    quiet: 'text-ink-muted hover:bg-ink/6 hover:text-ink',
+    secondary: 'bg-surface text-fg ring-1 ring-line-strong ring-inset hover:bg-surface-hover hover:ring-fg/40',
+    quiet: 'text-fg-muted hover:bg-fg/6 hover:text-fg',
     onInk: 'bg-paper text-ink hover:bg-white',
-    danger: 'bg-sheet text-red-700 ring-1 ring-red-700/30 ring-inset hover:bg-red-50 hover:ring-red-700/50',
-    destructive: 'bg-red-700 text-white hover:bg-red-800',
+    danger: 'bg-surface text-danger ring-1 ring-danger/30 ring-inset hover:bg-danger/8 hover:ring-danger/50',
+    destructive: 'bg-danger-solid text-white hover:bg-danger-solid-hover',
 };
 
 const buttonSizes = {
@@ -50,15 +52,25 @@ export function Button({
     return <button className={cn(buttonClass(variant, size), className)} {...props} />;
 }
 
-export const linkClass = 'rounded-sm font-semibold text-kingfisher-deep underline-offset-2 hover:underline';
+export const linkClass = 'rounded-sm font-semibold text-accent underline-offset-2 hover:underline';
 
 export const eyebrowLinkClass =
-    'relative inline-block max-w-full truncate rounded-sm align-bottom font-medium hover:text-ink hover:underline underline-offset-2 pointer-coarse:-my-3 pointer-coarse:min-w-11 pointer-coarse:py-3';
+    'relative inline-block max-w-full truncate rounded-sm align-bottom font-medium hover:text-fg hover:underline underline-offset-2 pointer-coarse:-my-3 pointer-coarse:min-w-11 pointer-coarse:py-3';
 
-export const labelClass = 'text-[13px] font-semibold text-ink-muted';
+export const labelClass = 'text-[13px] font-semibold text-fg-muted';
+
+/** The kingfisher, decorative. Its beak is Ink on the light theme and Paper on the dark one, so it never disappears. */
+export function Mascot({ className }: { className?: string }) {
+    return (
+        <>
+            <img src={markOnLight} alt="" className={cn(className, 'dark:hidden')} />
+            <img src={markOnDark} alt="" className={cn(className, 'hidden dark:inline')} />
+        </>
+    );
+}
 
 export function Card({ children, className }: { children: ReactNode; className?: string }) {
-    return <div className={cn('rounded-panel bg-sheet ring-1 ring-ink/10', className)}>{children}</div>;
+    return <div className={cn('rounded-panel bg-surface ring-1 ring-line', className)}>{children}</div>;
 }
 
 export function FieldError({ id, children }: { id?: string; children: ReactNode }) {
@@ -66,7 +78,7 @@ export function FieldError({ id, children }: { id?: string; children: ReactNode 
         <span
             id={id}
             role="alert"
-            className="mt-1.5 flex items-start gap-1.5 text-[13px] leading-5 font-medium text-red-700"
+            className="mt-1.5 flex items-start gap-1.5 text-[13px] leading-5 font-medium text-danger"
         >
             <WarningCircleIcon weight="fill" aria-hidden className="mt-[3px] size-3.5 shrink-0" />
             {children}
@@ -86,7 +98,7 @@ export function Field({
 
     return (
         <label className="block">
-            <span className="text-sm font-semibold text-ink">{label}</span>
+            <span className="text-sm font-semibold text-fg">{label}</span>
             <input
                 aria-invalid={error ? true : undefined}
                 aria-describedby={note}
@@ -94,7 +106,7 @@ export function Field({
                 {...props}
             />
             {hint && !error && (
-                <span id={`${id}-hint`} className="mt-1.5 block text-[13px] leading-5 text-ink-subtle">
+                <span id={`${id}-hint`} className="mt-1.5 block text-[13px] leading-5 text-fg-subtle">
                     {hint}
                 </span>
             )}
@@ -103,15 +115,15 @@ export function Field({
     );
 }
 
-// Each tone has an Ink version too, for a chip on a dark panel.
+// Inside an Ink panel the tokens switch to their dark values, so a chip only needs a stronger fill there.
 const tones = {
-    neutral: { chip: 'bg-ink/7 text-ink-muted in-[.on-ink]:bg-paper/12 in-[.on-ink]:text-paper/80', dot: 'bg-ink/40' },
-    amber: { chip: 'bg-amber/15 text-amber-ink in-[.on-ink]:bg-amber/20 in-[.on-ink]:text-amber', dot: 'bg-amber' },
+    neutral: { chip: 'bg-fg/7 text-fg-muted in-[.on-ink]:bg-fg/12', dot: 'bg-fg/40' },
+    amber: { chip: 'bg-amber/15 text-attention dark:bg-amber/18 in-[.on-ink]:bg-amber/20', dot: 'bg-amber' },
     good: {
-        chip: 'bg-kingfisher/12 text-kingfisher-deep in-[.on-ink]:bg-kingfisher/20 in-[.on-ink]:text-kingfisher',
+        chip: 'bg-kingfisher/12 text-accent dark:bg-kingfisher/18 in-[.on-ink]:bg-kingfisher/20',
         dot: 'bg-kingfisher',
     },
-    red: { chip: 'bg-red-600/10 text-red-700 in-[.on-ink]:bg-red-500/25 in-[.on-ink]:text-red-200', dot: 'bg-red-600' },
+    red: { chip: 'bg-danger/10 text-danger dark:bg-danger/15 in-[.on-ink]:bg-danger/18', dot: 'bg-danger' },
 };
 
 /** A URL that wraps after its slashes rather than mid-word. */
@@ -242,7 +254,7 @@ export function CopyButton({
             aria-label={label}
             className={cn(
                 'inline-flex min-w-21 shrink-0 items-center justify-center gap-1.5 px-3 text-xs font-semibold transition-colors duration-150 ease-out',
-                copied ? 'text-kingfisher-deep' : state === 'failed' ? 'text-red-700' : 'text-ink',
+                copied ? 'text-accent' : state === 'failed' ? 'text-danger' : 'text-fg',
                 className,
             )}
         >
@@ -280,9 +292,9 @@ export function CopyField({ value, label }: { value: string; label?: string }) {
 
     return (
         <div className="min-w-0">
-            <div className="flex min-h-10 min-w-0 items-stretch overflow-hidden rounded-control ring-1 ring-ink/15 pointer-coarse:min-h-11">
+            <div className="flex min-h-10 min-w-0 items-stretch overflow-hidden rounded-control ring-1 ring-line-strong pointer-coarse:min-h-11">
                 <code
-                    className="flex min-w-0 flex-1 items-center bg-paper/60 px-3 font-mono text-[13px] text-ink select-all"
+                    className="flex min-w-0 flex-1 items-center bg-wash px-3 font-mono text-[13px] text-fg select-all"
                     title={value}
                 >
                     <span className={state === 'failed' ? 'py-2 break-all' : 'truncate'}>{value}</span>
@@ -292,7 +304,7 @@ export function CopyField({ value, label }: { value: string; label?: string }) {
                     label={label}
                     state={state}
                     onCopy={copy}
-                    className="border-l border-ink/15 bg-white -outline-offset-2 hover:bg-paper"
+                    className="border-l border-line-strong bg-surface -outline-offset-2 hover:bg-surface-hover"
                 />
             </div>
             {state === 'failed' && <FieldError>Couldn’t copy. Select the text and copy it.</FieldError>}
@@ -315,12 +327,12 @@ export function PageHeader({
     return (
         <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
             <div className="min-w-0">
-                {eyebrow && <div className="mb-2 flex min-w-0 text-sm text-ink-subtle">{eyebrow}</div>}
-                <h1 tabIndex={-1} className="text-title wrap-anywhere text-ink outline-hidden">
+                {eyebrow && <div className="mb-2 flex min-w-0 text-sm text-fg-subtle">{eyebrow}</div>}
+                <h1 tabIndex={-1} className="text-title wrap-anywhere text-fg outline-hidden">
                     {title}
                 </h1>
                 {description && (
-                    <div className="mt-1.5 max-w-2xl text-[15px] text-pretty text-ink-muted">{description}</div>
+                    <div className="mt-1.5 max-w-2xl text-[15px] text-pretty text-fg-muted">{description}</div>
                 )}
             </div>
             {children && <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>}
@@ -343,8 +355,8 @@ export function Section({
     return (
         <section className={cn('grid gap-x-10 gap-y-4 lg:grid-cols-[15rem_minmax(0,1fr)]', className)}>
             <div>
-                <h2 className="text-base font-semibold text-ink">{title}</h2>
-                {description && <p className="mt-1 text-sm text-pretty text-ink-muted">{description}</p>}
+                <h2 className="text-base font-semibold text-fg">{title}</h2>
+                {description && <p className="mt-1 text-sm text-pretty text-fg-muted">{description}</p>}
             </div>
             <div className="min-w-0">{children}</div>
         </section>

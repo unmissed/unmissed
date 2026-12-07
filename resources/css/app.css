@@ -10,28 +10,27 @@
     --font-sans: 'Figtree', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji';
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
-    /* Brand. Ink is for dark surfaces and text on light ones, Paper the reverse. */
+    /*
+     * Brand colours look the same in both themes. Use them only where that's the point: the Ink
+     * panels (receiving URL, code, toasts), the amber primary button and dots.
+     */
     --color-ink: #0e1428;
-    --color-ink-soft: #283049;
-    /* Raised surfaces and hairlines on Ink, for the sidebar and the receiving URL. */
-    --color-ink-raised: #19213d;
-    --color-ink-line: #2b3456;
-    /* Secondary text. Each keeps at least 4.5:1 on paper and on sheet. */
-    --color-ink-muted: #4f5568;
-    --color-ink-subtle: #5d6375;
-    --color-ink-faint: #6a7082;
-    --color-control: #818798;
+    /*
+     * Edges an Ink panel on the dark canvas. Use it as a ring, which draws outside the panel, so
+     * on Paper it disappears.
+     */
+    --color-ink-edge: rgb(245 241 232 / 0.1);
     --color-paper: #f5f1e8;
-    --color-paper-deep: #ebe5d8;
-    /* Panels sit on paper as a lighter sheet, so the page never turns stark white. */
-    --color-sheet: #fcfbf7;
-    /* Links and secondary accents. */
     --color-kingfisher: #2e9bff;
     --color-kingfisher-deep: #0a5fb3;
     /* The primary action, and the one thing that marks a webhook arriving. Use sparingly. */
     --color-amber: #ff8a1f;
     --color-amber-deep: #e06f00;
-    --color-amber-ink: #8f4500;
+
+    /* JSON on the Ink code panel. */
+    --color-code-key: #8cc8ff;
+    --color-code-number: #ffb469;
+    --color-code-literal: #c9b8ff;
 
     /* Panels round more than the controls inside them; buttons are pills. */
     --radius-panel: 1rem;
@@ -79,36 +78,141 @@
     }
 }
 
+@theme inline {
+    --color-canvas: var(--canvas);
+    --color-sidebar: var(--sidebar);
+    --color-sidebar-hover: var(--sidebar-hover);
+    --color-sidebar-current: var(--sidebar-current);
+    --color-sidebar-line: var(--sidebar-line);
+    --color-surface: var(--surface);
+    --color-surface-hover: var(--surface-hover);
+    --color-raised: var(--raised);
+    --color-field: var(--field);
+    --color-wash: var(--wash);
+    --color-scrim: var(--scrim);
+    --color-fg: var(--fg);
+    --color-fg-muted: var(--fg-muted);
+    --color-fg-subtle: var(--fg-subtle);
+    --color-fg-faint: var(--fg-faint);
+    --color-inverse: var(--inverse);
+    --color-on-inverse: var(--on-inverse);
+    --color-line: var(--line);
+    --color-line-strong: var(--line-strong);
+    --color-control: var(--control);
+    --color-accent: var(--accent);
+    --color-focus: var(--focus);
+    --color-attention: var(--attention);
+    --color-danger: var(--danger);
+    --color-danger-solid: var(--danger-solid);
+    --color-danger-solid-hover: var(--danger-solid-hover);
+}
+
+/*
+ * Semantic colours: everything on a page that isn't brand. Each is defined once for both themes
+ * with light-dark(), so it follows the color-scheme in use. They're declared again on every
+ * element that changes color-scheme (keep this list in step with the rules below), so an Ink
+ * panel resolves them to their dark values even where the build turns light-dark() into
+ * variables. Text keeps at least 4.5:1 on canvas, surface and raised in both themes; control
+ * keeps 3:1 for the edge of an input. line-strong is a softer edge for buttons and wells, which
+ * their label already sets apart.
+ */
+:root,
+.on-ink {
+    /* The page. */
+    --canvas: light-dark(#f5f1e8, #131a30);
+    /* The sidebar and phone top bar: deeper Paper on the light theme, Ink on the dark one. */
+    --sidebar: light-dark(#ede8dc, #0e1428);
+    --sidebar-hover: light-dark(rgb(14 20 40 / 0.06), #19213d);
+    --sidebar-current: light-dark(#fcfbf7, #19213d);
+    --sidebar-line: light-dark(rgb(14 20 40 / 0.1), #2b3456);
+    /* A panel on the page. */
+    --surface: light-dark(#fcfbf7, #19213a);
+    --surface-hover: light-dark(#ffffff, #1e2741);
+    /* Menus, dialogs and popovers, which float over the page. */
+    --raised: light-dark(#fcfbf7, #1f2843);
+    /* A text input. */
+    --field: light-dark(#ffffff, #10162b);
+    /* A warm tint for hovered rows, table heads and inset wells, on any surface. */
+    --wash: light-dark(rgb(150 125 75 / 0.09), rgb(245 241 232 / 0.05));
+    /* Dims the page behind a dialog or the phone menu. */
+    --scrim: light-dark(rgb(14 20 40 / 0.45), rgb(4 6 14 / 0.6));
+
+    --fg: light-dark(#0e1428, #f5f1e8);
+    --fg-muted: light-dark(#4f5568, #b9bcc6);
+    --fg-subtle: light-dark(#5d6375, #a4a8b4);
+    --fg-faint: light-dark(#646a7c, #9095a4);
+    /* Solid fills that read as the opposite of the page: avatars, step numbers, a pressed toggle. */
+    --inverse: light-dark(#0e1428, #f5f1e8);
+    --on-inverse: light-dark(#f5f1e8, #0e1428);
+
+    --line: light-dark(rgb(14 20 40 / 0.1), rgb(245 241 232 / 0.1));
+    --line-strong: light-dark(rgb(14 20 40 / 0.17), rgb(245 241 232 / 0.18));
+    /* The edge of a text input or select. */
+    --control: light-dark(#818798, #737a92);
+
+    /* Links, the focus ring and "delivered". */
+    --accent: light-dark(#0a5fb3, #5ab0ff);
+    --focus: light-dark(#0a5fb3, #2e9bff);
+    /* Amber as text: "retrying", "held" and other things to notice. */
+    --attention: light-dark(#8f4500, #ff9e45);
+    /* Failures and destructive actions. */
+    --danger: light-dark(#b91c1c, #ff8a80);
+    --danger-solid: #b91c1c;
+    --danger-solid-hover: #991b1b;
+}
+
+/* Follows the system until someone picks Light or Dark from the account menu; see resources/views/app.html. */
+:root {
+    color-scheme: light dark;
+}
+
+:root[data-theme='light'] {
+    color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+    color-scheme: dark;
+}
+
+/* Ink panels use the dark values of every semantic colour, in both themes. */
+.on-ink {
+    color-scheme: dark;
+}
+
+/* `dark:` matches the theme in use, whether it came from the system or the account menu. */
+@custom-variant dark {
+    &:where([data-theme='dark'], [data-theme='dark'] *) {
+        @slot;
+    }
+
+    @media (prefers-color-scheme: dark) {
+        &:where(:root:not([data-theme='light']), :root:not([data-theme='light']) *) {
+            @slot;
+        }
+    }
+}
+
 @layer base {
     /* Room for the scrollbar on every page, so a short page and a long one line up. */
     html {
         scrollbar-gutter: stable;
-    }
-
-    /* A page that's Ink edge to edge paints the scrollbar's room Ink too. */
-    html:has(.ink-page),
-    html:has(.ink-page) body {
-        background: var(--color-ink);
+        background: var(--color-canvas);
     }
 
     body {
-        background: var(--color-paper);
-        color: var(--color-ink);
+        background: var(--color-canvas);
+        color: var(--color-fg);
         font-feature-settings: 'ss01', 'cv11';
     }
 
     /* One focus ring everywhere, so nothing falls back to the browser's. */
     :focus-visible {
-        outline: 2px solid var(--color-kingfisher-deep);
+        outline: 2px solid var(--color-focus);
         outline-offset: 2px;
     }
 
     .on-ink :focus-visible {
         outline-color: var(--color-paper);
-    }
-
-    .on-ink .auth-card :focus-visible {
-        outline-color: var(--color-kingfisher-deep);
     }
 
     ::selection {
@@ -122,33 +226,33 @@
     min-height: 2.5rem;
     border-radius: var(--radius-control);
     border: 1px solid var(--color-control);
-    background-color: white;
+    background-color: var(--color-field);
     padding: 0.5rem 0.75rem;
     font-size: var(--text-sm);
     line-height: 1.25rem;
-    color: var(--color-ink);
+    color: var(--color-fg);
     box-shadow: 0 1px 1px rgb(14 20 40 / 0.04);
     transition:
         border-color 150ms var(--ease-out),
         box-shadow 150ms var(--ease-out);
 
     &::placeholder {
-        color: var(--color-ink-faint);
+        color: var(--color-fg-faint);
     }
 
     &:hover {
-        border-color: var(--color-ink-subtle);
+        border-color: var(--color-fg-subtle);
     }
 
     &:focus-visible {
-        border-color: var(--color-kingfisher-deep);
-        outline: 2px solid var(--color-kingfisher-deep);
+        border-color: var(--color-focus);
+        outline: 2px solid var(--color-focus);
         outline-offset: 1px;
     }
 
     &[aria-invalid='true'],
     &[aria-invalid='true']:focus-visible {
-        border-color: var(--color-red-600);
+        border-color: var(--color-danger);
     }
 
     &:disabled {
@@ -168,6 +272,10 @@
     background-position: right 0.625rem center;
     background-repeat: no-repeat;
     background-size: 1rem;
+
+    @variant dark {
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23b9bcc6' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+    }
 }
 
 #nprogress .bar {

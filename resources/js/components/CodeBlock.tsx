@@ -20,8 +20,8 @@ export default function CodeBlock({
     const failed = state === 'failed';
 
     return (
-        <div className="on-ink overflow-hidden rounded-panel bg-ink text-left ring-1 ring-ink">
-            <div className="flex items-stretch justify-between border-b border-white/10">
+        <div className="on-ink overflow-hidden rounded-panel bg-ink text-left ring-1 ring-ink-edge">
+            <div className="flex items-stretch justify-between border-b border-line">
                 <span className="flex min-w-0 items-center truncate px-4 text-xs text-paper/65">{note}</span>
                 <CopyButton
                     value={code}
@@ -29,11 +29,11 @@ export default function CodeBlock({
                     idle={label}
                     state={state}
                     onCopy={copy}
-                    className="min-h-10 border-l border-white/10 text-paper! -outline-offset-2 hover:bg-white/10 pointer-coarse:min-h-11"
+                    className="min-h-10 border-l border-line text-paper! -outline-offset-2 hover:bg-paper/10 pointer-coarse:min-h-11"
                 />
             </div>
             {failed && (
-                <p role="alert" className="border-b border-white/10 bg-red-500/20 px-4 py-2 text-xs text-paper">
+                <p role="alert" className="border-b border-line bg-danger/20 px-4 py-2 text-xs text-paper">
                     Couldn’t copy. Select the text below and copy it.
                 </p>
             )}

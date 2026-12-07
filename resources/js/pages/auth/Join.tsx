@@ -16,7 +16,7 @@ export default function Join({ email, role }: { email: string | null; role: Role
             >
                 <Link
                     href="/login"
-                    className="rounded-sm text-sm font-semibold text-kingfisher-deep underline-offset-2 hover:underline"
+                    className="rounded-sm text-sm font-semibold text-accent underline-offset-2 hover:underline"
                 >
                     Sign in instead
                 </Link>

@@ -74,7 +74,7 @@ function ToastList() {
             <Toast.Description className="min-w-0 flex-1 py-1 wrap-anywhere" />
             <Toast.Close
                 aria-label="Dismiss"
-                className="grid size-8 shrink-0 place-items-center rounded-md text-paper/75 transition-colors duration-150 hover:bg-white/10 hover:text-paper pointer-coarse:size-11"
+                className="grid size-8 shrink-0 place-items-center rounded-md text-paper/75 transition-colors duration-150 hover:bg-paper/10 hover:text-paper pointer-coarse:size-11"
             >
                 <XIcon weight="bold" aria-hidden className="size-4" />
             </Toast.Close>

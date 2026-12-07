@@ -131,7 +131,7 @@ export default function Index({ entries, people, filters, older, paged, keep_day
                 {failed && (
                     <p
                         role="alert"
-                        className="col-span-2 flex flex-wrap items-center gap-x-3 text-sm text-red-700 sm:self-center"
+                        className="col-span-2 flex flex-wrap items-center gap-x-3 text-sm text-danger sm:self-center"
                     >
                         Couldn’t update the log.
                         <button
@@ -151,11 +151,11 @@ export default function Index({ entries, people, filters, older, paged, keep_day
             >
                 {entries.length === 0 ? (
                     <Card className="mt-4 px-6 py-12 text-center">
-                        <h3 className="font-semibold text-ink">
+                        <h3 className="font-semibold text-fg">
                             {paged ? 'No older entries' : filtered ? 'Nothing matches' : 'Nothing logged yet'}
                         </h3>
                         {!paged && (
-                            <p className="mx-auto mt-2 max-w-md text-sm text-pretty text-ink-muted">
+                            <p className="mx-auto mt-2 max-w-md text-sm text-pretty text-fg-muted">
                                 {filtered
                                     ? 'Try another person or kind of change.'
                                     : 'Changes to sources, destinations and the team show up here, with who made them.'}
@@ -171,11 +171,11 @@ export default function Index({ entries, people, filters, older, paged, keep_day
                     <div className="mt-6 space-y-8">
                         {byDay(entries).map(([day, items]) => (
                             <section key={day} aria-label={day}>
-                                <h2 className="sticky top-14 z-10 -mx-1 bg-paper/95 px-1 py-1.5 text-sm font-semibold text-ink backdrop-blur-sm lg:top-0">
+                                <h2 className="sticky top-14 z-10 -mx-1 bg-canvas/95 px-1 py-1.5 text-sm font-semibold text-fg backdrop-blur-sm lg:top-0">
                                     {day}
                                 </h2>
                                 <Card className="mt-2">
-                                    <ol className="divide-y divide-ink/8">
+                                    <ol className="divide-y divide-line">
                                         {items.map((entry) => (
                                             <li
                                                 key={entry.id}
@@ -184,19 +184,19 @@ export default function Index({ entries, people, filters, older, paged, keep_day
                                                 <time
                                                     dateTime={entry.created_at}
                                                     title={dateTime(entry.created_at)}
-                                                    className="text-[13px] whitespace-nowrap text-ink-subtle tabular-nums sm:pt-px"
+                                                    className="text-[13px] whitespace-nowrap text-fg-subtle tabular-nums sm:pt-px"
                                                 >
                                                     {clock(entry.created_at)}
                                                 </time>
                                                 <div className="min-w-0">
-                                                    <p className="text-sm wrap-anywhere text-ink">
-                                                        <span className="mr-2 inline-block rounded-full bg-ink/7 px-2 py-px align-[1px] text-[11px] font-semibold text-ink-muted">
+                                                    <p className="text-sm wrap-anywhere text-fg">
+                                                        <span className="mr-2 inline-block rounded-full bg-fg/7 px-2 py-px align-[1px] text-[11px] font-semibold text-fg-muted">
                                                             {kindLabels[entry.kind]}
                                                         </span>
                                                         {entry.sentence}
                                                     </p>
                                                     {entry.lines.length > 0 && (
-                                                        <ul className="mt-1.5 space-y-0.5 border-l border-ink/12 pl-3 text-[13px] leading-5 wrap-anywhere text-ink-muted">
+                                                        <ul className="mt-1.5 space-y-0.5 border-l border-line pl-3 text-[13px] leading-5 wrap-anywhere text-fg-muted">
                                                             {entry.lines.map((line) => (
                                                                 <li key={line}>{line}</li>
                                                             ))}

@@ -22,6 +22,8 @@ beforeEach(() => {
 afterEach(async () => {
     await act(async () => root.unmount());
     container.remove();
+    localStorage.clear();
+    delete document.documentElement.dataset.theme;
 });
 
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
@@ -33,6 +35,8 @@ async function render(url = '/sources', compact = false) {
 const trigger = () => container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
 const menu = () => document.querySelector('[role="menu"]');
 const items = () => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+const themes = () => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'));
+const checkedTheme = () => themes().find((item) => item.getAttribute('aria-checked') === 'true')?.textContent;
 
 async function open(url?: string, compact?: boolean) {
     await render(url, compact);
@@ -105,5 +109,35 @@ describe('UserMenu', () => {
         await settle();
 
         expect(trigger().getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('offers System, Light and Dark, with System picked at first', async () => {
+        await open();
+
+        expect(themes().map((item) => item.textContent)).toEqual(['System', 'Light', 'Dark']);
+        expect(checkedTheme()).toBe('System');
+    });
+
+    it('switches the theme and remembers it', async () => {
+        await open();
+        await act(async () => themes()[2].click());
+        await settle();
+
+        expect(document.documentElement.dataset.theme).toBe('dark');
+        expect(localStorage.getItem('theme')).toBe('dark');
+        expect(checkedTheme()).toBe('Dark');
+
+        await act(async () => themes()[0].click());
+        await settle();
+
+        expect(document.documentElement.dataset.theme).toBeUndefined();
+        expect(localStorage.getItem('theme')).toBeNull();
+    });
+
+    it('shows the theme picked earlier', async () => {
+        localStorage.setItem('theme', 'light');
+        await open();
+
+        expect(checkedTheme()).toBe('Light');
     });
 });

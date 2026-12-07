@@ -33,7 +33,7 @@ function UncheckedBanner({ source, admin }: { source: Source; admin: boolean }) 
     return (
         <div
             role="alert"
-            className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-panel bg-amber/12 px-4 py-3 text-sm text-amber-ink ring-1 ring-amber/40"
+            className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-panel bg-amber/12 px-4 py-3 text-sm text-attention ring-1 ring-amber/40"
         >
             <p>
                 Signatures aren't checked yet, so a fake webhook would get through.{' '}
@@ -63,22 +63,24 @@ function Step({
 }) {
     return (
         <li className="relative grid grid-cols-[2rem_minmax(0,1fr)] gap-x-4 pb-10 last:pb-0">
-            {!last && <span aria-hidden className="absolute top-9 bottom-1 left-4 w-px -translate-x-1/2 bg-ink/15" />}
+            {!last && (
+                <span aria-hidden className="absolute top-9 bottom-1 left-4 w-px -translate-x-1/2 bg-line-strong" />
+            )}
             <span
                 aria-hidden
                 className={cn(
                     'grid size-8 place-items-center rounded-full text-sm font-bold tabular-nums',
-                    done ? 'bg-kingfisher-deep text-white' : 'bg-ink text-paper',
+                    done ? 'bg-kingfisher-deep text-white' : 'bg-inverse text-on-inverse',
                 )}
             >
                 {done ? <CheckIcon weight="bold" className="size-4" /> : number}
             </span>
             <div className="min-w-0 pt-1">
-                <h2 className="text-base font-semibold text-ink">
+                <h2 className="text-base font-semibold text-fg">
                     {title}
                     {done && <span className="sr-only"> (done)</span>}
                 </h2>
-                <div className="mt-1.5 text-sm text-ink-muted">{children}</div>
+                <div className="mt-1.5 text-sm text-fg-muted">{children}</div>
             </div>
         </li>
     );
@@ -312,7 +314,7 @@ function FilterBar({
                 <MagnifyingGlassIcon
                     weight="bold"
                     aria-hidden
-                    className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-subtle"
+                    className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-fg-subtle"
                 />
                 <input
                     type="search"
@@ -353,7 +355,7 @@ function FilterBar({
             {failed && (
                 <p
                     role="alert"
-                    className="col-span-2 flex flex-wrap items-center gap-x-3 text-sm text-red-700 sm:basis-full"
+                    className="col-span-2 flex flex-wrap items-center gap-x-3 text-sm text-danger sm:basis-full"
                 >
                     Couldn’t update webhooks.
                     <button
@@ -388,7 +390,7 @@ function EventName({ event, truncate = false }: { event: EventRow; truncate?: bo
     return (
         <span className={cn('font-mono text-[13px]', truncate && 'flex min-w-0 items-baseline gap-1.5')}>
             <span
-                className={cn('font-medium text-ink group-hover:text-kingfisher-deep', truncate && 'min-w-0 truncate')}
+                className={cn('font-medium text-fg group-hover:text-accent', truncate && 'min-w-0 truncate')}
                 title={truncate ? name : undefined}
             >
                 {name}
@@ -405,7 +407,7 @@ function Attempts({ event, brief = false }: { event: EventRow; brief?: boolean }
             {event.status === null ? (
                 <span>{event.duplicate_of ? `Duplicate of ${event.duplicate_of}` : 'No destination took it'}</span>
             ) : (
-                <span className="text-ink-muted">{attempts(event)}</span>
+                <span className="text-fg-muted">{attempts(event)}</span>
             )}
             {waiting && !brief && (
                 <> · {new Date(waiting) > new Date() ? `next ${timeAgo(waiting)}` : 'trying again now'}</>
@@ -466,7 +468,7 @@ export default function Show({
             ) : (
                 <>
                     {destinations.length === 0 && (
-                        <p className="mt-6 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-panel bg-sheet px-4 py-3 text-sm text-ink-muted ring-1 ring-ink/10">
+                        <p className="mt-6 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-panel bg-surface px-4 py-3 text-sm text-fg-muted ring-1 ring-line">
                             <span>New webhooks are kept but not sent anywhere.</span>
                             {admin ? (
                                 <Link href={`/sources/${source.id}/destinations`} className={linkClass}>
@@ -494,9 +496,9 @@ export default function Show({
                                 <div className="col-span-2 flex flex-wrap items-center gap-x-4 gap-y-2 sm:basis-full">
                                     <Deferred
                                         data="matching"
-                                        fallback={<span className="text-sm text-ink-subtle">Counting…</span>}
+                                        fallback={<span className="text-sm text-fg-subtle">Counting…</span>}
                                     >
-                                        <span className="text-sm text-ink-muted tabular-nums" role="status">
+                                        <span className="text-sm text-fg-muted tabular-nums" role="status">
                                             {failed
                                                 ? 'Showing earlier results'
                                                 : busy
@@ -543,10 +545,10 @@ export default function Show({
                     >
                         {events.length === 0 && filtered ? (
                             <Card className="mt-4 px-6 py-12 text-center">
-                                <h3 className="font-semibold wrap-anywhere text-ink">
+                                <h3 className="font-semibold wrap-anywhere text-fg">
                                     {filters.q ? `Nothing matches “${filters.q}”` : 'No webhooks match'}
                                 </h3>
-                                <p className="mx-auto mt-2 max-w-md text-sm text-pretty text-ink-muted">
+                                <p className="mx-auto mt-2 max-w-md text-sm text-pretty text-fg-muted">
                                     {filters.q
                                         ? 'Try a different search, status or time range. A webhook ID finds that one webhook.'
                                         : 'Try a different status or time range.'}
@@ -557,22 +559,22 @@ export default function Show({
                             </Card>
                         ) : events.length === 0 ? (
                             <Card className="mt-4 px-4 py-12 text-center sm:px-6">
-                                <h3 className="font-semibold text-ink">No older webhooks</h3>
+                                <h3 className="font-semibold text-fg">No older webhooks</h3>
                             </Card>
                         ) : (
                             <Card className="mt-4 overflow-hidden">
-                                <ul className="divide-y divide-ink/8 sm:hidden">
+                                <ul className="divide-y divide-line sm:hidden">
                                     {events.map((event) => (
                                         <li key={event.id}>
                                             <Link
                                                 href={`/webhooks/${event.id}`}
-                                                className="group flex items-start justify-between gap-3 px-4 py-3 -outline-offset-2 active:bg-paper"
+                                                className="group flex items-start justify-between gap-3 px-4 py-3 -outline-offset-2 active:bg-wash"
                                             >
                                                 <span className="min-w-0">
                                                     <span className="block wrap-anywhere">
                                                         <EventName event={event} />
                                                     </span>
-                                                    <span className="mt-1 block text-[13px] leading-5 text-ink-subtle">
+                                                    <span className="mt-1 block text-[13px] leading-5 text-fg-subtle">
                                                         <span title={dateTime(event.created_at)}>
                                                             {timeAgo(event.created_at)}
                                                         </span>{' '}
@@ -587,7 +589,7 @@ export default function Show({
                                     ))}
                                 </ul>
                                 <table className="hidden w-full text-sm sm:table">
-                                    <thead className={cn(labelClass, 'border-b border-ink/10 bg-paper/50 text-left')}>
+                                    <thead className={cn(labelClass, 'border-b border-line bg-wash text-left')}>
                                         <tr>
                                             <th className="px-5 py-3 font-semibold">Event</th>
                                             <th className="px-5 py-3 font-semibold">Status</th>
@@ -598,16 +600,16 @@ export default function Show({
                                             </th>
                                         </tr>
                                     </thead>
-                                    <tbody className="divide-y divide-ink/8">
+                                    <tbody className="divide-y divide-line">
                                         {events.map((event) => (
                                             <tr
                                                 key={event.id}
-                                                className="group relative transition-colors duration-100 hover:bg-paper/70 has-[a:focus-visible]:bg-paper/70"
+                                                className="group relative transition-colors duration-100 hover:bg-wash has-[a:focus-visible]:bg-wash"
                                             >
                                                 <td className="max-w-0 px-5 py-3 md:w-2/5">
                                                     <Link
                                                         href={`/webhooks/${event.id}`}
-                                                        className="flex min-w-0 outline-hidden after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-kingfisher-deep focus-visible:after:ring-inset"
+                                                        className="flex min-w-0 outline-hidden after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-focus focus-visible:after:ring-inset"
                                                         aria-label={`Webhook ${event.id}${event.event_type ? `, ${event.event_type}` : ''}`}
                                                     >
                                                         <EventName event={event} truncate />
@@ -616,16 +618,16 @@ export default function Show({
                                                 <td className="px-5 py-3">
                                                     <EventStatus event={event} />
                                                 </td>
-                                                <td className="hidden px-5 py-3 whitespace-nowrap text-ink-subtle tabular-nums md:table-cell">
+                                                <td className="hidden px-5 py-3 whitespace-nowrap text-fg-subtle tabular-nums md:table-cell">
                                                     <Attempts event={event} />
                                                 </td>
                                                 <td
-                                                    className="px-5 py-3 whitespace-nowrap text-ink-muted tabular-nums"
+                                                    className="px-5 py-3 whitespace-nowrap text-fg-muted tabular-nums"
                                                     title={dateTime(event.created_at)}
                                                 >
                                                     {timeAgo(event.created_at)}
                                                 </td>
-                                                <td className="hidden px-5 py-3 text-right whitespace-nowrap text-ink-subtle tabular-nums lg:table-cell">
+                                                <td className="hidden px-5 py-3 text-right whitespace-nowrap text-fg-subtle tabular-nums lg:table-cell">
                                                     {bytes(event.size)}
                                                 </td>
                                             </tr>
@@ -658,7 +660,7 @@ export default function Show({
                     )}
 
                     {older === null && source.retention_days !== null && (
-                        <p className="mt-4 text-xs text-ink-subtle">
+                        <p className="mt-4 text-xs text-fg-subtle">
                             Webhooks older than {retentionLabel(source.retention_days)} are deleted.
                             {admin && (
                                 <>

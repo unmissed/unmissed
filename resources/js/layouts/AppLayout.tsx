@@ -9,10 +9,12 @@ import { TerminalWindowIcon } from '@phosphor-icons/react/dist/ssr/TerminalWindo
 import { TrayIcon } from '@phosphor-icons/react/dist/ssr/Tray';
 import { UsersThreeIcon } from '@phosphor-icons/react/dist/ssr/UsersThree';
 import { XIcon } from '@phosphor-icons/react/dist/ssr/X';
+import { cn } from 'cn';
 import { type ReactNode, useEffect, useState } from 'react';
 import UserMenu from '@/components/UserMenu';
 import type { Role } from '@/types';
-import logo from '../../images/unmissed-logo-on-dark.svg';
+import logoOnDark from '../../images/unmissed-logo-on-dark.svg';
+import logoOnLight from '../../images/unmissed-logo-on-light.svg';
 
 interface NavItem {
     href: string;
@@ -37,7 +39,7 @@ const tools: NavItem[] = [
 ];
 
 const navLinkClass =
-    'group/nav relative flex min-h-9 items-center gap-3 rounded-control px-3 text-[14px] font-medium text-paper/70 transition-colors duration-150 ease-out hover:bg-ink-raised hover:text-paper aria-[current=page]:bg-ink-raised aria-[current=page]:text-paper pointer-coarse:min-h-11';
+    'group/nav relative flex min-h-9 items-center gap-3 rounded-control px-3 text-[14px] font-medium text-fg-muted transition-colors duration-150 ease-out hover:bg-sidebar-hover hover:text-fg aria-[current=page]:bg-sidebar-current aria-[current=page]:text-fg aria-[current=page]:ring-1 aria-[current=page]:ring-sidebar-line pointer-coarse:min-h-11';
 
 function NavList({ items, path, role }: { items: NavItem[]; path: string; role: Role }) {
     const current = (item: NavItem) =>
@@ -54,12 +56,12 @@ function NavList({ items, path, role }: { items: NavItem[]; path: string; role: 
                         <Link href={item.href} aria-current={current(item)} className={navLinkClass}>
                             <span
                                 aria-hidden
-                                className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-kingfisher opacity-0 transition-opacity duration-150 group-aria-[current=page]/nav:opacity-100"
+                                className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-accent opacity-0 transition-opacity duration-150 group-aria-[current=page]/nav:opacity-100"
                             />
                             <item.icon
                                 aria-hidden
                                 weight="bold"
-                                className="size-4.5 shrink-0 text-paper/50 group-hover/nav:text-paper/80 group-aria-[current=page]/nav:text-kingfisher"
+                                className="size-4.5 shrink-0 text-fg-subtle group-hover/nav:text-fg-muted group-aria-[current=page]/nav:text-accent"
                             />
                             {item.label}
                         </Link>
@@ -78,6 +80,16 @@ function Navigation({ path, role }: { path: string; role: Role }) {
     );
 }
 
+/** The wordmark with the beak that stays visible on the theme in use. */
+function Logo({ alt, className }: { alt: string; className?: string }) {
+    return (
+        <>
+            <img src={logoOnLight} alt={alt} className={cn(className, 'dark:hidden')} />
+            <img src={logoOnDark} alt={alt} className={cn(className, 'hidden dark:block')} />
+        </>
+    );
+}
+
 function Home({ className }: { className?: string }) {
     return (
         <Link
@@ -85,7 +97,7 @@ function Home({ className }: { className?: string }) {
             className="flex shrink-0 items-center rounded-md pointer-coarse:min-h-11"
             aria-label="Unmissed home"
         >
-            <img src={logo} alt="Unmissed" className={className} />
+            <Logo alt="Unmissed" className={className} />
         </Link>
     );
 }
@@ -100,19 +112,19 @@ function PhoneMenu({ path, role }: { path: string; role: Role }) {
         <Dialog.Root open={open} onOpenChange={setOpen}>
             <Dialog.Trigger
                 aria-label="Menu"
-                className="-mr-2 grid size-11 place-items-center rounded-full text-paper/80 hover:bg-ink-raised hover:text-paper"
+                className="-mr-2 grid size-11 place-items-center rounded-full text-fg-muted hover:bg-sidebar-hover hover:text-fg"
             >
                 <ListIcon aria-hidden weight="bold" className="size-5.5" />
             </Dialog.Trigger>
             <Dialog.Portal>
-                <Dialog.Backdrop className="fixed inset-0 z-50 min-h-dvh bg-ink/50 transition-opacity duration-200 ease-out data-ending-style:opacity-0 data-starting-style:opacity-0" />
-                <Dialog.Popup className="on-ink fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col bg-ink px-3 pt-3 pb-4 outline-hidden transition-transform duration-200 ease-out data-ending-style:-translate-x-full data-starting-style:-translate-x-full">
+                <Dialog.Backdrop className="fixed inset-0 z-50 min-h-dvh bg-scrim transition-opacity duration-200 ease-out data-ending-style:opacity-0 data-starting-style:opacity-0" />
+                <Dialog.Popup className="fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col bg-sidebar px-3 pt-3 pb-4 outline-hidden transition-transform duration-200 ease-out data-ending-style:-translate-x-full data-starting-style:-translate-x-full">
                     <div className="mb-6 flex items-center justify-between pl-3">
                         <Dialog.Title className="sr-only">Menu</Dialog.Title>
-                        <img src={logo} alt="" className="h-6 w-auto" />
+                        <Logo alt="" className="h-6 w-auto" />
                         <Dialog.Close
                             aria-label="Close menu"
-                            className="grid size-11 place-items-center rounded-full text-paper/80 hover:bg-ink-raised hover:text-paper"
+                            className="grid size-11 place-items-center rounded-full text-fg-muted hover:bg-sidebar-hover hover:text-fg"
                         >
                             <XIcon aria-hidden weight="bold" className="size-5" />
                         </Dialog.Close>
@@ -132,10 +144,10 @@ export default function AppLayout({ title, children }: { title?: string; childre
     const role = user?.role ?? 'viewer';
 
     return (
-        <div className="min-h-dvh lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:bg-[linear-gradient(to_right,var(--color-ink)_15rem,transparent_15rem)]">
+        <div className="min-h-dvh lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:bg-[linear-gradient(to_right,var(--color-sidebar)_15rem,transparent_15rem)]">
             <Head title={title ? `${title} · Unmissed` : 'Unmissed'} />
 
-            <header className="on-ink sticky top-0 z-40 flex h-14 items-center justify-between bg-ink px-4 lg:hidden">
+            <header className="sticky top-0 z-40 flex h-14 items-center justify-between border-b border-sidebar-line bg-sidebar px-4 lg:hidden">
                 <Home className="h-6 w-auto" />
                 <div className="flex items-center gap-1">
                     {user && <UserMenu email={user.email} url={url} compact />}
@@ -143,13 +155,13 @@ export default function AppLayout({ title, children }: { title?: string; childre
                 </div>
             </header>
 
-            <aside className="on-ink sticky top-0 hidden h-dvh flex-col bg-ink px-3 pt-6 pb-3 lg:flex">
+            <aside className="sticky top-0 hidden h-dvh flex-col border-r border-sidebar-line bg-sidebar px-3 pt-6 pb-3 lg:flex">
                 <div className="mb-8 pl-3">
                     <Home className="h-7 w-auto" />
                 </div>
                 <Navigation path={path} role={role} />
                 {user && (
-                    <div className="mt-auto border-t border-ink-line pt-3">
+                    <div className="mt-auto border-t border-sidebar-line pt-3">
                         <UserMenu email={user.email} url={url} />
                     </div>
                 )}

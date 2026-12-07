@@ -15,7 +15,7 @@ function ReceivingUrl({ source, url, className }: { source: Source; url: string 
     return (
         <section
             aria-label="Receiving URL"
-            className={cn('on-ink rounded-panel bg-ink p-4 text-paper sm:p-5', className)}
+            className={cn('on-ink rounded-panel bg-ink p-4 text-paper ring-1 ring-ink-edge sm:p-5', className)}
         >
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                 <h2 className="text-[13px] font-semibold text-paper/70">Receiving URL</h2>
@@ -58,11 +58,11 @@ function SendsTo({ source, destinations }: { source: Source; destinations: strin
     return (
         <section
             aria-label="Sends to"
-            className="flex min-w-0 flex-col rounded-panel bg-sheet p-4 ring-1 ring-ink/10 sm:p-5"
+            className="flex min-w-0 flex-col rounded-panel bg-surface p-4 ring-1 ring-line sm:p-5"
         >
-            <h2 className="text-[13px] font-semibold text-ink-muted">Sends to</h2>
+            <h2 className="text-[13px] font-semibold text-fg-muted">Sends to</h2>
             {destinations.length === 0 ? (
-                <p className="mt-2.5 text-sm text-ink-muted">
+                <p className="mt-2.5 text-sm text-fg-muted">
                     Nowhere yet.{' '}
                     <Link href={`/sources/${source.id}/destinations`} className={linkClass}>
                         Add a destination
@@ -70,7 +70,7 @@ function SendsTo({ source, destinations }: { source: Source; destinations: strin
                 </p>
             ) : (
                 <>
-                    <p className="mt-2.5 truncate font-mono text-[13px] leading-6 text-ink" title={destinations[0]}>
+                    <p className="mt-2.5 truncate font-mono text-[13px] leading-6 text-fg" title={destinations[0]}>
                         {destinations[0]}
                     </p>
                     <Link
@@ -86,7 +86,7 @@ function SendsTo({ source, destinations }: { source: Source; destinations: strin
 }
 
 const tabClass =
-    'relative flex min-h-11 items-center gap-2 px-1 text-sm font-semibold text-ink-muted transition-colors duration-150 hover:text-ink aria-[current=page]:text-ink after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:rounded-full after:bg-ink after:opacity-0 aria-[current=page]:after:opacity-100';
+    'relative flex min-h-11 items-center gap-2 px-1 text-sm font-semibold text-fg-muted transition-colors duration-150 hover:text-fg aria-[current=page]:text-fg after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:rounded-full after:bg-fg after:opacity-0 aria-[current=page]:after:opacity-100';
 
 /** Webhooks that came in before the source had a destination. Nothing sends them by itself, so offer to, quietly. */
 export function Backlog({ source, waiting, className }: { source: Source; waiting: number; className?: string }) {
@@ -96,7 +96,7 @@ export function Backlog({ source, waiting, className }: { source: Source; waitin
     const many = waiting > 1000;
 
     return (
-        <p className={cn('text-[13px] text-ink-subtle', className)}>
+        <p className={cn('text-[13px] text-fg-subtle', className)}>
             {many ? 'Over 1,000 webhooks' : count(waiting, 'webhook')} arrived before {source.name} had a destination.{' '}
             <button
                 type="button"
@@ -156,14 +156,14 @@ export default function SourceHeader({
                 <ReceivingUrl source={source} url={receivingUrl} />
                 <span
                     aria-hidden
-                    className="absolute top-1/2 left-1/2 z-10 hidden size-7 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-paper text-ink ring-1 ring-ink/15 md:left-[calc(63%-0.1rem)] md:grid"
+                    className="absolute top-1/2 left-1/2 z-10 hidden size-7 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-canvas text-fg ring-1 ring-line-strong md:left-[calc(63%-0.1rem)] md:grid"
                 >
                     <ArrowRightIcon weight="bold" className="size-3.5" />
                 </span>
                 <SendsTo source={source} destinations={destinations} />
             </div>
 
-            <nav aria-label={`${source.name} sections`} className="mt-6 flex gap-6 border-b border-ink/12">
+            <nav aria-label={`${source.name} sections`} className="mt-6 flex gap-6 border-b border-line">
                 <Link href={`/sources/${source.id}`} aria-current={current('webhooks')} className={tabClass}>
                     Webhooks
                 </Link>
@@ -173,7 +173,7 @@ export default function SourceHeader({
                     className={tabClass}
                 >
                     Destinations
-                    <span className="rounded-full bg-ink/7 px-1.5 text-xs text-ink-muted tabular-nums">
+                    <span className="rounded-full bg-fg/7 px-1.5 text-xs text-fg-muted tabular-nums">
                         {destinations.length}
                     </span>
                 </Link>

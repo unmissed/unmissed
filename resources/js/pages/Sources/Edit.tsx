@@ -31,7 +31,7 @@ export default function Edit({
                 {unreadable_secret && (
                     <p
                         role="alert"
-                        className="rounded-panel bg-amber/12 px-4 py-3 text-sm text-amber-ink ring-1 ring-amber/40"
+                        className="rounded-panel bg-amber/12 px-4 py-3 text-sm text-attention ring-1 ring-amber/40"
                     >
                         This server's key can't read the signing secret, so webhooks to this source are being rejected.
                         Enter the secret from the sender again and save.
@@ -47,10 +47,10 @@ export default function Edit({
                     />
                 </Card>
 
-                <section className="flex flex-wrap items-center justify-between gap-4 rounded-panel px-5 py-4 ring-1 ring-red-700/20 sm:px-6">
+                <section className="flex flex-wrap items-center justify-between gap-4 rounded-panel px-5 py-4 ring-1 ring-danger/20 sm:px-6">
                     <div>
-                        <h2 className="text-base font-semibold text-ink">Delete this source</h2>
-                        <p className="mt-0.5 text-sm text-ink-muted">
+                        <h2 className="text-base font-semibold text-fg">Delete this source</h2>
+                        <p className="mt-0.5 text-sm text-fg-muted">
                             The receiving URL stops working and its webhooks are deleted.
                         </p>
                     </div>

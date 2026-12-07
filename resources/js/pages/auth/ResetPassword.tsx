@@ -13,7 +13,7 @@ export default function ResetPassword({ email }: { email: string | null }) {
             >
                 <Link
                     href="/forgot-password"
-                    className="rounded-sm text-sm font-semibold text-kingfisher-deep underline-offset-2 hover:underline"
+                    className="rounded-sm text-sm font-semibold text-accent underline-offset-2 hover:underline"
                 >
                     Get a new link
                 </Link>
@@ -28,7 +28,7 @@ export default function ResetPassword({ email }: { email: string | null }) {
                     <>
                         <input type="email" name="username" value={email} autoComplete="username" readOnly hidden />
                         {errors.email && (
-                            <p className="text-sm font-medium text-red-700">
+                            <p className="text-sm font-medium text-danger">
                                 This link no longer works. Ask for a new one.
                             </p>
                         )}

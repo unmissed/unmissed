@@ -37,8 +37,8 @@ function filterSummary(destination: ConnectedDestination) {
     return (
         <>
             Only when {destination.filter_on === 'header' ? 'header ' : ''}
-            <span className="font-mono text-[12px] text-ink">{destination.filter_field}</span> is{' '}
-            <span className="font-mono text-[12px] text-ink">{values}</span>
+            <span className="font-mono text-[12px] text-fg">{destination.filter_field}</span> is{' '}
+            <span className="font-mono text-[12px] text-fg">{values}</span>
         </>
     );
 }
@@ -89,9 +89,9 @@ function Editor({
     }
 
     return (
-        <form onSubmit={submit} noValidate className="mt-4 space-y-4 rounded-control bg-paper/60 p-4 ring-1 ring-ink/8">
+        <form onSubmit={submit} noValidate className="mt-4 space-y-4 rounded-control bg-wash p-4 ring-1 ring-line">
             <div>
-                <label htmlFor={`${id}-url`} className="text-sm font-semibold text-ink">
+                <label htmlFor={`${id}-url`} className="text-sm font-semibold text-fg">
                     URL
                 </label>
                 <input
@@ -112,7 +112,7 @@ function Editor({
                 <LocalhostHint input={input} />
                 {errors.url && <FieldError id={`${id}-error`}>{errors.url}</FieldError>}
                 {shared.length > 0 && (
-                    <p id={`${id}-shared`} className="mt-1.5 text-[13px] leading-5 text-ink-subtle">
+                    <p id={`${id}-shared`} className="mt-1.5 text-[13px] leading-5 text-fg-subtle">
                         {listOf(shared)} {shared.length === 1 ? 'sends' : 'send'} here too, so a new URL or rate limit
                         applies to {shared.length === 1 ? 'it' : 'them'} as well.
                     </p>
@@ -153,12 +153,12 @@ function Row({ source, destination, admin }: { source: Source; destination: Conn
                 <div className="min-w-0 flex-1 basis-64">
                     <Link
                         href={`/destinations/${destination.id}`}
-                        className="block truncate rounded-sm font-mono text-[14px] font-medium text-ink hover:text-kingfisher-deep hover:underline underline-offset-2"
+                        className="block truncate rounded-sm font-mono text-[14px] font-medium text-fg hover:text-accent hover:underline underline-offset-2"
                         title={destination.url}
                     >
                         {destination.url}
                     </Link>
-                    <ul className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-ink-subtle">
+                    <ul className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-fg-subtle">
                         <li>{filterSummary(destination)}</li>
                         <li>{destination.rate ?? 'No rate limit'}</li>
                         {shared.length > 0 && <li>Also gets webhooks from {listOf(shared)}</li>}
@@ -223,10 +223,10 @@ export default function Index({ source, receiving_url, destinations, others, bac
             />
 
             <div className="mt-8">
-                <h2 className="text-lg font-semibold text-ink">
+                <h2 className="text-lg font-semibold text-fg">
                     {none ? 'No destinations yet' : `Sends to ${count(destinations.length, 'destination')}`}
                 </h2>
-                <p className="mt-1 max-w-2xl text-sm text-pretty text-ink-muted">
+                <p className="mt-1 max-w-2xl text-sm text-pretty text-fg-muted">
                     {none
                         ? 'New webhooks are kept but not sent anywhere. Resend them once there’s a destination.'
                         : 'Each one gets every webhook its filter lets through, and retries on its own.'}
@@ -235,7 +235,7 @@ export default function Index({ source, receiving_url, destinations, others, bac
 
                 {!none && (
                     <Card className="mt-5">
-                        <ul className="divide-y divide-ink/8">
+                        <ul className="divide-y divide-line">
                             {destinations.map((destination) => (
                                 // Keyed on the saved settings, so a change from another source's page shows up here.
                                 <Row
@@ -252,9 +252,7 @@ export default function Index({ source, receiving_url, destinations, others, bac
                 {admin ? (
                     none || adding ? (
                         <Card className="mt-5 p-4 sm:p-5">
-                            {!none && (
-                                <h3 className="mb-4 text-base font-semibold text-ink">Add another destination</h3>
-                            )}
+                            {!none && <h3 className="mb-4 text-base font-semibold text-fg">Add another destination</h3>}
                             <AddDestination
                                 source={source}
                                 others={others}
@@ -269,13 +267,13 @@ export default function Index({ source, receiving_url, destinations, others, bac
                                 <PlusIcon aria-hidden weight="bold" className="size-4" />
                                 Add another destination
                             </button>
-                            <p className="text-[13px] text-ink-subtle">
+                            <p className="text-[13px] text-fg-subtle">
                                 Send the same webhooks to staging, a second app or anywhere else.
                             </p>
                         </div>
                     )
                 ) : (
-                    <p className="mt-5 text-sm text-ink-muted">
+                    <p className="mt-5 text-sm text-fg-muted">
                         Only admins can add or change destinations. Ask an admin on your team.
                     </p>
                 )}

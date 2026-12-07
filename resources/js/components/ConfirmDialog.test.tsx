@@ -76,14 +76,14 @@ describe('ConfirmDialog', () => {
         await open();
 
         expect(document.activeElement).toBe(button('Cancel'));
-        expect(button('Revoke token').className).toContain('bg-red-700');
+        expect(button('Revoke token').className).toContain('bg-danger-solid');
     });
 
     it('focuses the action and skips the red button otherwise', async () => {
         await open({ destructive: false });
 
         expect(document.activeElement).toBe(button('Revoke token'));
-        expect(button('Revoke token').className).not.toContain('bg-red-700');
+        expect(button('Revoke token').className).not.toContain('bg-danger-solid');
     });
 
     it('acts on confirm, shows it is working, and closes when the request finishes', async () => {
