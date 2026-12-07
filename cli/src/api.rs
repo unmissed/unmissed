@@ -85,6 +85,21 @@ impl Call {
     }
 }
 
+pub const OLDER_SERVER: &str =
+    "Your Unmissed server is older than this CLI. Update the server: https://unmissed.dev/docs/upgrade";
+
+/// Whether the answer has a numbered ID, which only a server from before prefixed IDs sends. Every
+/// ID the CLI takes is prefixed, so it couldn't use them.
+fn numbered(answer: &Value) -> bool {
+    match answer {
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(name, value)| (name == "id" && value.is_number()) || numbered(value)),
+        Value::Array(items) => items.iter().any(numbered),
+        _ => false,
+    }
+}
+
 /// Why a call failed, in words for whoever ran the command.
 #[derive(Debug)]
 pub struct Failure {
@@ -142,12 +157,17 @@ impl Api {
             return Ok(Value::Null);
         }
 
-        serde_json::from_str(&body).map_err(|_| {
+        let answer: Value = serde_json::from_str(&body).map_err(|_| {
             Failure::new(format!(
                 "{} didn't answer like an Unmissed server. Check the address.",
                 self.server
             ))
-        })
+        })?;
+        if numbered(&answer) {
+            return Err(Failure::new(OLDER_SERVER));
+        }
+
+        Ok(answer)
     }
 
     /// Sends the call, renewing a sign-in the server turned away once. Anything but a success is
@@ -432,6 +452,31 @@ mod tests {
         let request = &server.requests_to("/api/v1/me")[0];
         assert_eq!(request.headers["unmissed-ids"], "prefixed");
         assert!(request.headers["user-agent"].starts_with("unmissed-cli/"));
+    }
+
+    #[test]
+    fn a_server_from_before_prefixed_ids_is_told_to_update() {
+        let older = [
+            json!([{"id": 1, "name": "Stripe"}]),
+            json!({"webhooks": [{"id": 7, "source": {"id": 1, "name": "Stripe"}}], "next_before": null}),
+            json!({"id": "src_01m8qtdwp0f6z8p94yf18m8tf0", "destinations": [{"id": 3}]}),
+        ];
+        for answer in older {
+            let message = failure(move || Reply::json(200, answer.clone()), Call::get("/api/v1/sources"));
+            assert_eq!(message, OLDER_SERVER);
+        }
+
+        let server = TestServer::start(|_| {
+            Reply::json(
+                200,
+                json!({"id": "wh_01m8tg8fsmeegv9dm2v41zzgs0", "size": 53, "deliveries": [{"attempts_count": 3}]}),
+            )
+        });
+        assert!(
+            api(&server)
+                .send(&Call::get("/api/v1/webhooks/wh_01m8tg8fsmeegv9dm2v41zzgs0"))
+                .is_ok()
+        );
     }
 
     #[test]
