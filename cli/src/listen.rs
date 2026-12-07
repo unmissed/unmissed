@@ -62,12 +62,16 @@ pub fn run(api: &Api, wanted: Option<&str>, forward: &str) -> Result<(), String>
 const OLDER_SERVER: &str =
     "Your Unmissed server is older than this CLI. Update the server: https://unmissed.dev/docs/upgrade";
 
-/// The sources' IDs and names. A server from before prefixed IDs answers with numbers, or has no
-/// `/api/v1` at all.
+/// The sources' IDs and names. A server from before prefixed IDs answers with numbers.
 pub fn sources(api: &Api) -> Result<Vec<Source>, String> {
     let list = match api.send(&Call::get("/api/v1/sources")) {
         Ok(list) => list,
-        Err(failure) if failure.status == Some(404) => return Err(OLDER_SERVER.to_owned()),
+        Err(failure) if failure.status == Some(404) => {
+            return Err(format!(
+                "{} has no Unmissed API. Check the address, or update the server: https://unmissed.dev/docs/upgrade",
+                api.server
+            ));
+        }
         Err(failure) => return Err(failure.message),
     };
     if list
@@ -398,7 +402,9 @@ mod tests {
         };
 
         assert_eq!(super::sources(&api(&numbered)).unwrap_err(), OLDER_SERVER);
-        assert_eq!(super::sources(&api(&before_v1)).unwrap_err(), OLDER_SERVER);
+        assert!(super::sources(&api(&before_v1)).unwrap_err().ends_with(
+            "has no Unmissed API. Check the address, or update the server: https://unmissed.dev/docs/upgrade"
+        ));
         assert_eq!(super::sources(&api(&current)).unwrap()[0].id, STRIPE);
     }
 

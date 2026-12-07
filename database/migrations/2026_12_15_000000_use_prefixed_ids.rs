@@ -14,11 +14,18 @@ use crate::models::{DestinationId, SourceId, WebhookId};
 // Sessions hold the old numbers, so everyone signs in again.
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     // A version still running, like a worker not yet replaced, waits here, so it can't add a row
-    // the map hasn't seen.
-    let tables = TABLES.map(|(table, _)| table).join(", ");
+    // the map hasn't seen. Tables are locked before those they point to, the order its writes
+    // take them in, so it rarely deadlocks with one; if it does, Postgres stops one side, and
+    // either the upgrade runs again at the next start or the worker retries its job.
+    let tables = TABLES
+        .iter()
+        .rev()
+        .map(|(table, _)| *table)
+        .collect::<Vec<_>>()
+        .join(", ");
     run(
         tx,
-        &format!("LOCK TABLE {tables}, metric_counts, sessions IN ACCESS EXCLUSIVE MODE"),
+        &format!("LOCK TABLE metric_counts, sessions, {tables} IN ACCESS EXCLUSIVE MODE"),
     )
     .await?;
 

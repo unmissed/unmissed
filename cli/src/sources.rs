@@ -148,13 +148,7 @@ fn find(api: &Api, wanted: &str) -> Result<(String, String), String> {
         ids::check(wanted, ids::SOURCE)?;
         return Ok((wanted.to_owned(), format!("source {wanted}")));
     }
-    let list: Vec<listen::Source> = serde_json::from_value(api.send(&Call::get("/api/v1/sources"))?).map_err(|_| {
-        format!(
-            "{} didn't answer like an Unmissed server. Check the address.",
-            api.server
-        )
-    })?;
-    let source = listen::pick(&list, Some(wanted))?;
+    let source = listen::pick(&listen::sources(api)?, Some(wanted))?;
 
     Ok((source.id, clean(&source.name)))
 }
