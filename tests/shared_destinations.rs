@@ -384,13 +384,13 @@ async fn the_destination_page_shows_every_source_and_their_deliveries(app: Appli
 }
 
 #[laravel::test]
-async fn the_edit_page_offers_destinations_this_source_doesnt_use_yet(app: Application) -> laravel::Result<()> {
+async fn the_destinations_tab_offers_destinations_this_source_doesnt_use_yet(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let (stripe, _github, shared) = sharing("https://app.test/webhooks").await?;
     let other = create!(Source::factory() { name: "Polar" }).await?;
     let elsewhere = other.add_destination("https://polar.test/webhooks").await?;
 
-    app.get(format!("/sources/{}/edit", stripe.id))
+    app.get(format!("/sources/{}/destinations", stripe.id))
         .acting_as(&user)
         .await
         .assert_inertia()

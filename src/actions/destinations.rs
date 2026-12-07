@@ -190,6 +190,23 @@ pub async fn create(actor: &Actor, input: DestinationInput, to: Option<&Source>)
     }
 
     db::transaction(async |_| {
+        if let Some(source) = to {
+            // Locked so a double submit waits here and then finds the first one's copy.
+            db::query!("SELECT id FROM sources WHERE id = {source.id} FOR NO KEY UPDATE")
+                .statement()
+                .await?;
+            let sends_there = db::query!(
+                "SELECT d.id FROM destinations d JOIN connections c ON c.destination_id = d.id
+                 WHERE c.source_id = {source.id} AND d.url = {input.url}"
+            )
+            .scalar::<DestinationId>()
+            .await?
+            .is_some();
+            if sends_there {
+                invalid!(url => "This source already sends there.");
+            }
+        }
+
         let destination = create!(Destination { ..&input }).await?;
         let connection = match to {
             Some(source) => Some(

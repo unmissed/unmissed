@@ -2,7 +2,7 @@ import { Link, router } from '@inertiajs/react';
 import { cn } from 'cn';
 import { useState } from 'react';
 import { buttonClass, Card, linkClass, PageHeader } from '@/components/ui';
-import { dateTime } from '@/lib/format';
+import { clock, dateTime, dayName } from '@/lib/format';
 
 type Kind = 'sources' | 'destinations' | 'resends' | 'team' | 'tokens' | 'apps' | 'alerts' | 'sign_ins';
 
@@ -38,6 +38,20 @@ const kindLabels: Record<Kind, string> = {
     alerts: 'Alerts',
     sign_ins: 'Sign-ins',
 };
+
+/** Entries newest first, in runs of the same day, so a page reads as a timeline. */
+function byDay(entries: Entry[]): [string, Entry[]][] {
+    const days: [string, Entry[]][] = [];
+
+    for (const entry of entries) {
+        const day = dayName(entry.created_at);
+        const last = days.at(-1);
+        if (last?.[0] === day) last[1].push(entry);
+        else days.push([day, [entry]]);
+    }
+
+    return days;
+}
 
 function query(filters: Filters, before?: string) {
     const params = new URLSearchParams();
@@ -137,7 +151,7 @@ export default function Index({ entries, people, filters, older, paged, keep_day
             >
                 {entries.length === 0 ? (
                     <Card className="mt-4 px-6 py-12 text-center">
-                        <h3 className="font-bold text-ink">
+                        <h3 className="font-semibold text-ink">
                             {paged ? 'No older entries' : filtered ? 'Nothing matches' : 'Nothing logged yet'}
                         </h3>
                         {!paged && (
@@ -154,33 +168,48 @@ export default function Index({ entries, people, filters, older, paged, keep_day
                         )}
                     </Card>
                 ) : (
-                    <Card className="mt-4">
-                        <ol className="divide-y divide-ink/8">
-                            {entries.map((entry) => (
-                                <li
-                                    key={entry.id}
-                                    className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6 sm:px-5"
-                                >
-                                    <div className="min-w-0">
-                                        <p className="text-sm wrap-anywhere text-ink">{entry.sentence}</p>
-                                        {entry.lines.length > 0 && (
-                                            <ul className="mt-1 space-y-0.5 text-[13px] leading-5 wrap-anywhere text-ink-muted">
-                                                {entry.lines.map((line) => (
-                                                    <li key={line}>{line}</li>
-                                                ))}
-                                            </ul>
-                                        )}
-                                    </div>
-                                    <time
-                                        dateTime={entry.created_at}
-                                        className="shrink-0 text-[13px] whitespace-nowrap text-ink-subtle tabular-nums"
-                                    >
-                                        {dateTime(entry.created_at)}
-                                    </time>
-                                </li>
-                            ))}
-                        </ol>
-                    </Card>
+                    <div className="mt-6 space-y-8">
+                        {byDay(entries).map(([day, items]) => (
+                            <section key={day} aria-label={day}>
+                                <h2 className="sticky top-14 z-10 -mx-1 bg-paper/95 px-1 py-1.5 text-sm font-semibold text-ink backdrop-blur-sm lg:top-0">
+                                    {day}
+                                </h2>
+                                <Card className="mt-2">
+                                    <ol className="divide-y divide-ink/8">
+                                        {items.map((entry) => (
+                                            <li
+                                                key={entry.id}
+                                                className="grid gap-x-4 gap-y-1 px-4 py-3 sm:grid-cols-[4.5rem_minmax(0,1fr)] sm:px-5"
+                                            >
+                                                <time
+                                                    dateTime={entry.created_at}
+                                                    title={dateTime(entry.created_at)}
+                                                    className="text-[13px] whitespace-nowrap text-ink-subtle tabular-nums sm:pt-px"
+                                                >
+                                                    {clock(entry.created_at)}
+                                                </time>
+                                                <div className="min-w-0">
+                                                    <p className="text-sm wrap-anywhere text-ink">
+                                                        <span className="mr-2 inline-block rounded-full bg-ink/7 px-2 py-px align-[1px] text-[11px] font-semibold text-ink-muted">
+                                                            {kindLabels[entry.kind]}
+                                                        </span>
+                                                        {entry.sentence}
+                                                    </p>
+                                                    {entry.lines.length > 0 && (
+                                                        <ul className="mt-1.5 space-y-0.5 border-l border-ink/12 pl-3 text-[13px] leading-5 wrap-anywhere text-ink-muted">
+                                                            {entry.lines.map((line) => (
+                                                                <li key={line}>{line}</li>
+                                                            ))}
+                                                        </ul>
+                                                    )}
+                                                </div>
+                                            </li>
+                                        ))}
+                                    </ol>
+                                </Card>
+                            </section>
+                        ))}
+                    </div>
                 )}
             </div>
 

@@ -139,7 +139,7 @@ function Choice({
     defaultChecked?: boolean;
 }) {
     return (
-        <label className="flex cursor-pointer items-start gap-3 rounded-lg bg-white p-3 ring-1 ring-ink/15 has-checked:ring-2 has-checked:ring-kingfisher">
+        <label className="flex cursor-pointer items-start gap-3 rounded-control bg-sheet p-3 ring-1 ring-ink/15 has-checked:ring-2 has-checked:ring-kingfisher">
             <input
                 type="radio"
                 name="access"

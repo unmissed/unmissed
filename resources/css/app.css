@@ -10,31 +10,60 @@
     --font-sans: 'Figtree', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji';
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
+    /* Brand. Ink is for dark surfaces and text on light ones, Paper the reverse. */
     --color-ink: #0e1428;
     --color-ink-soft: #283049;
-    /* Secondary text. Each keeps at least 4.5:1 on both white and paper. */
+    /* Raised surfaces and hairlines on Ink, for the sidebar and the receiving URL. */
+    --color-ink-raised: #19213d;
+    --color-ink-line: #2b3456;
+    /* Secondary text. Each keeps at least 4.5:1 on paper and on sheet. */
     --color-ink-muted: #4f5568;
-    --color-ink-subtle: #626879;
-    --color-ink-faint: #6f7586;
+    --color-ink-subtle: #5d6375;
+    --color-ink-faint: #6a7082;
     --color-control: #818798;
     --color-paper: #f5f1e8;
     --color-paper-deep: #ebe5d8;
+    /* Panels sit on paper as a lighter sheet, so the page never turns stark white. */
+    --color-sheet: #fcfbf7;
+    /* Links and secondary accents. */
     --color-kingfisher: #2e9bff;
     --color-kingfisher-deep: #0a5fb3;
+    /* The primary action, and the one thing that marks a webhook arriving. Use sparingly. */
     --color-amber: #ff8a1f;
     --color-amber-deep: #e06f00;
     --color-amber-ink: #8f4500;
+
+    /* Panels round more than the controls inside them; buttons are pills. */
+    --radius-panel: 1rem;
+    --radius-control: 0.625rem;
+
+    --text-title: 1.75rem;
+    --text-title--line-height: 2.125rem;
+    --text-title--letter-spacing: -0.022em;
+    --text-title--font-weight: 650;
 
     --ease-out: cubic-bezier(0.2, 0, 0, 1);
 
     --animate-rise: rise 220ms var(--ease-out) both;
     --animate-ripple: ripple 2.4s var(--ease-out) infinite;
     --animate-ripple-twice: ripple 2.4s var(--ease-out) 2 both;
+    --animate-arrive: arrive 1.8s var(--ease-out) infinite;
 
     @keyframes rise {
         from {
             opacity: 0;
             translate: 0 6px;
+        }
+    }
+
+    /* A webhook landing: the amber dot swells and settles. */
+    @keyframes arrive {
+        0%,
+        100% {
+            box-shadow: 0 0 0 0 rgb(255 138 31 / 0.55);
+        }
+        60% {
+            box-shadow: 0 0 0 7px rgb(255 138 31 / 0);
         }
     }
 
@@ -51,6 +80,17 @@
 }
 
 @layer base {
+    /* Room for the scrollbar on every page, so a short page and a long one line up. */
+    html {
+        scrollbar-gutter: stable;
+    }
+
+    /* A page that's Ink edge to edge paints the scrollbar's room Ink too. */
+    html:has(.ink-page),
+    html:has(.ink-page) body {
+        background: var(--color-ink);
+    }
+
     body {
         background: var(--color-paper);
         color: var(--color-ink);
@@ -80,7 +120,7 @@
 @utility control {
     display: block;
     min-height: 2.5rem;
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-control);
     border: 1px solid var(--color-control);
     background-color: white;
     padding: 0.5rem 0.75rem;

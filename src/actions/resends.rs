@@ -9,7 +9,7 @@ use serde_json::json;
 
 use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
-use crate::actions::search::{self, EventStatus, Filters, Picking};
+use crate::actions::search::{self, EventStatus, Filters, Moment, Picking};
 use crate::actions::{deliveries, filters, webhooks};
 use crate::models::{
     AuditAction, Connection, Destination, DestinationId, Role, Source, SourceId, TeamPolicy, Webhook, WebhookId,
@@ -90,6 +90,55 @@ pub async fn one(
     .await?;
 
     Ok(resent.then_some(destinations))
+}
+
+/// The webhooks a source received before it had a destination. Nothing sent them anywhere, and
+/// nothing will by itself, so they wait for a resend. `None` while the source has no destination,
+/// or while every destination has a filter: some might match none, and the offer would never clear.
+pub async fn backlog(source: &Source) -> laravel::Result<Option<Filters>> {
+    let connections = source.connections().await?;
+    let filtered = |connection: &Connection| {
+        connection
+            .filter_field
+            .as_deref()
+            .is_some_and(|field| !field.is_empty())
+    };
+    if connections.iter().all(filtered) {
+        return Ok(None);
+    }
+    let first = connections.iter().map(|connection| connection.created_at).min();
+
+    Ok(first.map(|connected| Filters {
+        source_id: Some(source.id),
+        status: Some(EventStatus::Skipped),
+        until: Some(Moment::At(connected)),
+        ..Filters::default()
+    }))
+}
+
+/// How many of the [`backlog`] this person could resend, up to one more than a resend sends.
+pub async fn backlog_count(actor: &Actor, source: &Source) -> laravel::Result<usize> {
+    if actor.role() == Role::Viewer {
+        return Ok(0);
+    }
+    let Some(filters) = backlog(source).await? else {
+        return Ok(0);
+    };
+    let picking = Picking::Resending {
+        admin: actor.role() == Role::Admin,
+    };
+
+    Ok(search::matching(&filters, None, MAX_BULK + 1, picking).await?.len())
+}
+
+/// Sends the [`backlog`] where it goes now. Returns how many webhooks were queued.
+pub async fn send_backlog(actor: &Actor, source: &Source) -> laravel::Result<u64> {
+    actor.authorize(TeamPolicy::resend, ()).await?;
+
+    match backlog(source).await? {
+        Some(filters) => Ok(bulk(actor, &filters, None, false).await?.resent),
+        None => Ok(0),
+    }
 }
 
 /// What a bulk resend matched and sent.

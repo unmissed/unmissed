@@ -2,20 +2,21 @@ use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
-use laravel::validation::invalid;
 use serde::{Deserialize, Serialize};
 
+pub mod backlog;
 pub mod connections;
 pub mod destinations;
 pub mod replays;
 
 use crate::actions::actor::Actor;
+use crate::actions::resends;
 pub use crate::actions::search::EventStatus;
 use crate::actions::search::{self, Filters, Moment};
 use crate::actions::sources::{self, SourceInput};
 use crate::http::handlers::ingest;
 use crate::models::{
-    Connection, Destination, DestinationId, FilterOn, Secret, Source, SourceId, TeamPolicy, WebhookId,
+    Connection, Destination, DestinationId, FilterOn, Role, Secret, Source, SourceId, TeamPolicy, WebhookId,
 };
 
 #[laravel::query]
@@ -108,7 +109,7 @@ enum Health {
 /// A destination as one source sees it: its own settings, this source's filter, and who else
 /// sends there, since its address and rate limit apply to them too.
 #[derive(Serialize)]
-struct ConnectedDestination {
+pub(crate) struct ConnectedDestination {
     #[serde(flatten)]
     destination: Destination,
     filter_on: Option<FilterOn>,
@@ -120,14 +121,14 @@ struct ConnectedDestination {
 
 /// Another source's destination, named by its sources too, since two can share a URL.
 #[derive(Serialize, db::FromRow)]
-struct DestinationChoice {
+pub(crate) struct DestinationChoice {
     id: DestinationId,
     url: String,
     #[db(json)]
     sources: Vec<String>,
 }
 
-async fn connected_destinations(source: &Source) -> laravel::Result<Vec<ConnectedDestination>> {
+pub(crate) async fn connected_destinations(source: &Source) -> laravel::Result<Vec<ConnectedDestination>> {
     let connected = source.connected().await?;
     let ids: Vec<DestinationId> = connected.iter().map(|(_, destination)| destination.id).collect();
     let others = Connection::query()
@@ -161,6 +162,22 @@ async fn connected_destinations(source: &Source) -> laravel::Result<Vec<Connecte
             destination,
         })
         .collect())
+}
+
+/// Destinations this source doesn't send to yet, for connecting.
+pub(crate) async fn destination_choices(source: &Source) -> laravel::Result<Vec<DestinationChoice>> {
+    db::query!(
+        "SELECT d.id, d.url,
+                COALESCE(json_agg(s.name ORDER BY s.name) FILTER (WHERE s.id IS NOT NULL), '[]') AS sources
+         FROM destinations d
+         LEFT JOIN connections c ON c.destination_id = d.id
+         LEFT JOIN sources s ON s.id = c.source_id
+         WHERE NOT EXISTS (SELECT 1 FROM connections mine WHERE mine.destination_id = d.id AND mine.source_id = {source.id})
+         GROUP BY d.id
+         ORDER BY d.url, d.id"
+    )
+    .select_as::<DestinationChoice>()
+    .await
 }
 
 #[derive(db::FromRow)]
@@ -301,10 +318,10 @@ pub async fn create(me: Actor) -> laravel::Result<Page> {
     Ok(inertia::render("Sources/Create", props! {}))
 }
 
+/// The first destination is optional here: the source's page asks for it next, so the receiving
+/// URL comes first.
 pub async fn store(me: Actor, Valid(form): Valid<SourceInput>) -> laravel::Result<Redirect> {
-    if form.forward_url.is_none() {
-        invalid!(forward_url => "Enter where to forward webhooks.");
-    }
+    let forwards = form.forward_url.is_some();
     let awaits_secret = form.awaits_secret();
 
     let source = sources::create(&me, form).await?;
@@ -317,7 +334,8 @@ pub async fn store(me: Actor, Valid(form): Valid<SourceInput>) -> laravel::Resul
                 scheme.sender()
             ),
         )?,
-        None => inertia::flash("toast", "Source created. Point your provider at the receiving URL.")?,
+        None if forwards => inertia::flash("toast", "Source created. Point your provider at the receiving URL.")?,
+        None => inertia::flash("toast", "Source created. Next, choose where its webhooks go.")?,
     }
 
     Ok(redirect!(show, &source))
@@ -335,11 +353,22 @@ pub async fn show(me: Actor, source: Source, Query(filters): Query<EventFilters>
     let matching_filters = filters.on(&source);
     let filtered = matching_filters.any();
     let signatures_unchecked = source.signatures_unchecked();
+    // A source with nowhere to send its webhooks asks for a destination right on its page.
+    let others = if destinations.is_empty() && me.role() == Role::Admin {
+        destination_choices(&source).await?
+    } else {
+        Vec::new()
+    };
 
     Ok(inertia::render(
         "Sources/Show",
         props! {
-            source, receiving_url, destinations, events, older, paged, filtered, filters, signatures_unchecked,
+            source, receiving_url, destinations, others, events, older, paged, filtered, filters, signatures_unchecked,
+            // Lazy, so the Webhooks tab's poll, which asks only for the events, doesn't count it every time.
+            backlog => inertia::lazy({
+                let (me, source) = (me.clone(), source.clone());
+                async move || resends::backlog_count(&me, &source).await
+            }),
             matching => inertia::defer(async move || replays::matching(&me, &matching_filters).await),
         },
     ))
@@ -356,22 +385,10 @@ pub async fn edit(me: Actor, source: Source) -> laravel::Result<Page> {
         Secret::Unreadable => (false, true),
     };
     let destinations = connected_destinations(&source).await?;
-    let others = db::query!(
-        "SELECT d.id, d.url,
-                COALESCE(json_agg(s.name ORDER BY s.name) FILTER (WHERE s.id IS NOT NULL), '[]') AS sources
-         FROM destinations d
-         LEFT JOIN connections c ON c.destination_id = d.id
-         LEFT JOIN sources s ON s.id = c.source_id
-         WHERE NOT EXISTS (SELECT 1 FROM connections mine WHERE mine.destination_id = d.id AND mine.source_id = {source.id})
-         GROUP BY d.id
-         ORDER BY d.url, d.id"
-    )
-    .select_as::<DestinationChoice>()
-    .await?;
 
     Ok(inertia::render(
         "Sources/Edit",
-        props! { source, receiving_url, has_signing_secret, unreadable_secret, destinations, others },
+        props! { source, receiving_url, has_signing_secret, unreadable_secret, destinations },
     ))
 }
 

@@ -1,5 +1,5 @@
 use app::actions::webhooks;
-use app::models::{Delivery, DeliveryStatus, SignatureScheme, Source, User, Webhook, WebhookId};
+use app::models::{AuditEntry, Delivery, DeliveryStatus, SignatureScheme, Source, User, Webhook, WebhookId};
 use laravel::model::update;
 use laravel::testing::prelude::*;
 use serde_json::json;
@@ -248,6 +248,97 @@ async fn a_capped_bulk_resend_queues_the_oldest_of_the_newest_first(app: Applica
         .first_or_fail()
         .await?;
     assert_eq!(next.webhook_id, oldest[1]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn webhooks_from_before_the_first_destination_can_be_sent_once_there_is_one(
+    app: Application,
+) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let viewer = User::factory().viewer().create().await?;
+    let source = Source::factory().create().await?;
+    receive(&source, "a").await?;
+    receive(&source, "b").await?;
+    let tab = format!("/sources/{}/destinations", source.id);
+    let send = format!("/sources/{}/backlog", source.id);
+
+    // With nowhere to send them, there's nothing to offer yet.
+    app.get(&tab)
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("backlog", 0);
+    app.post(&send).acting_as(&viewer).await.assert_forbidden();
+
+    app.post(&tab)
+        .acting_as(&admin)
+        .form([("url", "https://app.test/webhooks")])
+        .await
+        .assert_redirect();
+    receive(&source, "c").await?;
+
+    app.get(&tab)
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("backlog", 2);
+    app.get(format!("/sources/{}", source.id))
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("backlog", 2);
+    app.get(&tab)
+        .acting_as(&viewer)
+        .await
+        .assert_inertia()
+        .equals("backlog", 0);
+    app.post(&send).acting_as(&viewer).await.assert_forbidden();
+
+    app.post(&send)
+        .acting_as(&admin)
+        .header("referer", &tab)
+        .await
+        .assert_redirect_to(&tab);
+
+    app.assert_database_count("deliveries", 3).await;
+    let audited = AuditEntry::query()
+        .order_by(AuditEntry::id.desc())
+        .first_or_fail()
+        .await?;
+    assert!(audited.lines()[0].starts_with("Matching status not sent, received before "));
+    app.get(&tab)
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("backlog", 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn early_webhooks_are_not_offered_while_every_destination_filters(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let source = Source::factory().create().await?;
+    receive(&source, r#"{"type":"customer.created"}"#).await?;
+    let tab = format!("/sources/{}/destinations", source.id);
+
+    app.post(&tab)
+        .acting_as(&admin)
+        .form([
+            ("url", "https://app.test/webhooks"),
+            ("filter_field", "type"),
+            ("filter_values", "invoice.*"),
+        ])
+        .await
+        .assert_redirect();
+
+    app.get(&tab)
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("backlog", 0);
 
     Ok(())
 }

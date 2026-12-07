@@ -1,16 +1,19 @@
 import { Link, router, usePage, usePoll } from '@inertiajs/react';
+import { ArrowRightIcon } from '@phosphor-icons/react/dist/ssr/ArrowRight';
 import { cn } from 'cn';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import {
+    BreakableUrl,
     buttonClass,
     Card,
     Chip,
-    CopyField,
+    CopyButton,
+    eyebrowLinkClass,
     labelClass,
     linkClass,
     PageHeader,
     StatusBadge,
-    eyebrowLinkClass,
+    useCopy,
 } from '@/components/ui';
 import { dateTime, timeAgo } from '@/lib/format';
 import type { DestinationDelivery, DestinationHealth } from '@/types';
@@ -22,16 +25,25 @@ interface Props {
     paged: boolean;
 }
 
-function host(url: string) {
-    try {
-        return new URL(url).host;
-    } catch {
-        return url;
+function Status({ destination }: { destination: DestinationHealth }) {
+    if (destination.down_since) {
+        return (
+            <span title={dateTime(destination.down_since)}>
+                <Chip tone="red" live>
+                    Down since {timeAgo(destination.down_since)}
+                    {destination.waiting > 0 && ` · ${destination.waiting.toLocaleString()} held`}
+                </Chip>
+            </span>
+        );
     }
-}
+    if (destination.waiting > 0) {
+        return <Chip tone="neutral">{destination.waiting.toLocaleString()} sending</Chip>;
+    }
+    if (destination.last_delivered_at) {
+        return <Chip tone="good">Accepting webhooks</Chip>;
+    }
 
-function waiting(count: number) {
-    return count === 1 ? '1 webhook waiting' : `${count.toLocaleString()} webhooks waiting`;
+    return <span className="text-[13px] text-paper/60">Nothing sent yet</span>;
 }
 
 function tries(delivery: DestinationDelivery) {
@@ -63,9 +75,16 @@ function EventName({ delivery }: { delivery: DestinationDelivery }) {
     );
 }
 
+/** The address without its scheme, which is what tells two destinations on one host apart. */
+function address(url: string) {
+    return url.replace(/^https?:\/\//, '');
+}
+
 export default function Show({ destination, deliveries, older, paged }: Props) {
     usePoll(3000, { only: ['destination', 'deliveries', 'older'] });
     const admin = usePage().props.auth.user?.role === 'admin';
+    const { state, copy } = useCopy(destination.url);
+    const sources = destination.sources;
 
     return (
         <>
@@ -75,109 +94,107 @@ export default function Show({ destination, deliveries, older, paged }: Props) {
                         Destinations
                     </Link>
                 }
-                title={host(destination.url)}
+                title={
+                    <span className="font-mono text-[0.85em] tracking-tight break-all">{address(destination.url)}</span>
+                }
             />
 
-            <Card className="mt-6 grid gap-x-8 gap-y-5 p-5 md:grid-cols-2">
-                <div className="min-w-0">
-                    <div className={labelClass}>Sends to</div>
-                    <div className="mt-2">
-                        <CopyField value={destination.url} label="Copy destination URL" />
-                    </div>
-                    <dl className="mt-4 grid grid-cols-2 gap-4 text-sm">
-                        <div>
-                            <dt className={labelClass}>Right now</dt>
-                            <dd className="mt-1">
-                                {destination.down_since ? (
-                                    <span title={dateTime(destination.down_since)}>
-                                        <Chip tone="red" live>
-                                            Down since {timeAgo(destination.down_since)}
-                                        </Chip>
-                                    </span>
-                                ) : destination.waiting > 0 ? (
-                                    <Chip tone="neutral">{waiting(destination.waiting)}</Chip>
-                                ) : destination.last_delivered_at ? (
-                                    <Chip tone="good">Accepting webhooks</Chip>
-                                ) : (
-                                    <span className="text-ink-muted">Nothing sent yet</span>
-                                )}
-                            </dd>
-                        </div>
-                        <div>
-                            <dt className={labelClass}>Last delivered</dt>
-                            <dd
-                                className="mt-1 text-ink-muted"
-                                title={
-                                    destination.last_delivered_at ? dateTime(destination.last_delivered_at) : undefined
-                                }
-                            >
-                                {destination.last_delivered_at ? timeAgo(destination.last_delivered_at) : 'Never'}
-                            </dd>
-                        </div>
-                        <div className="col-span-2">
-                            <dt className={labelClass}>Rate limit</dt>
-                            <dd className="mt-1 text-ink-muted">
-                                {destination.rate ? `${destination.rate}, across every source` : 'No limit'}
-                            </dd>
-                        </div>
-                    </dl>
-                </div>
-                <div className="min-w-0">
-                    <div className={labelClass}>Gets webhooks from</div>
-                    {destination.sources.length === 0 && (
-                        <>
-                            <p className="mt-2 text-sm text-ink-muted">
-                                No source sends here. Connect it from a source's settings to use it again.
-                            </p>
-                            {admin && (
-                                <div className="mt-4">
-                                    <ConfirmDialog
-                                        destructive
-                                        title="Delete this destination?"
-                                        description={`${destination.url} and its delivery history are deleted.`}
-                                        action="Delete destination"
-                                        onConfirm={(visit) => router.delete(`/destinations/${destination.id}`, visit)}
-                                    >
-                                        Delete destination
-                                    </ConfirmDialog>
-                                </div>
-                            )}
-                        </>
-                    )}
-                    <ul className="mt-2 space-y-2">
-                        {destination.sources.map((source) => (
-                            <li key={source.id}>
-                                <Link
-                                    href={`/sources/${source.id}`}
-                                    className="flex min-h-10 items-center justify-between gap-3 rounded-lg bg-paper/60 px-3 text-sm ring-1 ring-ink/8 transition-colors duration-150 hover:bg-paper hover:ring-ink/15"
-                                >
-                                    <span className="truncate font-semibold text-ink">{source.name}</span>
+            <div className="relative mt-6 grid gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)] md:gap-3">
+                <section
+                    aria-label="Gets webhooks from"
+                    className="flex min-w-0 flex-col rounded-panel bg-sheet p-4 ring-1 ring-ink/10 sm:p-5"
+                >
+                    <h2 className="text-[13px] font-semibold text-ink-muted">Gets webhooks from</h2>
+                    {sources.length === 0 ? (
+                        <p className="mt-2.5 text-sm text-ink-muted">
+                            No source sends here. Connect it from a source to use it again.
+                        </p>
+                    ) : (
+                        <ul className="mt-2 space-y-0.5">
+                            {sources.map((source) => (
+                                <li key={source.id} className="flex items-baseline justify-between gap-3 text-sm">
+                                    <Link href={`/sources/${source.id}`} className={cn(linkClass, 'truncate')}>
+                                        {source.name}
+                                    </Link>
                                     {source.waiting > 0 && (
-                                        <span className="shrink-0 text-ink-subtle tabular-nums">
-                                            {waiting(source.waiting)}
+                                        <span className="shrink-0 text-[13px] text-ink-subtle tabular-nums">
+                                            {source.waiting.toLocaleString()}{' '}
+                                            {destination.down_since ? 'held' : 'sending'}
                                         </span>
                                     )}
-                                </Link>
-                            </li>
-                        ))}
-                    </ul>
-                    {admin && destination.sources.length > 0 && (
-                        <p className="mt-3 text-[13px] leading-5 text-ink-subtle">
-                            To change its address, rate limit or filters, edit{' '}
-                            <Link href={`/sources/${destination.sources[0].id}/edit`} className={linkClass}>
-                                {destination.sources.length === 1 ? 'its source' : 'any source sending here'}
-                            </Link>
-                            .
-                        </p>
+                                </li>
+                            ))}
+                        </ul>
                     )}
-                </div>
-            </Card>
+                </section>
+                <span
+                    aria-hidden
+                    className="absolute top-1/2 left-1/2 z-10 hidden size-7 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-paper text-ink ring-1 ring-ink/15 md:left-[calc(37%+0.1rem)] md:grid"
+                >
+                    <ArrowRightIcon weight="bold" className="size-3.5" />
+                </span>
+                <section aria-label="Address" className="on-ink rounded-panel bg-ink p-4 text-paper sm:p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                        <h2 className="text-[13px] font-semibold text-paper/70">Address</h2>
+                        <Status destination={destination} />
+                    </div>
+                    <div className="mt-2.5 flex flex-col gap-3 sm:flex-row sm:items-center">
+                        <code
+                            className="min-w-0 flex-1 font-mono text-[15px] leading-6 wrap-anywhere text-paper select-all sm:truncate"
+                            title={destination.url}
+                        >
+                            <BreakableUrl url={destination.url} />
+                        </code>
+                        <CopyButton
+                            value={destination.url}
+                            label="Copy destination URL"
+                            idle="Copy URL"
+                            state={state}
+                            onCopy={copy}
+                            className={cn(buttonClass('onInk', 'sm'), 'min-w-28 self-start text-ink! sm:self-auto')}
+                        />
+                    </div>
+                    <p className="mt-3 text-[13px] text-paper/60">
+                        {destination.rate ? `${destination.rate}, shared by every source` : 'No rate limit'}
+                        {destination.last_delivered_at && (
+                            <span title={dateTime(destination.last_delivered_at)}>
+                                {' '}
+                                · last delivered {timeAgo(destination.last_delivered_at)}
+                            </span>
+                        )}
+                    </p>
+                </section>
+            </div>
 
-            <h2 className="mt-10 text-lg font-bold text-ink">Deliveries</h2>
+            {admin &&
+                (sources.length > 0 ? (
+                    <p className="mt-3 text-[13px] text-ink-subtle">
+                        Change its address, rate limit or filter from{' '}
+                        <Link href={`/sources/${sources[0].id}/destinations`} className={linkClass}>
+                            {sources.length === 1 ? sources[0].name : 'any source sending here'}
+                        </Link>
+                        .
+                    </p>
+                ) : (
+                    <div className="mt-4">
+                        <ConfirmDialog
+                            destructive
+                            size="sm"
+                            title="Delete this destination?"
+                            description={`${destination.url} and its delivery history are deleted.`}
+                            action="Delete destination"
+                            onConfirm={(visit) => router.delete(`/destinations/${destination.id}`, visit)}
+                        >
+                            Delete destination
+                        </ConfirmDialog>
+                    </div>
+                ))}
+
+            <h2 className="mt-10 text-lg font-semibold text-ink">Deliveries</h2>
 
             {deliveries.length === 0 ? (
                 <Card className="mt-4 px-6 py-12 text-center">
-                    <h3 className="font-bold text-ink">{paged ? 'No older deliveries' : 'No deliveries yet'}</h3>
+                    <h3 className="font-semibold text-ink">{paged ? 'No older deliveries' : 'No deliveries yet'}</h3>
                     {!paged && (
                         <p className="mx-auto mt-2 max-w-md text-sm text-pretty text-ink-muted">
                             Webhooks from its sources show up here as they're sent.
@@ -277,4 +294,4 @@ export default function Show({ destination, deliveries, older, paged }: Props) {
     );
 }
 
-Show.layout = ({ destination }: Props) => ({ title: host(destination.url) });
+Show.layout = ({ destination }: Props) => ({ title: address(destination.url) });

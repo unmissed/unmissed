@@ -1,29 +1,22 @@
 import { Deferred, Link, router, usePage, usePoll } from '@inertiajs/react';
+import { CheckIcon } from '@phosphor-icons/react/dist/ssr/Check';
 import { MagnifyingGlassIcon } from '@phosphor-icons/react/dist/ssr/MagnifyingGlass';
 import { cn } from 'cn';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { retentionLabel, senderName } from '@/components/SourceForm';
-import ConfirmDialog from '@/components/ConfirmDialog';
+import AddDestination from '@/components/AddDestination';
 import CodeBlock from '@/components/CodeBlock';
-import {
-    buttonClass,
-    Card,
-    Chip,
-    CopyField,
-    labelClass,
-    linkClass,
-    PageHeader,
-    StatusBadge,
-    eyebrowLinkClass,
-} from '@/components/ui';
-import { bytes, dateTime, listOf, timeAgo } from '@/lib/format';
-import type { ConnectedDestination, EventFilters, EventRow, Source } from '@/types';
-import mark from '../../../images/unmissed-mark-on-light.svg';
+import ConfirmDialog from '@/components/ConfirmDialog';
+import SourceHeader, { Backlog } from '@/components/SourceHeader';
+import { retentionLabel, senderName } from '@/components/SourceForm';
+import { buttonClass, Card, Chip, labelClass, linkClass, StatusBadge } from '@/components/ui';
+import { bytes, count, dateTime, timeAgo } from '@/lib/format';
+import type { ConnectedDestination, DestinationChoice, EventFilters, EventRow, Source } from '@/types';
 
 interface Props {
     source: Source;
     receiving_url: string | null;
     destinations: ConnectedDestination[];
+    others: DestinationChoice[];
     events: EventRow[];
     older: string | null;
     paged: boolean;
@@ -31,6 +24,7 @@ interface Props {
     filters: EventFilters;
     signatures_unchecked: boolean;
     matching?: number | null;
+    backlog: number;
 }
 
 function UncheckedBanner({ source, admin }: { source: Source; admin: boolean }) {
@@ -39,18 +33,129 @@ function UncheckedBanner({ source, admin }: { source: Source; admin: boolean }) 
     return (
         <div
             role="alert"
-            className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-amber/15 px-4 py-3 text-sm text-amber-ink ring-1 ring-amber/40"
+            className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-panel bg-amber/12 px-4 py-3 text-sm text-amber-ink ring-1 ring-amber/40"
         >
             <p>
                 Signatures aren't checked yet, so a fake webhook would get through.{' '}
                 {admin ? `Paste ${sender}'s signing secret to block them.` : 'Ask an admin to add the signing secret.'}
             </p>
             {admin && (
-                <Link href={`/sources/${source.id}/edit`} className={buttonClass('secondary')}>
+                <Link href={`/sources/${source.id}/edit`} className={buttonClass('secondary', 'sm')}>
                     Add signing secret
                 </Link>
             )}
         </div>
+    );
+}
+
+function Step({
+    number,
+    done = false,
+    last = false,
+    title,
+    children,
+}: {
+    number: number;
+    done?: boolean;
+    last?: boolean;
+    title: ReactNode;
+    children: ReactNode;
+}) {
+    return (
+        <li className="relative grid grid-cols-[2rem_minmax(0,1fr)] gap-x-4 pb-10 last:pb-0">
+            {!last && <span aria-hidden className="absolute top-9 bottom-1 left-4 w-px -translate-x-1/2 bg-ink/15" />}
+            <span
+                aria-hidden
+                className={cn(
+                    'grid size-8 place-items-center rounded-full text-sm font-bold tabular-nums',
+                    done ? 'bg-kingfisher-deep text-white' : 'bg-ink text-paper',
+                )}
+            >
+                {done ? <CheckIcon weight="bold" className="size-4" /> : number}
+            </span>
+            <div className="min-w-0 pt-1">
+                <h2 className="text-base font-semibold text-ink">
+                    {title}
+                    {done && <span className="sr-only"> (done)</span>}
+                </h2>
+                <div className="mt-1.5 text-sm text-ink-muted">{children}</div>
+            </div>
+        </li>
+    );
+}
+
+/** A source that hasn't had a webhook yet: hand out the URL, choose where webhooks go, then send a test. */
+function SetupGuide({
+    source,
+    receivingUrl,
+    destinations,
+    others,
+    arrived,
+    onDraft,
+}: {
+    source: Source;
+    receivingUrl: string | null;
+    destinations: ConnectedDestination[];
+    others: DestinationChoice[];
+    /** A webhook came in while a destination was half typed, so the guide stays until it's added. */
+    arrived: boolean;
+    onDraft: (drafting: boolean) => void;
+}) {
+    const admin = usePage().props.auth.user?.role === 'admin';
+    const connected = destinations.length > 0;
+
+    return (
+        <ol aria-label={`Set up ${source.name}`} className="mt-8">
+            <Step number={1} title={`Give ${source.name} the receiving URL`}>
+                <p>
+                    {receivingUrl
+                        ? `Copy it from above and paste it where ${source.name} asks for a webhook endpoint.`
+                        : `An admin pastes it where ${source.name} asks for a webhook endpoint.`}
+                </p>
+            </Step>
+            <Step
+                number={2}
+                done={connected}
+                title={connected ? `Sends to ${count(destinations.length, 'destination')}` : 'Choose where webhooks go'}
+            >
+                {connected ? (
+                    <p>
+                        Each one gets every webhook its filter lets through.{' '}
+                        {admin && (
+                            <Link href={`/sources/${source.id}/destinations`} className={linkClass}>
+                                Add another destination
+                            </Link>
+                        )}
+                    </p>
+                ) : admin ? (
+                    <>
+                        <p>Your app, or any URL that should get these webhooks. You can add more than one.</p>
+                        <Card className="mt-4 p-4 sm:p-5">
+                            <AddDestination source={source} others={others} first onDraft={onDraft} />
+                        </Card>
+                    </>
+                ) : (
+                    <p>New webhooks are kept but not sent anywhere. Ask an admin to add a destination.</p>
+                )}
+            </Step>
+            <Step number={3} last title="Send a test webhook">
+                <p className="flex items-center gap-2.5" role="status">
+                    <span aria-hidden className="size-2 shrink-0 animate-arrive rounded-full bg-amber" />
+                    {arrived
+                        ? 'Your first webhook arrived. Add the destination above to see it.'
+                        : 'Watching for the first webhook. It shows up here by itself.'}
+                </p>
+                {receivingUrl && (
+                    <div className="mt-4">
+                        <CodeBlock
+                            label="Copy test command"
+                            note="Terminal"
+                            code={`curl -X POST ${receivingUrl} \\\n  -H 'content-type: application/json' \\\n  -d '{"hello":"world"}'`}
+                        />
+                    </div>
+                )}
+            </Step>
+        </ol>
     );
 }
 
@@ -110,7 +215,7 @@ const statusLabels = {
     delivered: 'Delivered',
     rejected: 'Rejected',
     duplicate: 'Duplicate',
-    skipped: 'Filtered out',
+    skipped: 'Not sent',
 };
 
 const sinceLabels = { '1h': 'Last hour', '24h': 'Last 24 hours', '7d': 'Last 7 days', '30d': 'Last 30 days' };
@@ -202,7 +307,7 @@ function FilterBar({
     }, [q]);
 
     return (
-        <div className="mt-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+        <div className="mt-6 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
             <div className="relative col-span-2 min-w-0 sm:flex-1 sm:basis-56">
                 <MagnifyingGlassIcon
                     weight="bold"
@@ -231,7 +336,7 @@ function FilterBar({
                 <option value="delivered">Delivered</option>
                 <option value="rejected">Rejected</option>
                 <option value="duplicate">Duplicate</option>
-                <option value="skipped">Filtered out</option>
+                <option value="skipped">Not sent</option>
             </select>
             <select
                 value={filters.since ?? ''}
@@ -272,7 +377,7 @@ function EventStatus({ event }: { event: EventRow }) {
 
     return (
         <Chip tone="neutral" dot={false}>
-            Filtered out
+            Not sent
         </Chip>
     );
 }
@@ -298,7 +403,7 @@ function Attempts({ event, brief = false }: { event: EventRow; brief?: boolean }
     return (
         <>
             {event.status === null ? (
-                <span>{event.duplicate_of ? `Duplicate of ${event.duplicate_of}` : 'Not forwarded'}</span>
+                <span>{event.duplicate_of ? `Duplicate of ${event.duplicate_of}` : 'No destination took it'}</span>
             ) : (
                 <span className="text-ink-muted">{attempts(event)}</span>
             )}
@@ -314,6 +419,7 @@ export default function Show({
     source,
     receiving_url,
     destinations,
+    others,
     events,
     older,
     paged,
@@ -321,6 +427,7 @@ export default function Show({
     filters,
     signatures_unchecked,
     matching,
+    backlog,
 }: Props) {
     // A function, because usePoll keeps plain options from mount and filters change without remounting.
     usePoll(3000, () => ({ only: filtered ? ['events', 'older', 'matching'] : ['events', 'older'] }));
@@ -332,306 +439,241 @@ export default function Show({
     const [failed, setFailed] = useState(false);
     // Stale from the first keystroke until the newest search has loaded, so nothing acts on results about to change.
     const busy = visits > 0 || (q.trim() || null) !== (filters.q?.trim() || null);
+    // Typing a destination holds the guide, so a webhook arriving meanwhile doesn't throw the draft away.
+    const [drafting, setDrafting] = useState(false);
+    const settingUp = !filtered && !paged && (events.length === 0 || drafting);
 
     return (
         <>
-            <PageHeader
-                eyebrow={
-                    <Link href="/sources" className={eyebrowLinkClass}>
-                        Sources
-                    </Link>
-                }
-                title={source.name}
-            >
-                {admin && (
-                    <Link href={`/sources/${source.id}/edit`} className={buttonClass('secondary')}>
-                        Edit
-                    </Link>
-                )}
-            </PageHeader>
+            <SourceHeader
+                source={source}
+                receivingUrl={receiving_url}
+                destinations={destinations.map((destination) => destination.url)}
+                tab="webhooks"
+            />
 
             {signatures_unchecked && <UncheckedBanner source={source} admin={admin} />}
 
-            <Card className="mt-6 grid gap-x-8 gap-y-5 p-5 md:grid-cols-2">
-                <div className="min-w-0">
-                    <div className={labelClass}>Receiving URL</div>
-                    {receiving_url ? (
-                        <div className="mt-2">
-                            <CopyField value={receiving_url} label="Copy receiving URL" />
-                        </div>
-                    ) : (
-                        <p className="mt-2 text-sm text-ink-muted">
-                            Hidden from viewers, since anyone with it can send webhooks.
-                        </p>
-                    )}
-                </div>
-                <div className="min-w-0">
-                    <div className={labelClass}>Forwards to</div>
+            {settingUp ? (
+                <SetupGuide
+                    source={source}
+                    receivingUrl={receiving_url}
+                    destinations={destinations}
+                    others={others}
+                    arrived={events.length > 0}
+                    onDraft={setDrafting}
+                />
+            ) : (
+                <>
                     {destinations.length === 0 && (
-                        <p className="mt-2 text-sm text-ink-muted">
-                            No destinations, so new webhooks go nowhere.{' '}
-                            {admin && (
-                                <Link href={`/sources/${source.id}/edit`} className={linkClass}>
-                                    Add one
+                        <p className="mt-6 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-panel bg-sheet px-4 py-3 text-sm text-ink-muted ring-1 ring-ink/10">
+                            <span>New webhooks are kept but not sent anywhere.</span>
+                            {admin ? (
+                                <Link href={`/sources/${source.id}/destinations`} className={linkClass}>
+                                    Add a destination
                                 </Link>
+                            ) : (
+                                <span>Ask an admin to add a destination.</span>
                             )}
                         </p>
                     )}
-                    <ul className="mt-2 space-y-2">
-                        {destinations.map((destination) => (
-                            <li key={destination.id} className="min-w-0">
-                                <Link
-                                    href={`/destinations/${destination.id}`}
-                                    className="flex min-h-10 items-center rounded-lg bg-paper/60 px-3 ring-1 ring-ink/8 transition-colors duration-150 hover:bg-paper hover:ring-ink/15"
-                                    title={destination.url}
-                                >
-                                    <span className="truncate font-mono text-[13px] text-ink">{destination.url}</span>
-                                </Link>
-                                {destination.shared_with.length > 0 && (
-                                    <div className="mt-1 truncate px-1 text-xs text-ink-subtle">
-                                        Also gets webhooks from {listOf(destination.shared_with)}
-                                    </div>
-                                )}
-                                {destination.rate && (
-                                    <div className="mt-1 truncate px-1 text-xs text-ink-subtle">{destination.rate}</div>
-                                )}
-                                {destination.filter_field && (
-                                    <div className="mt-1 truncate px-1 text-xs text-ink-subtle">
-                                        Only when {destination.filter_on === 'header' ? 'header ' : ''}
-                                        <span className="font-mono">{destination.filter_field}</span> is{' '}
-                                        <span className="font-mono">
-                                            {destination.filter_values
-                                                ?.split(/[\n,]/)
-                                                .map((value) => value.trim())
-                                                .filter(Boolean)
-                                                .join(', ')}
+
+                    {!filtered && !paged && <Backlog source={source} waiting={backlog} className="mt-6" />}
+
+                    {(filtered || events.length > 0 || paged) && (
+                        <FilterBar
+                            source={source}
+                            filters={filters}
+                            q={q}
+                            setQ={setQ}
+                            onVisit={(change) => setVisits((count) => Math.max(0, count + change))}
+                            failed={failed}
+                            setFailed={setFailed}
+                        >
+                            {filtered && (
+                                <div className="col-span-2 flex flex-wrap items-center gap-x-4 gap-y-2 sm:basis-full">
+                                    <Deferred
+                                        data="matching"
+                                        fallback={<span className="text-sm text-ink-subtle">Counting…</span>}
+                                    >
+                                        <span className="text-sm text-ink-muted tabular-nums" role="status">
+                                            {failed
+                                                ? 'Showing earlier results'
+                                                : busy
+                                                  ? 'Updating webhooks…'
+                                                  : (matching ?? 0) > MAX_REPLAY
+                                                    ? `${MAX_REPLAY.toLocaleString()}+ matching`
+                                                    : `${(matching ?? 0).toLocaleString()} matching`}
                                         </span>
-                                    </div>
-                                )}
-                            </li>
-                        ))}
-                    </ul>
-                </div>
-            </Card>
+                                    </Deferred>
+                                    {events.length > 0 && (
+                                        <Link
+                                            href={`/sources/${source.id}`}
+                                            className={cn(
+                                                linkClass,
+                                                'text-sm pointer-coarse:-my-3 pointer-coarse:py-3',
+                                            )}
+                                        >
+                                            Clear filters
+                                        </Link>
+                                    )}
+                                    <Deferred data="matching" fallback={<span aria-hidden className="w-0" />}>
+                                        {matching &&
+                                        destinations.length > 0 &&
+                                        !viewer &&
+                                        (admin || filters.status !== 'rejected') ? (
+                                            <span className="sm:ml-auto">
+                                                <ResendMatching
+                                                    source={source}
+                                                    filters={filters}
+                                                    matching={matching}
+                                                    disabled={busy}
+                                                />
+                                            </span>
+                                        ) : null}
+                                    </Deferred>
+                                </div>
+                            )}
+                        </FilterBar>
+                    )}
 
-            <h2 className="mt-10 text-lg font-bold text-ink">Webhooks</h2>
-
-            {(filtered || events.length > 0 || paged) && (
-                <FilterBar
-                    source={source}
-                    filters={filters}
-                    q={q}
-                    setQ={setQ}
-                    onVisit={(change) => setVisits((count) => Math.max(0, count + change))}
-                    failed={failed}
-                    setFailed={setFailed}
-                >
-                    {filtered && (
-                        <div className="col-span-2 flex flex-wrap items-center gap-x-4 gap-y-2 sm:basis-full">
-                            <Deferred
-                                data="matching"
-                                fallback={<span className="text-sm text-ink-subtle">Counting…</span>}
-                            >
-                                <span className="text-sm text-ink-muted tabular-nums" role="status">
-                                    {failed
-                                        ? 'Showing earlier results'
-                                        : busy
-                                          ? 'Updating webhooks…'
-                                          : (matching ?? 0) > MAX_REPLAY
-                                            ? `${MAX_REPLAY.toLocaleString()}+ matching`
-                                            : `${(matching ?? 0).toLocaleString()} matching`}
-                                </span>
-                            </Deferred>
-                            {events.length > 0 && (
-                                <Link
-                                    href={`/sources/${source.id}`}
-                                    className={cn(linkClass, 'text-sm pointer-coarse:-my-3 pointer-coarse:py-3')}
-                                >
+                    <div
+                        aria-busy={(busy && !failed) || undefined}
+                        className="transition-opacity duration-200 ease-out aria-busy:opacity-50 aria-busy:delay-150"
+                    >
+                        {events.length === 0 && filtered ? (
+                            <Card className="mt-4 px-6 py-12 text-center">
+                                <h3 className="font-semibold wrap-anywhere text-ink">
+                                    {filters.q ? `Nothing matches “${filters.q}”` : 'No webhooks match'}
+                                </h3>
+                                <p className="mx-auto mt-2 max-w-md text-sm text-pretty text-ink-muted">
+                                    {filters.q
+                                        ? 'Try a different search, status or time range. A webhook ID finds that one webhook.'
+                                        : 'Try a different status or time range.'}
+                                </p>
+                                <Link href={`/sources/${source.id}`} className={cn(buttonClass('secondary'), 'mt-4')}>
                                     Clear filters
                                 </Link>
-                            )}
-                            <Deferred data="matching" fallback={<span aria-hidden className="w-0" />}>
-                                {matching &&
-                                destinations.length > 0 &&
-                                !viewer &&
-                                (admin || filters.status !== 'rejected') ? (
-                                    <span className="sm:ml-auto">
-                                        <ResendMatching
-                                            source={source}
-                                            filters={filters}
-                                            matching={matching}
-                                            disabled={busy}
-                                        />
-                                    </span>
-                                ) : null}
-                            </Deferred>
-                        </div>
-                    )}
-                </FilterBar>
-            )}
-
-            <div
-                aria-busy={(busy && !failed) || undefined}
-                className="transition-opacity duration-200 ease-out aria-busy:opacity-50 aria-busy:delay-150"
-            >
-                {events.length === 0 && filtered ? (
-                    <Card className="mt-4 px-6 py-12 text-center">
-                        <h3 className="font-bold wrap-anywhere text-ink">
-                            {filters.q ? `Nothing matches “${filters.q}”` : 'No webhooks match'}
-                        </h3>
-                        <p className="mx-auto mt-2 max-w-md text-sm text-pretty text-ink-muted">
-                            {filters.q
-                                ? 'Try a different search, status or time range. A webhook ID finds that one webhook.'
-                                : 'Try a different status or time range.'}
-                        </p>
-                        <Link href={`/sources/${source.id}`} className={cn(buttonClass('secondary'), 'mt-4')}>
-                            Clear filters
-                        </Link>
-                    </Card>
-                ) : events.length === 0 ? (
-                    <Card className="mt-4 px-4 py-12 text-center sm:px-6">
-                        {paged ? (
-                            <h3 className="font-bold text-ink">No older webhooks</h3>
+                            </Card>
+                        ) : events.length === 0 ? (
+                            <Card className="mt-4 px-4 py-12 text-center sm:px-6">
+                                <h3 className="font-semibold text-ink">No older webhooks</h3>
+                            </Card>
                         ) : (
-                            <>
-                                <div className="relative mx-auto grid size-20 place-items-center">
-                                    <span
-                                        key={events.length}
-                                        className="absolute inset-0 animate-ripple-twice rounded-full bg-kingfisher/25"
-                                    />
-                                    <img src={mark} alt="" className="relative h-12 w-auto" />
-                                </div>
-                                <h3 className="mt-5 font-bold text-ink">Watching for the first webhook</h3>
-                                {receiving_url ? (
-                                    <>
-                                        <p className="mx-auto mt-2 max-w-md text-sm text-pretty text-ink-muted">
-                                            Paste the receiving URL into your provider, or send a test. It shows up here
-                                            by itself.
-                                        </p>
-                                        <div className="mx-auto mt-5 max-w-xl">
-                                            <CodeBlock
-                                                label="Copy test command"
-                                                note="Terminal"
-                                                code={`curl -X POST ${receiving_url} \\\n  -H 'content-type: application/json' \\\n  -d '{"hello":"world"}'`}
-                                            />
-                                        </div>
-                                    </>
-                                ) : (
-                                    <p className="mx-auto mt-2 max-w-md text-sm text-pretty text-ink-muted">
-                                        It shows up here by itself.
-                                    </p>
-                                )}
-                            </>
-                        )}
-                    </Card>
-                ) : (
-                    <Card className="mt-4 overflow-hidden">
-                        <ul className="divide-y divide-ink/8 sm:hidden">
-                            {events.map((event) => (
-                                <li key={event.id}>
-                                    <Link
-                                        href={`/webhooks/${event.id}`}
-                                        className="group flex items-start justify-between gap-3 px-4 py-3 -outline-offset-2 active:bg-paper"
-                                    >
-                                        <span className="min-w-0">
-                                            <span className="block wrap-anywhere">
-                                                <EventName event={event} />
-                                            </span>
-                                            <span className="mt-1 block text-[13px] leading-5 text-ink-subtle">
-                                                <span title={dateTime(event.created_at)}>
-                                                    {timeAgo(event.created_at)}
-                                                </span>{' '}
-                                                · <Attempts event={event} brief />
-                                            </span>
-                                        </span>
-                                        <span className="shrink-0 pt-0.5">
-                                            <EventStatus event={event} />
-                                        </span>
-                                    </Link>
-                                </li>
-                            ))}
-                        </ul>
-                        <table className="hidden w-full text-sm sm:table">
-                            <thead className={cn(labelClass, 'border-b border-ink/10 bg-paper/50 text-left')}>
-                                <tr>
-                                    <th className="px-5 py-3 font-semibold">Event</th>
-                                    <th className="px-5 py-3 font-semibold">Status</th>
-                                    <th className="hidden px-5 py-3 font-semibold md:table-cell">Attempts</th>
-                                    <th className="px-5 py-3 font-semibold">Received</th>
-                                    <th className="hidden px-5 py-3 text-right font-semibold lg:table-cell">Size</th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-ink/8">
-                                {events.map((event) => (
-                                    <tr
-                                        key={event.id}
-                                        className="group relative transition-colors duration-100 hover:bg-paper/70 has-[a:focus-visible]:bg-paper/70"
-                                    >
-                                        <td className="max-w-0 px-5 py-3 md:w-2/5">
+                            <Card className="mt-4 overflow-hidden">
+                                <ul className="divide-y divide-ink/8 sm:hidden">
+                                    {events.map((event) => (
+                                        <li key={event.id}>
                                             <Link
                                                 href={`/webhooks/${event.id}`}
-                                                className="flex min-w-0 outline-hidden after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-kingfisher-deep focus-visible:after:ring-inset"
-                                                aria-label={`Webhook ${event.id}${event.event_type ? `, ${event.event_type}` : ''}`}
+                                                className="group flex items-start justify-between gap-3 px-4 py-3 -outline-offset-2 active:bg-paper"
                                             >
-                                                <EventName event={event} truncate />
+                                                <span className="min-w-0">
+                                                    <span className="block wrap-anywhere">
+                                                        <EventName event={event} />
+                                                    </span>
+                                                    <span className="mt-1 block text-[13px] leading-5 text-ink-subtle">
+                                                        <span title={dateTime(event.created_at)}>
+                                                            {timeAgo(event.created_at)}
+                                                        </span>{' '}
+                                                        · <Attempts event={event} brief />
+                                                    </span>
+                                                </span>
+                                                <span className="shrink-0 pt-0.5">
+                                                    <EventStatus event={event} />
+                                                </span>
                                             </Link>
-                                        </td>
-                                        <td className="px-5 py-3">
-                                            <EventStatus event={event} />
-                                        </td>
-                                        <td className="hidden px-5 py-3 whitespace-nowrap text-ink-subtle tabular-nums md:table-cell">
-                                            <Attempts event={event} />
-                                        </td>
-                                        <td
-                                            className="px-5 py-3 whitespace-nowrap text-ink-muted tabular-nums"
-                                            title={dateTime(event.created_at)}
-                                        >
-                                            {timeAgo(event.created_at)}
-                                        </td>
-                                        <td className="hidden px-5 py-3 text-right whitespace-nowrap text-ink-subtle tabular-nums lg:table-cell">
-                                            {bytes(event.size)}
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </Card>
-                )}
-            </div>
+                                        </li>
+                                    ))}
+                                </ul>
+                                <table className="hidden w-full text-sm sm:table">
+                                    <thead className={cn(labelClass, 'border-b border-ink/10 bg-paper/50 text-left')}>
+                                        <tr>
+                                            <th className="px-5 py-3 font-semibold">Event</th>
+                                            <th className="px-5 py-3 font-semibold">Status</th>
+                                            <th className="hidden px-5 py-3 font-semibold md:table-cell">Attempts</th>
+                                            <th className="px-5 py-3 font-semibold">Received</th>
+                                            <th className="hidden px-5 py-3 text-right font-semibold lg:table-cell">
+                                                Size
+                                            </th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-ink/8">
+                                        {events.map((event) => (
+                                            <tr
+                                                key={event.id}
+                                                className="group relative transition-colors duration-100 hover:bg-paper/70 has-[a:focus-visible]:bg-paper/70"
+                                            >
+                                                <td className="max-w-0 px-5 py-3 md:w-2/5">
+                                                    <Link
+                                                        href={`/webhooks/${event.id}`}
+                                                        className="flex min-w-0 outline-hidden after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-kingfisher-deep focus-visible:after:ring-inset"
+                                                        aria-label={`Webhook ${event.id}${event.event_type ? `, ${event.event_type}` : ''}`}
+                                                    >
+                                                        <EventName event={event} truncate />
+                                                    </Link>
+                                                </td>
+                                                <td className="px-5 py-3">
+                                                    <EventStatus event={event} />
+                                                </td>
+                                                <td className="hidden px-5 py-3 whitespace-nowrap text-ink-subtle tabular-nums md:table-cell">
+                                                    <Attempts event={event} />
+                                                </td>
+                                                <td
+                                                    className="px-5 py-3 whitespace-nowrap text-ink-muted tabular-nums"
+                                                    title={dateTime(event.created_at)}
+                                                >
+                                                    {timeAgo(event.created_at)}
+                                                </td>
+                                                <td className="hidden px-5 py-3 text-right whitespace-nowrap text-ink-subtle tabular-nums lg:table-cell">
+                                                    {bytes(event.size)}
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </Card>
+                        )}
+                    </div>
 
-            {(older !== null || paged) && (
-                <div className="mt-4 flex gap-2">
-                    {paged && (
-                        <Link href={`/sources/${source.id}${query(filters)}`} className={buttonClass('secondary')}>
-                            Newest
-                        </Link>
+                    {(older !== null || paged) && (
+                        <div className="mt-4 flex gap-2">
+                            {paged && (
+                                <Link
+                                    href={`/sources/${source.id}${query(filters)}`}
+                                    className={buttonClass('secondary')}
+                                >
+                                    Newest
+                                </Link>
+                            )}
+                            {older !== null && (
+                                <Link
+                                    href={`/sources/${source.id}${query(filters, older)}`}
+                                    className={buttonClass('secondary')}
+                                >
+                                    Older
+                                </Link>
+                            )}
+                        </div>
                     )}
-                    {older !== null && (
-                        <Link
-                            href={`/sources/${source.id}${query(filters, older)}`}
-                            className={buttonClass('secondary')}
-                        >
-                            Older
-                        </Link>
-                    )}
-                </div>
-            )}
 
-            {older === null && source.retention_days !== null && (
-                <p className="mt-4 text-xs text-ink-subtle">
-                    Webhooks older than {retentionLabel(source.retention_days)} are deleted.
-                    {admin && (
-                        <>
-                            {' '}
-                            <Link
-                                href={`/sources/${source.id}/edit`}
-                                className="rounded-sm underline underline-offset-2"
-                            >
-                                Change
-                            </Link>
-                        </>
+                    {older === null && source.retention_days !== null && (
+                        <p className="mt-4 text-xs text-ink-subtle">
+                            Webhooks older than {retentionLabel(source.retention_days)} are deleted.
+                            {admin && (
+                                <>
+                                    {' '}
+                                    <Link
+                                        href={`/sources/${source.id}/edit`}
+                                        className="rounded-sm underline underline-offset-2"
+                                    >
+                                        Change
+                                    </Link>
+                                </>
+                            )}
+                        </p>
                     )}
-                </p>
+                </>
             )}
         </>
     );

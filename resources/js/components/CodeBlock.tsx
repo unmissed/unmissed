@@ -20,7 +20,7 @@ export default function CodeBlock({
     const failed = state === 'failed';
 
     return (
-        <div className="on-ink overflow-hidden rounded-xl bg-ink text-left ring-1 ring-ink">
+        <div className="on-ink overflow-hidden rounded-panel bg-ink text-left ring-1 ring-ink">
             <div className="flex items-stretch justify-between border-b border-white/10">
                 <span className="flex min-w-0 items-center truncate px-4 text-xs text-paper/65">{note}</span>
                 <CopyButton

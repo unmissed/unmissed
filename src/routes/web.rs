@@ -37,10 +37,11 @@ pub fn routes(route: &mut Router) {
     route.middleware(Authenticate).group(|route| {
         route.get("/", async || redirect!(sources::index));
         resource!(sources);
-        resource!(sources::destinations::{store, update, destroy});
+        resource!(sources::destinations::{index, store, update, destroy});
         resource!(sources::connections::{store});
         resource!(destinations::{index, show, destroy});
         resource!(sources::replays::{store});
+        resource!(sources::backlog::{store});
         resource!(alerts::{index, store, destroy});
         route.get("/team", team::index);
         route.get("/audit-log", audit_log::index);

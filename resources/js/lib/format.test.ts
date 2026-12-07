@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { listOf, prettyBody } from './format';
+import { count, dayName, listOf, prettyBody } from './format';
 
 describe('prettyBody', () => {
     it('indents JSON without changing its values', () => {
@@ -32,5 +32,24 @@ describe('listOf', () => {
         expect(listOf(['Stripe'])).toBe('Stripe');
         expect(listOf(['GitHub', 'Stripe'])).toBe('GitHub and Stripe');
         expect(listOf(['GitHub', 'Polar', 'Stripe'])).toBe('GitHub, Polar and Stripe');
+    });
+});
+
+describe('count', () => {
+    it('makes the noun agree with the number', () => {
+        expect(count(1, 'webhook')).toBe('1 webhook');
+        expect(count(0, 'webhook')).toBe('0 webhooks');
+        expect(count(1200, 'destination')).toBe('1,200 destinations');
+    });
+});
+
+describe('dayName', () => {
+    const now = new Date(2026, 11, 8, 9, 30);
+
+    it('names the last two days and dates the rest', () => {
+        expect(dayName(new Date(2026, 11, 8, 0, 5).toISOString(), now)).toBe('Today');
+        expect(dayName(new Date(2026, 11, 7, 23, 59).toISOString(), now)).toBe('Yesterday');
+        expect(dayName(new Date(2026, 11, 5, 12).toISOString(), now)).not.toMatch(/2026/);
+        expect(dayName(new Date(2025, 11, 5, 12).toISOString(), now)).toMatch(/2025/);
     });
 });
