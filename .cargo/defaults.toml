@@ -1,2 +1,4 @@
 [build]
-build-dir = "{cargo-cache-home}/build/laravel-rust"
+# Each checkout builds on its own, so one checkout's test binaries never read another's .env.testing,
+# and removing a checkout removes its builds.
+build-dir = "target/build"

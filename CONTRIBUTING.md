@@ -9,14 +9,10 @@ Unmissed is very early, so code, APIs and plans change fast. A few habits keep y
 - **Small fixes**, like a typo or an obvious bug: open the pull request straight away.
 - **Anything bigger**, like a new feature or a change in behaviour: open an issue or start a [Discussion](https://github.com/unmissed/unmissed/discussions) first, so we can agree on the approach before you write the code.
 - **Keep it small and focused.** One change per pull request. Small pull requests get reviewed sooner.
-- **Run the checks** before you push:
+- **Run the checks** before you push. `cargo fmt` and `bun run check:fix` fix the formatting. `scripts/check` runs the checks your change needs, skipping the Rust build and tests when only docs or images changed; `scripts/check --all` runs everything CI runs:
 
   ```sh
-  cargo fmt
-  cargo clippy --all-targets
-  cargo test
-  bun run types:check
-  bun run check
+  scripts/check
   ```
 
 To set up your machine, follow [Development](README.md#development) in the README.

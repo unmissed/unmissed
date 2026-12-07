@@ -35,12 +35,14 @@ thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net"] }
 tracing = "0.1"
 tracing-opentelemetry = "0.34"
-url = "2.5"
+# `serde` only because oas3 turns it on: with the same features, `cargo test` reuses the
+# dependencies `cargo build` built instead of building them again. Keep dev-dependencies from
+# adding features to anything the app depends on.
+url = { version = "2.5", features = ["serde"] }
 
 [dev-dependencies]
 # Without default features, so `serde_json` keeps its own key order in test builds.
 oas3 = { version = "0.22", default-features = false, features = ["yaml-spec"] }
-opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace", "testing"] }
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
 [profile.dev]

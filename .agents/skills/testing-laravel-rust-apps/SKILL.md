@@ -25,7 +25,7 @@ For each endpoint you add or change, cover the applicable boundaries:
 
 ## 1. Feature Tests (HTTP)
 
-Put feature tests in `tests/` organized by resource (e.g., `tests/posts.rs`, `tests/published_posts.rs`). Use `laravel::testing::prelude::*` and `#[laravel::test]`.
+Put feature tests in `tests/it/` organized by resource (e.g., `tests/it/posts.rs`, `tests/it/published_posts.rs`), and declare each file as a module in `tests/it/main.rs` so every test builds into one binary. A file directly in `tests/` would build and link a binary of its own. Use `laravel::testing::prelude::*` and `#[laravel::test]`.
 
 Each test gets an isolated `Application` and (with `refresh_database()` in `src/testing.rs`) an isolated database that rolls back automatically.
 
@@ -100,7 +100,7 @@ Prefer faking notifications as a whole (`notification::fake()`) rather than faki
 
 ## 4. Testing Jobs, Listeners, and Scheduled Code Directly
 
-Keep job, listener, and scheduled-task tests in their own focused test files (e.g., `tests/jobs/process_post.rs` or `tests/process_post_job.rs`).
+Keep job, listener, and scheduled-task tests in their own focused test files (e.g., `tests/it/process_post_job.rs`).
 
 ### Jobs
 

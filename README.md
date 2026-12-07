@@ -123,13 +123,13 @@ bun run dev                     # server, delivery worker and Vite
 
 Log in as `dev@unmissed.test` with `password`. The seed adds three sources with webhooks that were delivered, failed or are held. Running it again changes nothing.
 
-Run the tests with `cargo test`. They use the database in `.env`, or in `.env.testing` if you create one. Running several checkouts? Give each its own `DB_SCHEMA` in `.env` and they can share one database.
+Run every check with `scripts/check`, or just the tests with `cargo test`. The tests use the database in `.env`, or in `.env.testing` if you create one, and make numbered copies of it, such as `unmissed_test_1`. Running several checkouts? Give each its own `DB_SCHEMA` in `.env` and they can share one database. Give each its own database name in `.env.testing` too, such as `unmissed_test_feature_x`, so they don't rebuild each other's copies.
 
-Builds share one cache under `~/.cargo/build`. To give a checkout its own, put this in `.cargo/config.local.toml`, which git ignores:
+Each checkout builds into its own `target/build`. To build somewhere else, set `build-dir` in `.cargo/config.local.toml`, which git ignores:
 
 ```toml
 [build]
-build-dir = "target/build"
+build-dir = "/somewhere/else"
 ```
 
 The public API is described in [`openapi.yaml`](openapi.yaml).

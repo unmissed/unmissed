@@ -3,7 +3,7 @@
     "type": "module",
     "scripts": {
         "dev": "concurrently --kill-others --names server,worker,vite --prefix-colors blue,green,magenta \"bun run dev:server\" \"bun run dev:worker\" \"bun run dev:vite\"",
-        "dev:server": "nodemon --watch src --watch database/migrations --watch database/schema --watch Cargo.toml --watch Cargo.lock --watch .env --ext rs,sql,toml,lock,env --delay 300ms --signal SIGTERM --exec \"cargo run\"",
+        "dev:server": "nodemon --watch src --watch database/migrations --watch database/schema --watch Cargo.toml --watch Cargo.lock --watch .env --ext rs,sql,toml,lock,env --delay 300ms --signal SIGTERM --exec \"scripts/with-sdk cargo run\"",
         "dev:vite": "vp dev",
         "dev:porch": "porch --name unmissed sh -c 'SERVER_PORT=$PORT APP_URL=$PORCH_URL TRUSTED_PROXIES=127.0.0.1 exec bun run dev'",
         "build": "vp build",
@@ -13,7 +13,7 @@
         "test": "vp test",
         "check": "vp check",
         "check:fix": "vp check --fix",
-        "dev:worker": "nodemon --watch src --watch database/migrations --watch database/schema --watch Cargo.toml --watch Cargo.lock --watch .env --ext rs,sql,toml,lock,env --delay 300ms --signal SIGTERM --exec \"cargo run --quiet -- deliveries:work\""
+        "dev:worker": "nodemon --watch src --watch database/migrations --watch database/schema --watch Cargo.toml --watch Cargo.lock --watch .env --ext rs,sql,toml,lock,env --delay 300ms --signal SIGTERM --exec \"scripts/with-sdk cargo run --quiet -- deliveries:work\""
     },
     "dependencies": {
         "@base-ui/react": "^1.9.0",

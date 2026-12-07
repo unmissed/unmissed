@@ -106,8 +106,8 @@ Follow these on every dashboard page. They're how Unmissed should look, read and
 ## Verification Commands
 
 ```sh
-bun run types:check   # TypeScript typecheck (tsc --noEmit)
-bun run check         # Vite Plus lint/format check
+bun run check         # Vite Plus lint, format and TypeScript type check
+bun run test          # Vitest component and helper tests
 bun run build         # Production frontend build
 bun run build:ssr     # Production client + SSR build
 ```

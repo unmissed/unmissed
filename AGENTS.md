@@ -14,17 +14,16 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 - `src/events/` & `src/listeners/` — Application events and listeners.
 - `database/migrations/` — SQL migrations.
 - `resources/js/pages/` — Inertia React page components.
-- `tests/` — Feature and direct component tests (`#[laravel::test]`).
+- `tests/it/` — Feature and direct component tests (`#[laravel::test]`), one module per file, built as one test binary.
 
 ## Commands
 
-- Run tests: `cargo test` (filter by name, e.g. `cargo test posts`)
+- Run every check: `scripts/check`. It runs `cargo fmt --check`, `bun run check` (lint, format and TypeScript types) and `bun run test` alongside `cargo clippy --all-targets -- -D warnings` and `cargo test --no-fail-fast`, prints a line per check with the test counts, and keeps the full output in `target/check.log`. Read the log rather than running the checks again. When only docs, copy or images changed since `origin/main`, it skips the Rust build and tests and says so; `scripts/check --all` runs everything, as CI does.
+- Run tests: `cargo test` (filter by name, e.g. `cargo test posts`). Add a test file as a module in `tests/it/main.rs`, not as a new file directly in `tests/`, which would build a binary of its own.
 - Run app commands: `laravel <command>` (e.g. `laravel route:list`, `laravel list`, `laravel migrate`), or `cargo run -- <command>` if the `laravel` CLI is not installed
-- Lint Rust: `cargo clippy --all-targets`
-- Format Rust: `cargo fmt`
-- Typecheck frontend: `bun run types:check`
-- Lint/format frontend: `bun run check` / `bun run check:fix`
+- Format: `cargo fmt` and `bun run check:fix`
 - Build frontend assets: `bun run build` (or `bun run build:ssr` for SSR)
+- Each checkout builds into its own `target/build`. To clear it, run `cargo clean`.
 
 ## Running the app
 
@@ -43,6 +42,7 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 - Check sibling files before adding new code and match the application's existing patterns. Be disciplined about creating new folders—organize cleanly by domain, keep a model's factory and policy in the same file as the model, and group small sets of events or listeners together rather than splitting every type into its own file.
 - Keep handlers lean and resource-oriented, using standard CRUD actions (`index`, `show`, `create`, `store`, `edit`, `update`, `destroy`). When an operation doesn't fit those verbs, create a focused sub-resource handler module rather than adding custom verb functions to an existing resource.
 - Write expressive, direct, idiomatic Rust. Favor clear domain names, short cohesive functions, and shallow structure over layers of indirection (no speculative repositories or abstract wrappers). Use comments sparingly—only for a non-obvious *why*, never to narrate what the code does.
+- Name a new migration after the current UTC time to the second, as `laravel make:migration` does: `YYYY_MM_DD_HHMMSS_<what_it_does>.rs` (`date -u +%Y_%m_%d_%H%M%S`), so migrations from parallel branches never share a name. It must also sort after every migration on `main`: while the newest one there is dated later than today, use the day after it with the current time, for example `2026_12_16_142305_add_notes_to_sources.rs` after `2026_12_15_000000_use_prefixed_ids.rs`. Never pick a round time like `000000`, and never rename a migration once it has merged.
 - Keep tests straightforward and focused on app behavior. Write HTTP feature tests (`app.get`, `app.post`, etc.) with subsystem fakes (`queue::fake`, `mail::fake`, etc.), and test jobs, listeners, and scheduled logic directly in their own test files. Verify changes with real tests rather than throwaway scripts, and do not test framework behavior itself.
 
 ## Skills
