@@ -1,0 +1,179 @@
+import { Link, usePage } from '@inertiajs/react';
+import { ArrowRightIcon } from '@phosphor-icons/react/dist/ssr/ArrowRight';
+import { cn } from 'cn';
+import { buttonClass, CopyButton, eyebrowLinkClass, FieldError, linkClass, PageHeader, useCopy } from '@/components/ui';
+import type { Source } from '@/types';
+
+export type SourceTab = 'webhooks' | 'destinations' | 'settings';
+
+/** The receiving URL on Ink: the one thing a new source exists to hand out. */
+export function ReceivingUrl({
+    source,
+    url,
+    hint = true,
+    className,
+}: {
+    source: Source;
+    url: string | null;
+    hint?: boolean;
+    className?: string;
+}) {
+    const { state, copy } = useCopy(url ?? '');
+
+    return (
+        <section
+            aria-label="Receiving URL"
+            className={cn('on-ink rounded-panel bg-ink p-4 text-paper sm:p-5', className)}
+        >
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                <h2 className="text-[13px] font-semibold text-paper/70">Receiving URL</h2>
+                {url && hint && <p className="text-[13px] text-paper/60">Give this to {source.name}.</p>}
+            </div>
+            {url ? (
+                <>
+                    <div className="mt-2.5 flex flex-col gap-3 sm:flex-row sm:items-center">
+                        <code
+                            className={cn(
+                                'min-w-0 flex-1 font-mono text-[15px] leading-6 text-paper select-all',
+                                state === 'failed' ? 'break-all' : 'break-all sm:truncate',
+                            )}
+                            title={url}
+                        >
+                            {url}
+                        </code>
+                        <CopyButton
+                            value={url}
+                            label="Copy receiving URL"
+                            idle="Copy URL"
+                            state={state}
+                            onCopy={copy}
+                            className={cn(buttonClass('onInk', 'sm'), 'min-w-28 self-start text-ink! sm:self-auto')}
+                        />
+                    </div>
+                    {state === 'failed' && <FieldError>Couldn’t copy. Select the URL and copy it.</FieldError>}
+                </>
+            ) : (
+                <p className="mt-2 text-sm text-paper/75">
+                    Hidden from viewers, since anyone with it can send webhooks.
+                </p>
+            )}
+        </section>
+    );
+}
+
+/** Where the source's webhooks go, beside the receiving URL so the route reads left to right. */
+function SendsTo({ source, destinations, here }: { source: Source; destinations: string[]; here: boolean }) {
+    return (
+        <section
+            aria-label="Sends to"
+            className="flex min-w-0 flex-col rounded-panel bg-sheet p-4 ring-1 ring-ink/10 sm:p-5"
+        >
+            <h2 className="text-[13px] font-semibold text-ink-muted">Sends to</h2>
+            {destinations.length === 0 ? (
+                <p className="mt-2.5 text-sm text-ink-muted">
+                    Nowhere yet.
+                    {!here && (
+                        <>
+                            {' '}
+                            <Link href={`/sources/${source.id}/destinations`} className={linkClass}>
+                                Add a destination
+                            </Link>
+                        </>
+                    )}
+                </p>
+            ) : (
+                <>
+                    <p className="mt-2.5 truncate font-mono text-[13px] leading-6 text-ink" title={destinations[0]}>
+                        {destinations[0]}
+                    </p>
+                    {here ? (
+                        destinations.length > 1 && (
+                            <p className="pt-1 text-[13px] text-ink-subtle">and {destinations.length - 1} more</p>
+                        )
+                    ) : (
+                        <Link
+                            href={`/sources/${source.id}/destinations`}
+                            className={cn(linkClass, 'mt-auto self-start pt-1 text-[13px]')}
+                        >
+                            {destinations.length > 1
+                                ? `and ${destinations.length - 1} more`
+                                : 'Add another destination'}
+                        </Link>
+                    )}
+                </>
+            )}
+        </section>
+    );
+}
+
+const tabClass =
+    'relative flex min-h-11 items-center gap-2 px-1 text-sm font-semibold text-ink-muted transition-colors duration-150 hover:text-ink aria-[current=page]:text-ink after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:rounded-full after:bg-ink after:opacity-0 aria-[current=page]:after:opacity-100';
+
+/**
+ * Every page of a source shares this top: its name, the route its webhooks take, and tabs for
+ * what came in, where it goes, and how it's set up.
+ */
+export default function SourceHeader({
+    source,
+    receivingUrl,
+    destinations,
+    tab,
+    route = true,
+}: {
+    source: Source;
+    receivingUrl: string | null;
+    destinations: string[];
+    tab: SourceTab;
+    /** The setup guide shows the receiving URL itself, so the route stays out of its way. */
+    route?: boolean;
+}) {
+    const admin = usePage().props.auth.user?.role === 'admin';
+    const current = (name: SourceTab) => (tab === name ? 'page' : undefined);
+
+    return (
+        <>
+            <PageHeader
+                eyebrow={
+                    <Link href="/sources" className={eyebrowLinkClass}>
+                        Sources
+                    </Link>
+                }
+                title={source.name}
+            />
+
+            {route && (
+                <div className="relative mt-6 grid gap-2 md:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] md:gap-3">
+                    <ReceivingUrl source={source} url={receivingUrl} />
+                    <span
+                        aria-hidden
+                        className="absolute top-1/2 left-1/2 z-10 hidden size-7 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-paper text-ink ring-1 ring-ink/15 md:left-[calc(63%-0.1rem)] md:grid"
+                    >
+                        <ArrowRightIcon weight="bold" className="size-3.5" />
+                    </span>
+                    <SendsTo source={source} destinations={destinations} here={tab === 'destinations'} />
+                </div>
+            )}
+
+            <nav aria-label={`${source.name} sections`} className="mt-6 flex gap-6 border-b border-ink/12">
+                <Link href={`/sources/${source.id}`} aria-current={current('webhooks')} className={tabClass}>
+                    Webhooks
+                </Link>
+                <Link
+                    href={`/sources/${source.id}/destinations`}
+                    aria-current={current('destinations')}
+                    className={tabClass}
+                >
+                    Destinations
+                    <span className="rounded-full bg-ink/7 px-1.5 text-xs text-ink-muted tabular-nums">
+                        {destinations.length}
+                    </span>
+                </Link>
+                {admin && (
+                    <Link href={`/sources/${source.id}/edit`} aria-current={current('settings')} className={tabClass}>
+                        Settings
+                    </Link>
+                )}
+            </nav>
+        </>
+    );
+}

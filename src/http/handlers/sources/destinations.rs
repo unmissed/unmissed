@@ -1,17 +1,41 @@
-use laravel::inertia;
+use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 
 use crate::actions::actor::Actor;
 use crate::actions::connections;
 use crate::actions::destinations::{self, DestinationInput};
 use crate::http::handlers::sources;
-use crate::models::{Destination, Source};
+use crate::models::{Destination, Role, Source, TeamPolicy};
 
+/// The source's Destinations tab: where its webhooks go, and the form to add another.
+pub async fn index(me: Actor, source: Source) -> laravel::Result<Page> {
+    me.authorize(TeamPolicy::view, ()).await?;
+
+    let receiving_url = crate::actions::sources::receiving_url(&me, &source)?;
+    let destinations = sources::connected_destinations(&source).await?;
+    // Only admins can connect one, so only they need the choices.
+    let others = if me.role() == Role::Admin {
+        sources::destination_choices(&source).await?
+    } else {
+        Vec::new()
+    };
+
+    Ok(inertia::render(
+        "Sources/Destinations/Index",
+        props! { source, receiving_url, destinations, others },
+    ))
+}
+
+/// Adds a destination from the source's page or its Destinations tab, and goes back there.
 pub async fn store(me: Actor, source: Source, Valid(form): Valid<DestinationInput>) -> laravel::Result<Redirect> {
     destinations::create(&me, form, Some(&source)).await?;
-    inertia::flash("toast", "Destination added. New webhooks go here too.")?;
+    let toast = match source.connected().await?.len() {
+        1 => "Destination added. New webhooks go there.",
+        _ => "Destination added. New webhooks go there too.",
+    };
+    inertia::flash("toast", toast)?;
 
-    Ok(redirect!(sources::edit, &source))
+    Ok(Redirect::back())
 }
 
 /// Saves the destination's own settings, which apply to every source sending there, and this
@@ -31,7 +55,7 @@ pub async fn update(
     };
     inertia::flash("toast", toast)?;
 
-    Ok(redirect!(sources::edit, &source))
+    Ok(redirect!(index, &source))
 }
 
 /// Stops this source's webhooks going to the destination. The destination stays, with its history.
@@ -45,5 +69,5 @@ pub async fn destroy(me: Actor, source: Source, destination: Destination) -> lar
         ),
     )?;
 
-    Ok(redirect!(sources::edit, &source))
+    Ok(redirect!(index, &source))
 }

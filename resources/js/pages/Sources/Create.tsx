@@ -1,6 +1,6 @@
 import { Link } from '@inertiajs/react';
 import SourceForm from '@/components/SourceForm';
-import { Card, PageHeader, Section, eyebrowLinkClass } from '@/components/ui';
+import { Card, PageHeader, eyebrowLinkClass } from '@/components/ui';
 
 export default function Create() {
     return (
@@ -12,16 +12,11 @@ export default function Create() {
                     </Link>
                 }
                 title="New source"
+                description="Name the service that sends you webhooks. You get a URL to give it next."
             />
-            <Section
-                className="mt-8"
-                title="Settings"
-                description="Who sends these webhooks and where they go. You get a receiving URL to give the sender as soon as you create it."
-            >
-                <Card className="p-6">
-                    <SourceForm submitLabel="Create source" />
-                </Card>
-            </Section>
+            <Card className="mt-8 max-w-2xl">
+                <SourceForm submitLabel="Create source" cancelHref="/sources" />
+            </Card>
         </>
     );
 }

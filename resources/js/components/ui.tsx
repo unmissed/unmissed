@@ -5,21 +5,26 @@ import { cn } from 'cn';
 import { useId, useRef, useState, type ButtonHTMLAttributes, type ComponentProps, type ReactNode } from 'react';
 import type { DeliveryStatus } from '@/types';
 
+// One amber button per screen: it's the thing to do next. Everything else is secondary or quiet.
 const buttonVariants = {
-    primary: 'bg-amber text-ink shadow-[inset_0_-1px_0_rgb(14_20_40/0.2)] hover:bg-amber-deep',
-    secondary: 'bg-white text-ink ring-1 ring-ink/15 hover:bg-paper hover:ring-ink/30',
-    danger: 'bg-white text-red-700 ring-1 ring-red-700/25 hover:bg-red-50 hover:ring-red-700/40',
+    primary: 'bg-amber text-ink shadow-[inset_0_-2px_0_rgb(14_20_40/0.18)] hover:bg-amber-deep',
+    secondary: 'bg-sheet text-ink ring-1 ring-ink/20 ring-inset hover:bg-white hover:ring-ink/40',
+    quiet: 'text-ink-muted hover:bg-ink/6 hover:text-ink',
+    onInk: 'bg-paper text-ink hover:bg-white',
+    danger: 'bg-sheet text-red-700 ring-1 ring-red-700/30 ring-inset hover:bg-red-50 hover:ring-red-700/50',
     destructive: 'bg-red-700 text-white hover:bg-red-800',
 };
 
 const buttonSizes = {
-    md: 'min-h-10 px-4 py-2 text-sm pointer-coarse:min-h-11',
-    sm: 'min-h-8 px-3 py-1 text-xs pointer-coarse:min-h-11',
+    md: 'min-h-10 px-4.5 py-2 text-sm pointer-coarse:min-h-11',
+    sm: 'min-h-8 px-3.5 py-1 text-[13px] pointer-coarse:min-h-11',
 };
 
-export function buttonClass(variant: keyof typeof buttonVariants = 'primary', size: keyof typeof buttonSizes = 'md') {
+export type ButtonVariant = keyof typeof buttonVariants;
+
+export function buttonClass(variant: ButtonVariant = 'primary', size: keyof typeof buttonSizes = 'md') {
     return cn(
-        'inline-flex items-center justify-center gap-2 rounded-lg font-semibold whitespace-nowrap transition-[background-color,box-shadow,color,translate] duration-150 ease-out select-none active:translate-y-px disabled:cursor-not-allowed disabled:opacity-60 disabled:active:translate-y-0',
+        'inline-flex items-center justify-center gap-2 rounded-full font-semibold whitespace-nowrap transition-[background-color,box-shadow,color,translate] duration-150 ease-out select-none active:translate-y-px disabled:cursor-not-allowed disabled:opacity-60 disabled:active:translate-y-0',
         buttonSizes[size],
         buttonVariants[variant],
     );
@@ -31,7 +36,7 @@ export function Button({
     className,
     ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
-    variant?: keyof typeof buttonVariants;
+    variant?: ButtonVariant;
     size?: keyof typeof buttonSizes;
 }) {
     return <button className={cn(buttonClass(variant, size), className)} {...props} />;
@@ -40,16 +45,12 @@ export function Button({
 export const linkClass = 'rounded-sm font-semibold text-kingfisher-deep underline-offset-2 hover:underline';
 
 export const eyebrowLinkClass =
-    'relative inline-block max-w-full truncate rounded-sm align-bottom hover:text-ink pointer-coarse:-my-3 pointer-coarse:min-w-11 pointer-coarse:py-3';
+    'relative inline-block max-w-full truncate rounded-sm align-bottom font-medium hover:text-ink hover:underline underline-offset-2 pointer-coarse:-my-3 pointer-coarse:min-w-11 pointer-coarse:py-3';
 
-export const labelClass = 'text-xs font-semibold tracking-wide text-ink-subtle uppercase';
+export const labelClass = 'text-[13px] font-semibold text-ink-muted';
 
 export function Card({ children, className }: { children: ReactNode; className?: string }) {
-    return (
-        <div className={cn('rounded-xl bg-white shadow-[0_1px_2px_rgb(14_20_40/0.05)] ring-1 ring-ink/10', className)}>
-            {children}
-        </div>
-    );
+    return <div className={cn('rounded-panel bg-sheet ring-1 ring-ink/10', className)}>{children}</div>;
 }
 
 export function FieldError({ id, children }: { id?: string; children: ReactNode }) {
@@ -95,7 +96,7 @@ export function Field({
 }
 
 const tones = {
-    neutral: { chip: 'bg-ink/6 text-ink-muted', dot: 'bg-ink/40' },
+    neutral: { chip: 'bg-ink/7 text-ink-muted', dot: 'bg-ink/40' },
     amber: { chip: 'bg-amber/15 text-amber-ink', dot: 'bg-amber' },
     good: { chip: 'bg-kingfisher/12 text-kingfisher-deep', dot: 'bg-kingfisher' },
     red: { chip: 'bg-red-600/10 text-red-700', dot: 'bg-red-600' },
@@ -246,7 +247,7 @@ export function CopyField({ value, label }: { value: string; label?: string }) {
 
     return (
         <div className="min-w-0">
-            <div className="flex min-h-10 min-w-0 items-stretch overflow-hidden rounded-lg ring-1 ring-ink/15 pointer-coarse:min-h-11">
+            <div className="flex min-h-10 min-w-0 items-stretch overflow-hidden rounded-control ring-1 ring-ink/15 pointer-coarse:min-h-11">
                 <code
                     className="flex min-w-0 flex-1 items-center bg-paper/60 px-3 font-mono text-[13px] text-ink select-all"
                     title={value}
@@ -266,6 +267,7 @@ export function CopyField({ value, label }: { value: string; label?: string }) {
     );
 }
 
+/** The page's title, at most one short line under it, and its actions on the right. `eyebrow` is the way back up. */
 export function PageHeader({
     title,
     children,
@@ -278,15 +280,17 @@ export function PageHeader({
     description?: ReactNode;
 }) {
     return (
-        <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
             <div className="min-w-0">
-                {eyebrow && <div className="mb-1 flex min-w-0 text-sm text-ink-subtle">{eyebrow}</div>}
-                <h1 tabIndex={-1} className="text-2xl font-bold tracking-tight wrap-anywhere text-ink outline-hidden">
+                {eyebrow && <div className="mb-2 flex min-w-0 text-sm text-ink-subtle">{eyebrow}</div>}
+                <h1 tabIndex={-1} className="text-title wrap-anywhere text-ink outline-hidden">
                     {title}
                 </h1>
-                {description && <p className="mt-2 max-w-2xl text-sm text-pretty text-ink-muted">{description}</p>}
+                {description && (
+                    <div className="mt-1.5 max-w-2xl text-[15px] text-pretty text-ink-muted">{description}</div>
+                )}
             </div>
-            {children && <div className="flex shrink-0 items-center gap-2">{children}</div>}
+            {children && <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>}
         </div>
     );
 }
@@ -304,9 +308,9 @@ export function Section({
     className?: string;
 }) {
     return (
-        <section className={cn('grid gap-x-10 gap-y-4 lg:grid-cols-[17rem_minmax(0,1fr)]', className)}>
+        <section className={cn('grid gap-x-10 gap-y-4 lg:grid-cols-[15rem_minmax(0,1fr)]', className)}>
             <div>
-                <h2 className="text-base font-bold text-ink">{title}</h2>
+                <h2 className="text-base font-semibold text-ink">{title}</h2>
                 {description && <p className="mt-1 text-sm text-pretty text-ink-muted">{description}</p>}
             </div>
             <div className="min-w-0">{children}</div>

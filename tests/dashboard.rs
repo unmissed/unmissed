@@ -196,26 +196,109 @@ async fn the_resend_button_queues_the_webhook_again(app: Application) -> laravel
 }
 
 #[laravel::test]
-async fn creating_a_source_adds_its_first_destination(app: Application) -> laravel::Result<()> {
+async fn a_source_can_be_created_before_its_first_destination(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
 
     app.post("/sources")
         .acting_as(&user)
         .form([("name", "Stripe")])
         .await
-        .assert_invalid(&["forward_url"]);
-    app.assert_database_empty("sources").await;
+        .assert_redirect();
+
+    let stripe = Source::first_where(Source::name.eq("Stripe")).await?.unwrap();
+    assert!(stripe.destinations().await?.is_empty());
 
     app.post("/sources")
         .acting_as(&user)
-        .form([("name", "Stripe"), ("forward_url", "https://app.test/stripe")])
+        .form([("name", "GitHub"), ("forward_url", "https://app.test/github")])
         .await
         .assert_redirect();
 
-    let source = Source::first_where(Source::name.eq("Stripe")).await?.unwrap();
-    let destinations = source.destinations().await?;
+    let github = Source::first_where(Source::name.eq("GitHub")).await?.unwrap();
+    let destinations = github.destinations().await?;
     assert_eq!(destinations.len(), 1);
-    assert_eq!(destinations[0].url, "https://app.test/stripe");
+    assert_eq!(destinations[0].url, "https://app.test/github");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_destination_is_added_from_its_source_and_lands_back_there(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let stripe = create!(Source::factory() { name: "Stripe" }).await?;
+    let github = Source::factory()
+        .forwarding_to("https://app.test/github")
+        .create()
+        .await?;
+    let shared = github.destinations().await?.remove(0);
+
+    let tab = format!("/sources/{}/destinations", stripe.id);
+    app.get(&tab)
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Sources/Destinations/Index")
+        .equals("source.name", "Stripe")
+        .has_count("destinations", 0)
+        .first("others", |other| other.equals("url", "https://app.test/github").etc());
+
+    // Added from the source's page, it lands back there.
+    let page = format!("/sources/{}", stripe.id);
+    app.post(format!("/sources/{}/destinations", stripe.id))
+        .acting_as(&user)
+        .header("referer", &page)
+        .form([("url", "https://app.test/stripe")])
+        .await
+        .assert_redirect_to(&page);
+
+    app.post(format!("/sources/{}/connections", stripe.id))
+        .acting_as(&user)
+        .header("referer", &tab)
+        .form([("destination_id", shared.id.to_string())])
+        .await
+        .assert_redirect_to(&tab);
+
+    let urls: Vec<String> = stripe
+        .destinations()
+        .await?
+        .into_iter()
+        .map(|destination| destination.url)
+        .collect();
+    assert_eq!(urls.len(), 2);
+    assert!(urls.contains(&"https://app.test/stripe".to_owned()));
+    assert!(urls.contains(&"https://app.test/github".to_owned()));
+
+    app.get(&tab)
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("destinations", 2)
+        .has_count("others", 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn everyone_sees_a_sources_destinations_but_only_admins_get_choices(app: Application) -> laravel::Result<()> {
+    let viewer = User::factory().viewer().create().await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/stripe")
+        .create()
+        .await?;
+    Source::factory()
+        .forwarding_to("https://app.test/github")
+        .create()
+        .await?;
+
+    app.get(format!("/sources/{}/destinations", source.id))
+        .acting_as(&viewer)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .has_count("destinations", 1)
+        .has_count("others", 0)
+        .equals("receiving_url", json!(null));
 
     Ok(())
 }

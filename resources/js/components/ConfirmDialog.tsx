@@ -17,6 +17,7 @@ export default function ConfirmDialog({
     action,
     destructive = false,
     disabled = false,
+    size = 'md',
     onConfirm,
 }: {
     children: ReactNode;
@@ -25,6 +26,7 @@ export default function ConfirmDialog({
     action: string;
     destructive?: boolean;
     disabled?: boolean;
+    size?: 'md' | 'sm';
     onConfirm: (visit: ConfirmVisit) => void;
 }) {
     const [open, setOpen] = useState(false);
@@ -50,7 +52,7 @@ export default function ConfirmDialog({
             <AlertDialog.Trigger
                 ref={trigger}
                 disabled={disabled}
-                className={buttonClass(destructive ? 'danger' : 'secondary')}
+                className={buttonClass(destructive ? 'danger' : 'secondary', size)}
             >
                 {children}
             </AlertDialog.Trigger>
@@ -59,9 +61,9 @@ export default function ConfirmDialog({
                 <AlertDialog.Popup
                     initialFocus={destructive ? cancelButton : confirmButton}
                     finalFocus={() => trigger.current?.isConnected || focusHeadingLater()}
-                    className="fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] flex-col max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl bg-white p-6 shadow-2xl ring-1 ring-ink/10 outline-hidden transition-[scale,opacity] duration-200 ease-out data-ending-style:scale-[0.98] data-ending-style:opacity-0 data-ending-style:duration-150 data-starting-style:scale-[0.96] data-starting-style:opacity-0"
+                    className="fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] flex-col max-w-md -translate-x-1/2 -translate-y-1/2 rounded-panel bg-sheet p-6 shadow-2xl ring-1 ring-ink/10 outline-hidden transition-[scale,opacity] duration-200 ease-out data-ending-style:scale-[0.98] data-ending-style:opacity-0 data-ending-style:duration-150 data-starting-style:scale-[0.96] data-starting-style:opacity-0"
                 >
-                    <AlertDialog.Title className="text-lg font-bold tracking-tight wrap-anywhere text-ink">
+                    <AlertDialog.Title className="text-lg font-semibold tracking-tight wrap-anywhere text-ink">
                         {title}
                     </AlertDialog.Title>
                     {description && (

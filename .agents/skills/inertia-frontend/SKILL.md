@@ -1,6 +1,6 @@
 ---
 name: inertia-frontend
-description: Builds Inertia v3, React, TypeScript, and Tailwind frontend pages and forms in a Laravel for Rust application. Use when creating or editing files under resources/js/, resources/css/, resources/views/, or wiring Inertia responses and shared props.
+description: Builds Inertia v3, React, TypeScript, and Tailwind frontend pages and forms in a Laravel for Rust application, following the dashboard UX rules. Use when creating or editing files under resources/js/, resources/css/, resources/views/, wiring Inertia responses and shared props, or changing how any dashboard page looks, reads or behaves.
 ---
 
 # Inertia Frontend (React + TypeScript + Vite Plus)
@@ -36,6 +36,61 @@ Put reusable components in `resources/js/components/`, layouts in `resources/js/
 - Configure Tailwind CSS v4 theme tokens in `resources/css/app.css` with `@import "tailwindcss";` and `@theme` (do not create a `tailwind.config.js`). Avoid deprecated v3 utilities (`bg-opacity-*` → `bg-blue-500/50`, `flex-shrink-*` → `shrink-*`, `flex-grow-*` → `grow-*`), prefer `gap-*` over margins for spacing between siblings, and match existing `dark:` variants if the app supports dark mode.
 - If SSR is enabled, keep initial server and client renders identical—pass timestamps, locale, or random values from Rust props, or initialize browser-only state inside `useEffect`.
 - If frontend changes aren't appearing or you hit a Vite manifest error, run `bun run build` (or ensure `bun run dev` is running).
+
+## UX Rules
+
+Follow these on every dashboard page. They're how Unmissed should look, read and behave; check a change against them before calling it done.
+
+### Look
+
+- **Colour tokens only**, from `resources/css/app.css`, never raw hex. Ink is for dark surfaces and text on light ones; Paper is the page; Sheet is a panel on the page. Kingfisher is for links, focus rings and the current nav item. Amber is the one primary button on a screen and the dot that means "a webhook is arriving", nothing else, so it keeps its meaning. Red is for failures and destructive actions.
+- **Type**: Figtree for the interface, JetBrains Mono for URLs, IDs, headers and code. Page titles use `text-title`. Sentence case everywhere; no all-caps labels.
+- **Shape**: panels are `rounded-panel` and flat (a hairline ring, no shadow); controls are `rounded-control`; buttons are pills from `buttonClass`/`Button`. Only floating layers (menus, dialogs, toasts) cast a shadow.
+
+### Layout
+
+- Pages render inside `AppLayout`: an Ink sidebar from `lg` up (the flow first, Sources and Destinations, then the tools), an Ink top bar with a menu sheet below it. Content is at most `max-w-5xl`.
+- Every page opens with `PageHeader`: the way back up as the eyebrow, a title of a few words, at most one short line under it, actions on the right.
+- A source's pages share `SourceHeader`: the receiving URL on Ink beside "Sends to", then the Webhooks, Destinations and Settings tabs.
+- **One primary action per screen.** Everything else is `secondary` or `quiet`. Destructive actions go through `ConfirmDialog`.
+- Creating something and editing it use the same form component in the same layout (`SourceForm` for both New source and Settings).
+- Put the next step where the person already is. A new source lands on a setup guide: give the sender the receiving URL, choose where webhooks go (inline), send a test.
+- Adding a destination is one form with one button (`AddDestination`): type a new URL or pick an existing destination, and picking one connects it. Wherever destinations are listed, show "Add another destination" so people learn a source can send to several.
+- Optional settings fold away behind a named toggle (`Option`, or `<details>` for fields that must still submit). Closing an option drops its setting.
+
+### States and feedback
+
+- Empty states say what's missing and what to do next, with the action right there, or "Ask an admin…" for someone who can't do it. The kingfisher mark may appear.
+- Validation lives on the server, in the actions layer. Forms set `noValidate`, show each error under its field (`FieldError`, `aria-invalid`, `aria-describedby`), put focus on the first invalid field, and clear an error once its field changes. Errors say how to fix it: "Enter a full URL, like https://your-app.com/webhooks."
+- While working, the submit button is disabled and says what's happening ("Saving…", "Adding…"); a list being refreshed dims with `aria-busy`; deferred props render a fallback.
+- Every action ends in a toast flashed by the server that names the outcome, and the page shows the change.
+
+### Roles
+
+- Hide or disable what a role can't do, and say so in a line: "Only admins can add or change destinations. Ask an admin on your team." Viewers never see a receiving URL.
+- The frontend never decides permissions or validates for real. The REST API, CLI and MCP share the same actions, so the UI calls the same endpoints and trusts their answers.
+
+### Keyboard, accessibility and motion
+
+- Every control is reachable by keyboard and shows the shared focus ring. When a button opens a form or panel, focus moves into it, and back to the button when it closes.
+- Menus, dialogs, popovers and autocompletes come from Base UI (`@base-ui/react`). Icons are Phosphor, `aria-hidden` beside text; icon-only buttons have an `aria-label`.
+- Touch targets are at least 44px on coarse pointers (`pointer-coarse:min-h-11`).
+- Motion answers an action or shows what changed. The amber `animate-arrive` dot is the one ambient motion, for "watching for a webhook". `prefers-reduced-motion` turns it all off.
+
+### Phone
+
+- Every page works at 390px wide with no sideways scrolling: rows stack, long URLs wrap or truncate with a `title`, tables become lists.
+
+### Words
+
+- Sell the outcome, not the mechanism. Headlines of a few words and at most one short line under them. Plain words: no jargon, hype, em dashes, filler or recap endings.
+- Use the same words everywhere: *source* (the service that sends you webhooks), *destination* (where Unmissed sends them), *receiving URL* (the address you give the sender), *held* (waiting because the app is down), *resend* (send again).
+- Numbers agree with nouns: use `count(n, 'webhook')` from `lib/format.ts` for "1 webhook", "2 webhooks". Dates go through the browser's `Intl` in `lib/format.ts`.
+- Treat record IDs as opaque values: put them in URLs and keys, never parse, compare or sort them as numbers.
+
+### Code
+
+- Combine class names with `cn` (`import { cn } from 'cn'`). Use Inertia's `<Form>` for ordinary forms and `useForm` for forms that change shape; reach for TanStack Form only when a form needs lists of sub-forms or fields that depend on each other.
 
 ## Verification Commands
 

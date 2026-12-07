@@ -86,3 +86,8 @@ export function prettyBody(body: string, contentType: string | null): string {
 
     return out;
 }
+
+/** A number with its noun, agreeing: "1 webhook", "2 webhooks". */
+export function count(n: number, noun: string, plural = `${noun}s`): string {
+    return `${n.toLocaleString()} ${n === 1 ? noun : plural}`;
+}

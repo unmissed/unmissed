@@ -26,16 +26,16 @@ afterEach(async () => {
 
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 
-async function render(url = '/sources', admin = false) {
-    await act(async () => root.render(<UserMenu email="sam@example.com" url={url} admin={admin} />));
+async function render(url = '/sources', compact = false) {
+    await act(async () => root.render(<UserMenu email="sam@example.com" url={url} compact={compact} />));
 }
 
 const trigger = () => container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
 const menu = () => document.querySelector('[role="menu"]');
 const items = () => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'));
 
-async function open(url?: string, admin?: boolean) {
-    await render(url, admin);
+async function open(url?: string, compact?: boolean) {
+    await render(url, compact);
     await act(async () => trigger().click());
     await settle();
 }
@@ -49,42 +49,40 @@ async function press(key: string) {
 }
 
 describe('UserMenu', () => {
-    it('shows only the avatar button until opened', async () => {
+    it('shows the avatar and email until opened', async () => {
         await render();
 
         expect(trigger().getAttribute('aria-label')).toBe('Account menu');
         expect(trigger().getAttribute('aria-expanded')).toBe('false');
-        expect(trigger().textContent).toBe('S');
+        expect(trigger().textContent).toBe('Ssam@example.com');
         expect(menu()).toBeNull();
     });
 
-    it('opens with the email, Team, Account and Log out', async () => {
+    it('shows only the avatar when compact', async () => {
+        await render('/sources', true);
+
+        expect(trigger().textContent).toBe('S');
+    });
+
+    it('opens with the email, Account and Log out', async () => {
         await open();
 
         expect(trigger().getAttribute('aria-expanded')).toBe('true');
         expect(menu()!.textContent).toContain('sam@example.com');
-        expect(items().map((item) => item.textContent)).toEqual(['Team', 'Account', 'Log out']);
-        expect(items().map((item) => item.tagName)).toEqual(['A', 'A', 'BUTTON']);
-        expect(items().map((item) => item.getAttribute('href'))).toEqual(['/team', '/password/edit', null]);
-    });
-
-    it('shows admins the audit log next to Team', async () => {
-        await open('/audit-log', true);
-
-        expect(items().map((item) => item.textContent)).toEqual(['Team', 'Audit log', 'Account', 'Log out']);
-        expect(items()[1].getAttribute('href')).toBe('/audit-log');
-        expect(items()[1].getAttribute('aria-current')).toBe('page');
+        expect(items().map((item) => item.textContent)).toEqual(['Account', 'Log out']);
+        expect(items().map((item) => item.tagName)).toEqual(['A', 'BUTTON']);
+        expect(items().map((item) => item.getAttribute('href'))).toEqual(['/password/edit', null]);
     });
 
     it('logs out with DELETE', async () => {
         await open();
-        await act(async () => items()[2].click());
+        await act(async () => items()[1].click());
 
         expect(visit).toHaveBeenCalledWith('/logout', expect.objectContaining({ method: 'delete' }));
     });
 
     it('marks the page you are on', async () => {
-        await open('/team?page=2');
+        await open('/password/edit?saved=1');
 
         expect(items()[0].getAttribute('aria-current')).toBe('page');
         expect(items()[1].hasAttribute('aria-current')).toBe(false);
