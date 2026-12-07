@@ -16,6 +16,70 @@ env:
     CARGO_TERM_COLOR: always
 
 jobs:
+    # Whether the Rust jobs can be skipped: only on a pull request whose every changed file is on the
+    # docs-only allowlist below, as scripts/check decides locally. Anything else, including any error
+    # or doubt, leaves rust unset or true, and the Rust jobs run.
+    changes:
+        name: Changes
+        runs-on: blacksmith-2vcpu-ubuntu-2604
+        permissions:
+            contents: read
+        outputs:
+            rust: ${{ steps.decide.outputs.rust }}
+        steps:
+            # A pull request checks out its merge commit, whose first parent is the base it merges into.
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+                  fetch-depth: 2
+
+            - id: decide
+              env:
+                  EVENT: ${{ github.event_name }}
+              run: |
+                  set -uo pipefail
+
+                  # Whether Rust source names this text, as include_str!, a fixture or a tested URL would.
+                  # Only a clean "no match" counts as not named.
+                  named_by_rust() {
+                      git grep --quiet --fixed-strings -- "$1" -- src tests database build.rs Cargo.toml
+                      [[ $? != 1 ]]
+                  }
+
+                  only_docs_changed() {
+                      local files file top
+                      [[ $EVENT == pull_request ]] || { echo "A $EVENT runs everything."; return 1; }
+                      git rev-parse --verify --quiet 'HEAD^2' >/dev/null || { echo "HEAD isn't a merge commit."; return 1; }
+                      # --no-renames lists both sides of a rename, so a .rs file renamed to .md still counts.
+                      files=$(git diff --name-only --no-renames 'HEAD^1' HEAD) || return 1
+                      [[ -n $files ]] || { echo "No changed files found."; return 1; }
+                      printf 'Changed files:\n%s\n' "$files"
+
+                      while IFS= read -r file; do
+                          case $file in
+                              *.png | *.jpg | *.jpeg | *.gif | *.webp | *.avif | *.ico | *.svg | *.woff | *.woff2) ;;
+                              # The server serves public/ as it is, so a page there can change what a URL returns.
+                              public/*) echo "$file is served as it is."; return 1 ;;
+                              *.md | *.txt | LICENSE | docs/* | .github/ISSUE_TEMPLATE/*) ;;
+                              *) echo "$file isn't docs-only."; return 1 ;;
+                          esac
+                          named_by_rust "${file##*/}" && { echo "Rust source names ${file##*/}."; return 1; }
+                          # A new directory in public/ answers for its URL, such as a test's /no-such-page.
+                          if [[ $file == public/*/* ]]; then
+                              top=${file#public/}
+                              named_by_rust "${top%%/*}" && { echo "Rust source names ${top%%/*}."; return 1; }
+                          fi
+                      done <<<"$files"
+                  }
+
+                  if only_docs_changed; then
+                      echo "Only docs, copy or images changed: skipping Clippy and the Rust tests."
+                      echo "rust=false" >>"$GITHUB_OUTPUT"
+                  else
+                      echo "Running every check."
+                      echo "rust=true" >>"$GITHUB_OUTPUT"
+                  fi
+
     frontend:
         name: Format and frontend
         runs-on: blacksmith-4vcpu-ubuntu-2604
@@ -26,8 +90,9 @@ jobs:
               with:
                   persist-credentials: false
 
-            - name: Install the latest stable Rust
-              run: rustup toolchain install stable --profile minimal --component rustfmt --no-self-update && rustup default stable
+            - uses: ./.github/actions/setup-rust
+              with:
+                  components: rustfmt
 
             - run: cargo fmt --check
 
@@ -54,6 +119,9 @@ jobs:
 
     clippy:
         name: Clippy
+        needs: changes
+        # Runs unless changes said "false", so a failed changes job runs it too.
+        if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
         runs-on: blacksmith-4vcpu-ubuntu-2604
         permissions:
             contents: read
@@ -62,8 +130,9 @@ jobs:
               with:
                   persist-credentials: false
 
-            - name: Install the latest stable Rust
-              run: rustup toolchain install stable --profile minimal --component clippy --no-self-update && rustup default stable
+            - uses: ./.github/actions/setup-rust
+              with:
+                  components: clippy
 
             # Only main saves the cache, so a pull request can't change what later runs restore.
             - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -74,6 +143,8 @@ jobs:
 
     test:
         name: Rust tests
+        needs: changes
+        if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
         runs-on: blacksmith-4vcpu-ubuntu-2604
         permissions:
             contents: read
@@ -98,8 +169,7 @@ jobs:
               with:
                   persist-credentials: false
 
-            - name: Install the latest stable Rust
-              run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+            - uses: ./.github/actions/setup-rust
 
             - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
               with:
@@ -109,14 +179,22 @@ jobs:
 
     checks:
         name: All checks
-        needs: [frontend, clippy, test]
+        needs: [changes, frontend, clippy, test]
         if: always()
         runs-on: blacksmith-2vcpu-ubuntu-2604
         permissions: {}
         steps:
+            # Clippy and the Rust tests may be skipped only when changes passed and said "false".
             - name: Fail unless every check passed
               env:
-                  RESULTS: ${{ join(needs.*.result, ' ') }}
+                  CHANGES: ${{ needs.changes.result }}
+                  RUST: ${{ needs.changes.outputs.rust }}
+                  FRONTEND: ${{ needs.frontend.result }}
+                  CLIPPY: ${{ needs.clippy.result }}
+                  TEST: ${{ needs.test.result }}
               run: |
-                  echo "Results: $RESULTS"
-                  [[ ! $RESULTS =~ failure|cancelled|skipped ]]
+                  echo "Changes: $CHANGES (rust=$RUST), Format and frontend: $FRONTEND, Clippy: $CLIPPY, Rust tests: $TEST"
+                  [[ $CHANGES == success && $FRONTEND == success ]] || exit 1
+                  for result in "$CLIPPY" "$TEST"; do
+                      [[ $result == success || ($result == skipped && $RUST == false) ]] || exit 1
+                  done
