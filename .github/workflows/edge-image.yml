@@ -2,7 +2,7 @@ name: Edge image
 
 on:
     push:
-        branches: [main, chore/blacksmith]
+        branches: [main]
         # Everything the Dockerfile copies, plus the files that define the build.
         paths:
             - Dockerfile
@@ -34,7 +34,7 @@ env:
 
 jobs:
     build:
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/chore/blacksmith'
+        if: github.ref == 'refs/heads/main'
         strategy:
             matrix:
                 # Each architecture builds natively on its own runner.
@@ -142,10 +142,9 @@ jobs:
                   while IFS= read -r tag; do args+=(--tag "$tag"); done < <(jq -r '.tags[]' <<<"$META")
                   while IFS= read -r note; do args+=(--annotation "$note"); done < <(jq -r '.annotations[]' <<<"$META")
                   for digest in "${digests[@]}"; do args+=("$IMAGE@sha256:$digest"); done
-                  docker buildx imagetools create --dry-run "${args[@]}"
+                  docker buildx imagetools create "${args[@]}"
 
             - name: Inspect
-              if: github.ref == 'refs/heads/main'
               env:
                   TAG: ${{ fromJSON(steps.meta.outputs.json).tags[0] }}
               run: docker buildx imagetools inspect "$TAG"
