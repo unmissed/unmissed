@@ -6,3 +6,6 @@ contact_links:
     - name: Report a security problem
       url: https://github.com/unmissed/unmissed/security/advisories/new
       about: Report it privately here, never in a public issue.
+    - name: Report a CLI problem
+      url: https://github.com/unmissed/cli/issues/new
+      about: The unmissed CLI lives in its own repo. Report its bugs there.

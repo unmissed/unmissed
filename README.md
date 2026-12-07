@@ -64,7 +64,7 @@ brew install unmissed/tap/unmissed
 Or use the install script:
 
 ```sh
-curl -fsSL https://github.com/unmissed/unmissed/releases/latest/download/unmissed-cli-installer.sh | sh
+curl -fsSL https://github.com/unmissed/cli/releases/latest/download/unmissed-cli-installer.sh | sh
 ```
 
 Then sign in through your browser:
@@ -73,7 +73,7 @@ Then sign in through your browser:
 unmissed login https://hooks.example.com
 ```
 
-Scripts and CI use a token from the CLI page in Unmissed instead, with `UNMISSED_URL` set to your server. More in [cli/README.md](cli/README.md).
+Scripts and CI use a token from the CLI page in Unmissed instead, with `UNMISSED_URL` set to your server. More in [unmissed/cli](https://github.com/unmissed/cli).
 
 ## Let your agent find and resend webhooks
 
@@ -136,4 +136,6 @@ The public API is described in [`openapi.yaml`](openapi.yaml).
 
 ## Licence
 
-The server is [AGPL-3.0-only](LICENSE). You can run it and change it freely. If you offer a modified version to others over a network, you must also offer them its source code.
+This repo is the Unmissed server, under [AGPL-3.0-only](LICENSE). You can run it and change it freely. If you offer a modified version to others over a network, you must also offer them its source code.
+
+The `unmissed` CLI is in its own repo, [unmissed/cli](https://github.com/unmissed/cli), under MIT.
