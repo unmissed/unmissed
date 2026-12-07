@@ -17,7 +17,8 @@ runs:
           run: |
               set -uo pipefail
 
-              required=$(sed -n 's/^rust-version *= *"\([0-9.]*\)"$/\1/p' Cargo.toml)
+              # Only [package] counts, so a rust-version under [package.metadata] can't stand in for it.
+              required=$(awk -F'"' '/^\[/ { package = /^\[package\][[:space:]]*(#.*)?$/ } package && /^rust-version *=/ { print $2 }' Cargo.toml)
               if [[ ! $required =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
                   echo "::error::Can't read rust-version from Cargo.toml."
                   exit 1
@@ -45,7 +46,7 @@ runs:
                   for component in $COMPONENTS; do
                       case $component in
                           rustfmt) cargo fmt --version >/dev/null 2>&1 ;;
-                          clippy) cargo clippy --version >/dev/null 2>&1 ;;
+                          clippy) cargo clippy --version >/dev/null 2>&1 && clippy-driver --version >/dev/null 2>&1 ;;
                           *) grep -q "^$component-" < <(rustup component list --installed 2>/dev/null) ;;
                       esac || { echo "$version has no $component."; return 1; }
                   done

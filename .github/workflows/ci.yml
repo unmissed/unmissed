@@ -57,6 +57,8 @@ jobs:
 
                       while IFS= read -r file; do
                           case $file in
+                              # Rust can read a file here by a path it builds at runtime, which git grep can't see.
+                              src/* | tests/* | database/*) echo "$file is in Rust's source."; return 1 ;;
                               *.png | *.jpg | *.jpeg | *.gif | *.webp | *.avif | *.ico | *.svg | *.woff | *.woff2) ;;
                               # The server serves public/ as it is, so a page there can change what a URL returns.
                               public/*) echo "$file is served as it is."; return 1 ;;
