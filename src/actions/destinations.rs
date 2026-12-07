@@ -199,7 +199,7 @@ pub async fn create(actor: &Actor, input: DestinationInput, to: Option<&Source>)
                 "SELECT d.id FROM destinations d JOIN connections c ON c.destination_id = d.id
                  WHERE c.source_id = {source.id} AND d.url = {input.url}"
             )
-            .scalar::<i64>()
+            .scalar::<DestinationId>()
             .await?
             .is_some();
             if sends_there {

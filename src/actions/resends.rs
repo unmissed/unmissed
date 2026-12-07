@@ -93,12 +93,20 @@ pub async fn one(
 }
 
 /// The webhooks a source received before it had a destination. Nothing sent them anywhere, and
-/// nothing will by itself, so they wait for a resend. `None` while the source has no destination.
+/// nothing will by itself, so they wait for a resend. `None` while the source has no destination,
+/// or while every destination has a filter: some might match none, and the offer would never clear.
 pub async fn backlog(source: &Source) -> laravel::Result<Option<Filters>> {
-    let first =
-        db::query!("SELECT created_at FROM connections WHERE source_id = {source.id} ORDER BY created_at LIMIT 1")
-            .scalar::<laravel::time::Timestamp>()
-            .await?;
+    let connections = source.connections().await?;
+    let filtered = |connection: &Connection| {
+        connection
+            .filter_field
+            .as_deref()
+            .is_some_and(|field| !field.is_empty())
+    };
+    if connections.iter().all(filtered) {
+        return Ok(None);
+    }
+    let first = connections.iter().map(|connection| connection.created_at).min();
 
     Ok(first.map(|connected| Filters {
         source_id: Some(source.id),
@@ -120,7 +128,17 @@ pub async fn backlog_count(actor: &Actor, source: &Source) -> laravel::Result<us
         admin: actor.role() == Role::Admin,
     };
 
-    Ok(search::matching(&filters, i64::MAX, MAX_BULK + 1, picking).await?.len())
+    Ok(search::matching(&filters, None, MAX_BULK + 1, picking).await?.len())
+}
+
+/// Sends the [`backlog`] where it goes now. Returns how many webhooks were queued.
+pub async fn send_backlog(actor: &Actor, source: &Source) -> laravel::Result<u64> {
+    actor.authorize(TeamPolicy::resend, ()).await?;
+
+    match backlog(source).await? {
+        Some(filters) => Ok(bulk(actor, &filters, None, false).await?.resent),
+        None => Ok(0),
+    }
 }
 
 /// What a bulk resend matched and sent.

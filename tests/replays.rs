@@ -262,6 +262,7 @@ async fn webhooks_from_before_the_first_destination_can_be_sent_once_there_is_on
     receive(&source, "a").await?;
     receive(&source, "b").await?;
     let tab = format!("/sources/{}/destinations", source.id);
+    let send = format!("/sources/{}/backlog", source.id);
 
     // With nowhere to send them, there's nothing to offer yet.
     app.get(&tab)
@@ -269,6 +270,7 @@ async fn webhooks_from_before_the_first_destination_can_be_sent_once_there_is_on
         .await
         .assert_inertia()
         .equals("backlog", 0);
+    app.post(&send).acting_as(&viewer).await.assert_forbidden();
 
     app.post(&tab)
         .acting_as(&admin)
@@ -292,14 +294,41 @@ async fn webhooks_from_before_the_first_destination_can_be_sent_once_there_is_on
         .await
         .assert_inertia()
         .equals("backlog", 0);
+    app.post(&send).acting_as(&viewer).await.assert_forbidden();
 
-    app.post(format!("/sources/{}/backlog", source.id))
+    app.post(&send)
         .acting_as(&admin)
         .header("referer", &tab)
         .await
         .assert_redirect_to(&tab);
 
     app.assert_database_count("deliveries", 3).await;
+    app.get(&tab)
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("backlog", 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn early_webhooks_are_not_offered_while_every_destination_filters(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let source = Source::factory().create().await?;
+    receive(&source, r#"{"type":"customer.created"}"#).await?;
+    let tab = format!("/sources/{}/destinations", source.id);
+
+    app.post(&tab)
+        .acting_as(&admin)
+        .form([
+            ("url", "https://app.test/webhooks"),
+            ("filter_field", "type"),
+            ("filter_values", "invoice.*"),
+        ])
+        .await
+        .assert_redirect();
+
     app.get(&tab)
         .acting_as(&admin)
         .await

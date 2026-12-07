@@ -15,7 +15,9 @@ pub use crate::actions::search::EventStatus;
 use crate::actions::search::{self, Filters, Moment};
 use crate::actions::sources::{self, SourceInput};
 use crate::http::handlers::ingest;
-use crate::models::{Connection, Destination, FilterOn, Role, Secret, Source, TeamPolicy};
+use crate::models::{
+    Connection, Destination, DestinationId, FilterOn, Role, Secret, Source, SourceId, TeamPolicy, WebhookId,
+};
 
 #[laravel::query]
 #[derive(Clone, Serialize)]
@@ -120,7 +122,7 @@ pub(crate) struct ConnectedDestination {
 /// Another source's destination, named by its sources too, since two can share a URL.
 #[derive(Serialize, db::FromRow)]
 pub(crate) struct DestinationChoice {
-    id: i64,
+    id: DestinationId,
     url: String,
     #[db(json)]
     sources: Vec<String>,
@@ -357,12 +359,16 @@ pub async fn show(me: Actor, source: Source, Query(filters): Query<EventFilters>
     } else {
         Vec::new()
     };
-    let backlog = resends::backlog_count(&me, &source).await?;
 
     Ok(inertia::render(
         "Sources/Show",
         props! {
-            source, receiving_url, destinations, others, events, older, paged, filtered, filters, signatures_unchecked, backlog,
+            source, receiving_url, destinations, others, events, older, paged, filtered, filters, signatures_unchecked,
+            // Lazy, so the Webhooks tab's poll, which asks only for the events, doesn't count it every time.
+            backlog => inertia::lazy({
+                let (me, source) = (me.clone(), source.clone());
+                async move || resends::backlog_count(&me, &source).await
+            }),
             matching => inertia::defer(async move || replays::matching(&me, &matching_filters).await),
         },
     ))

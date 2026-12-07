@@ -75,7 +75,7 @@ export default function AddDestination({
         form.transform(() =>
             existing
                 ? {
-                      destination_id: String(existing.id),
+                      destination_id: existing.id,
                       filter_on: payload.filter_on,
                       filter_field: payload.filter_field,
                       filter_values: payload.filter_values,

@@ -15,11 +15,11 @@ const visit = vi.spyOn(router, 'visit').mockImplementation(() => {});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const source = { id: 7, name: 'Stripe', signature_scheme: 'stripe' } as Source;
+const source = { id: 'src_01jf3k8v9q2w7x4m5n6p8r0t1y', name: 'Stripe', signature_scheme: 'stripe' } as Source;
 const others: DestinationChoice[] = [
-    { id: 1, url: 'https://app.test/hooks', sources: ['GitHub'] },
-    { id: 2, url: 'https://app.test/hooks', sources: ['Shopify'] },
-    { id: 3, url: 'https://app.test/other', sources: [] },
+    { id: 'dst_01jf3k8v9q2w7x4m5n6p8r0t11', url: 'https://app.test/hooks', sources: ['GitHub'] },
+    { id: 'dst_01jf3k8v9q2w7x4m5n6p8r0t12', url: 'https://app.test/hooks', sources: ['Shopify'] },
+    { id: 'dst_01jf3k8v9q2w7x4m5n6p8r0t13', url: 'https://app.test/other', sources: [] },
 ];
 
 let container: HTMLDivElement;
@@ -74,7 +74,7 @@ describe('AddDestination', () => {
         await type('https://app.test/new');
         await submit();
 
-        expect(sent().url).toBe('/sources/7/destinations');
+        expect(sent().url).toBe('/sources/src_01jf3k8v9q2w7x4m5n6p8r0t1y/destinations');
         expect(sent().data).toMatchObject({ url: 'https://app.test/new' });
     });
 
@@ -83,8 +83,8 @@ describe('AddDestination', () => {
         expect(container.textContent).toContain('Already a destination. Stripe shares its address and rate limit.');
         await submit();
 
-        expect(sent().url).toBe('/sources/7/connections');
-        expect(sent().data).toMatchObject({ destination_id: '3' });
+        expect(sent().url).toBe('/sources/src_01jf3k8v9q2w7x4m5n6p8r0t1y/connections');
+        expect(sent().data).toMatchObject({ destination_id: 'dst_01jf3k8v9q2w7x4m5n6p8r0t13' });
     });
 
     it('connects the one picked when two share an address', async () => {
@@ -94,8 +94,8 @@ describe('AddDestination', () => {
         expect(container.textContent).toContain('Already a destination for Shopify.');
         await submit();
 
-        expect(sent().url).toBe('/sources/7/connections');
-        expect(sent().data).toMatchObject({ destination_id: '2' });
+        expect(sent().url).toBe('/sources/src_01jf3k8v9q2w7x4m5n6p8r0t1y/connections');
+        expect(sent().data).toMatchObject({ destination_id: 'dst_01jf3k8v9q2w7x4m5n6p8r0t12' });
     });
 
     it('connects the one picked with the keyboard', async () => {
@@ -107,6 +107,6 @@ describe('AddDestination', () => {
         expect(input().value).toBe('https://app.test/hooks');
         await submit();
 
-        expect(sent().data).toMatchObject({ destination_id: '2' });
+        expect(sent().data).toMatchObject({ destination_id: 'dst_01jf3k8v9q2w7x4m5n6p8r0t12' });
     });
 });

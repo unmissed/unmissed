@@ -403,7 +403,7 @@ function Attempts({ event, brief = false }: { event: EventRow; brief?: boolean }
     return (
         <>
             {event.status === null ? (
-                <span>{event.duplicate_of ? `Duplicate of #${event.duplicate_of}` : 'No destination took it'}</span>
+                <span>{event.duplicate_of ? `Duplicate of ${event.duplicate_of}` : 'No destination took it'}</span>
             ) : (
                 <span className="text-ink-muted">{attempts(event)}</span>
             )}
@@ -548,7 +548,7 @@ export default function Show({
                                 </h3>
                                 <p className="mx-auto mt-2 max-w-md text-sm text-pretty text-ink-muted">
                                     {filters.q
-                                        ? 'Try a different search, status or time range. A #number finds one webhook.'
+                                        ? 'Try a different search, status or time range. A webhook ID finds that one webhook.'
                                         : 'Try a different status or time range.'}
                                 </p>
                                 <Link href={`/sources/${source.id}`} className={cn(buttonClass('secondary'), 'mt-4')}>

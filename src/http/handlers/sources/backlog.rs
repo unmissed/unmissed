@@ -7,10 +7,7 @@ use crate::models::Source;
 
 /// Sends the webhooks that arrived before the source had a destination, and goes back.
 pub async fn store(me: Actor, source: Source) -> laravel::Result<Redirect> {
-    let resent = match resends::backlog(&source).await? {
-        Some(filters) => resends::bulk(&me, &filters, None, false).await?.resent,
-        None => 0,
-    };
+    let resent = resends::send_backlog(&me, &source).await?;
 
     let toast = match resent {
         0 => "Nothing to resend.".to_owned(),

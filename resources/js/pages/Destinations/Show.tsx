@@ -118,7 +118,8 @@ export default function Show({ destination, deliveries, older, paged }: Props) {
                                     </Link>
                                     {source.waiting > 0 && (
                                         <span className="shrink-0 text-[13px] text-ink-subtle tabular-nums">
-                                            {source.waiting.toLocaleString()} held
+                                            {source.waiting.toLocaleString()}{' '}
+                                            {destination.down_since ? 'held' : 'sending'}
                                         </span>
                                     )}
                                 </li>

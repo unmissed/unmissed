@@ -53,7 +53,7 @@ function byDay(entries: Entry[]): [string, Entry[]][] {
     return days;
 }
 
-function query(filters: Filters, before?: number) {
+function query(filters: Filters, before?: string) {
     const params = new URLSearchParams();
 
     if (filters.person) params.set('person', filters.person);
