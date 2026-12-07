@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Runs every check: scripts/check [--all]
+#
+# The cheap checks run alongside Clippy and the Rust tests. When nothing but docs, plain-text copy
+# or images changed since origin/main, the Rust build and tests are skipped; --all runs them anyway.
+# CI runs everything. Prints a line per check and the test counts, and keeps the full output in
+# target/check.log.
+
+set -uo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
+
+all=false
+for arg in "$@"; do
+    case $arg in
+        --all) all=true ;;
+        -h | --help)
+            sed -n '2,7p' "$0" | cut -c3-
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $arg (try --help)" >&2
+            exit 2
+            ;;
+    esac
+done
+
+# The toolchain on PATH may not find the macOS SDK by itself.
+if [[ $(uname) == Darwin && -z ${SDKROOT:-} ]]; then
+    SDKROOT=$(xcrun --show-sdk-path) && export SDKROOT
+fi
+export CARGO_TERM_COLOR=never NO_COLOR=1 FORCE_COLOR=0
+
+# Whether every change since origin/main is one Rust can't see: docs, copy and images that no Rust
+# source names. Uncommitted and untracked files count. With nothing changed, everything runs.
+only_docs_changed() {
+    local base changed file
+    base=$(git merge-base HEAD origin/main 2>/dev/null) || return 1
+    # --no-renames lists both sides of a rename, so a .rs file renamed to .md still counts.
+    changed=$({
+        git diff --name-only --no-renames "$base"
+        git ls-files --others --exclude-standard
+    } | sort -u)
+    [[ -n $changed ]] || return 1
+
+    while IFS= read -r file; do
+        case $file in
+            *.md | *.txt | LICENSE | .github/ISSUE_TEMPLATE/* | public/* | resources/images/*) ;;
+            *.png | *.jpg | *.jpeg | *.gif | *.webp | *.avif | *.ico | *.svg) ;;
+            *) return 1 ;;
+        esac
+        # Rust may read it, as include_str! or a test fixture does.
+        if git grep --quiet --fixed-strings -- "${file##*/}" -- src tests database build.rs Cargo.toml; then
+            return 1
+        fi
+    done <<<"$changed"
+}
+
+rust=true
+if ! $all && only_docs_changed; then
+    rust=false
+fi
+
+results=$(mktemp -d "${TMPDIR:-/tmp}/check.XXXXXX")
+trap 'rm -rf "$results"' EXIT
+log=target/check.log
+mkdir -p target
+
+# Runs a check, keeping its output and how it went under $results/<id>.
+check() {
+    local id=$1
+    shift
+    local started=$SECONDS status=PASS
+    "$@" >"$results/$id.out" 2>&1 || status=FAIL
+    printf '%s %s %ss\n' "$status" "$*" $((SECONDS - started)) >"$results/$id.status"
+    printf '%-4s  %s  (%ss)\n' "$status" "$*" $((SECONDS - started))
+}
+
+if $rust; then
+    echo "Running every check: Clippy, then the Rust tests, with the rest alongside..."
+else
+    echo "Only docs, copy or images changed since origin/main: skipping the Rust build and tests (--all runs them)."
+fi
+
+check 1-fmt cargo fmt --check &
+check 2-frontend bun run check &
+check 3-frontend-tests bun run test &
+if $rust; then
+    (
+        check 4-clippy cargo clippy --all-targets -- -D warnings
+        check 5-tests cargo test --no-fail-fast
+    ) &
+fi
+wait
+
+# Test counts, from the summary lines of each test binary and of Vitest.
+counts() {
+    local file=$1
+    [[ -f $file ]] || return 0
+    case $file in
+        *5-tests.out)
+            grep -E '^test result:' "$file" |
+                awk '{ passed += $4; failed += $6; ignored += $8 }
+                     END { if (NR) printf "Rust tests: %d passed, %d failed, %d ignored\n", passed, failed, ignored }'
+            ;;
+        *3-frontend-tests.out)
+            sed 's/\x1b\[[0-9;]*m//g' "$file" | grep -E '^ +Tests +' | sed -E 's/^ +Tests +/Frontend tests: /'
+            ;;
+    esac
+}
+
+failed=false
+{
+    for status in "$results"/*.status; do
+        id=$(basename "$status" .status)
+        echo "===== $(cat "$status") ====="
+        cat "$results/$id.out"
+        echo
+    done
+} >"$log"
+
+echo
+counts "$results/5-tests.out"
+counts "$results/3-frontend-tests.out"
+for status in "$results"/*.status; do
+    if grep -q '^FAIL' "$status"; then
+        failed=true
+        id=$(basename "$status" .status)
+        echo
+        echo "--- $(cut -d' ' -f2- "$status" | sed 's/ [0-9]*s$//') failed; its last lines:"
+        tail -n 30 "$results/$id.out"
+    fi
+done
+$rust || echo "Rust build and tests: skipped"
+echo
+echo "Full output: $PWD/$log"
+
+if $failed; then
+    echo "Checks failed."
+    exit 1
+fi
+echo "All checks passed."

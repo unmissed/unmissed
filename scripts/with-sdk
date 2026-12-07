@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Runs a command with SDKROOT set on macOS. Without it, a C compiler that isn't Xcode's xcrun shim
+# can't find the system headers, and building mimalloc fails with "'wchar.h' file not found".
+if [[ $(uname) == Darwin && -z ${SDKROOT:-} ]]; then
+    SDKROOT=$(xcrun --show-sdk-path) && export SDKROOT
+fi
+exec "$@"

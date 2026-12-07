@@ -6,11 +6,7 @@ use laravel::db::{self, sqlx::AssertSqlSafe};
 use laravel::str::Uuid;
 use laravel::testing::prelude::*;
 
-mod models {
-    pub use app::models::*;
-}
-
-#[path = "../database/migrations/2026_12_15_000000_use_prefixed_ids.rs"]
+#[path = "../../database/migrations/2026_12_15_000000_use_prefixed_ids.rs"]
 mod use_prefixed_ids;
 
 async fn upgraded() -> laravel::Result<()> {

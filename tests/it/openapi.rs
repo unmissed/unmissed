@@ -9,7 +9,7 @@ use oas3::Spec;
 use oas3::spec::ParameterIn;
 use serde_json::Value;
 
-const SPEC: &str = include_str!("../openapi.yaml");
+const SPEC: &str = include_str!("../../openapi.yaml");
 
 /// Answered by the framework before routing, so they aren't in the route table.
 const OUTSIDE_THE_ROUTER: [(&str, &str); 1] = [("GET", "/up")];

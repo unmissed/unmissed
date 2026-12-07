@@ -279,9 +279,29 @@ fn redact_url_paths(text: &str) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use opentelemetry::trace::{Span as _, SpanId, TraceId, Tracer as _, TracerProvider as _};
-    use opentelemetry_sdk::trace::{InMemorySpanExporter, SimpleSpanProcessor};
+    use std::sync::{Arc, Mutex};
+
+    use opentelemetry_sdk::trace::{SimpleSpanProcessor, SpanExporter};
 
     use super::*;
+
+    /// The spans exported so far. The SDK's `InMemorySpanExporter` needs its `testing` feature,
+    /// which changes the OpenTelemetry crates' features and makes `cargo test` build them again.
+    #[derive(Clone, Debug, Default)]
+    struct InMemorySpanExporter(Arc<Mutex<Vec<SpanData>>>);
+
+    impl InMemorySpanExporter {
+        fn finished_spans(&self) -> Vec<SpanData> {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
+    impl SpanExporter for InMemorySpanExporter {
+        async fn export(&self, batch: Vec<SpanData>) -> OTelSdkResult {
+            self.0.lock().unwrap().extend(batch);
+            Ok(())
+        }
+    }
 
     #[test]
     fn source_tokens_are_redacted() {
@@ -359,7 +379,7 @@ mod tests {
         );
         span.end();
 
-        let spans = exporter.get_finished_spans().unwrap();
+        let spans = exporter.finished_spans();
         let [span] = spans.as_slice() else { panic!("{spans:?}") };
         assert_eq!(
             span.span_context.trace_id(),
@@ -398,7 +418,7 @@ mod tests {
 
         tracer.start_with_context("deliver", &parent).end();
 
-        assert!(exporter.get_finished_spans().unwrap().is_empty());
+        assert!(exporter.finished_spans().is_empty());
     }
 
     #[test]
