@@ -63,7 +63,8 @@ only_docs_changed() {
             top=${file#public/}
             named_by_rust "${top%%/*}" && return 1
         fi
-    done <<<"$(printf '%s\n%s\n' "$tracked" "$untracked" | sort -u)"
+    done <<<"$tracked
+$untracked"
 }
 
 rust=true
