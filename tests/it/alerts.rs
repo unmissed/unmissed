@@ -244,6 +244,9 @@ async fn webhooks_held_for_a_down_app_go_as_soon_as_it_is_back(app: Application)
 
 #[laravel::test]
 async fn a_try_that_failed_while_the_app_came_back_goes_again_shortly(app: Application) -> laravel::Result<()> {
+    // Linux clocks count nanoseconds and Postgres keeps microseconds, so the stored recovery would
+    // land just before the try that started at the same instant.
+    app.freeze_second();
     let _http = client::fake().with("app.test/*", 503);
     let source = Source::factory()
         .forwarding_to("https://app.test/webhooks")
@@ -593,6 +596,7 @@ async fn an_alert_added_while_everything_is_up_sends_nothing(app: Application) -
 
 #[laravel::test]
 async fn the_alerts_page_shows_which_apps_are_down_right_now(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
     let since = laravel::now().timestamp().minus(2.hours());
     let source = app_down("https://app.test/secret-path?token=abc", since, 2).await?;
     let destination = source.destinations().await?.remove(0);
