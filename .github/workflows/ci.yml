@@ -14,8 +14,6 @@ permissions: {}
 
 env:
     CARGO_TERM_COLOR: always
-    # .cargo/defaults.toml shares one build directory between local checkouts. CI caches target/ instead.
-    CARGO_BUILD_BUILD_DIR: target
 
 jobs:
     frontend:
@@ -60,6 +58,9 @@ jobs:
         runs-on: ubuntu-24.04
         permissions:
             contents: read
+        env:
+            # .cargo/defaults.toml shares one build directory between local checkouts. CI caches target/ instead.
+            CARGO_BUILD_BUILD_DIR: target
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
@@ -95,6 +96,7 @@ jobs:
                     --health-interval 2s
                     --health-retries 30
         env:
+            CARGO_BUILD_BUILD_DIR: target
             DATABASE_URL: postgres://unmissed:unmissed@127.0.0.1:5432/unmissed_test
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -125,6 +127,12 @@ jobs:
                   persist-credentials: false
                   fetch-depth: 2
 
+            # cli-build repeats build-setup.yml's step, because a workflow can't include steps from a file.
+            - name: Check CLI build sets up Rust as the release does
+              run: |
+                  diff <(yq -o=json -I=0 '.[]' .github/build-setup.yml) \
+                      <(yq -o=json -I=0 '.jobs.cli-build.steps[] | select(.name == "Install the latest stable Rust")' .github/workflows/ci.yml)
+
             # A pull request's checkout is a merge commit, so its first parent is main.
             - id: changes
               name: Find CLI changes
@@ -140,8 +148,9 @@ jobs:
                           exit 0
                       fi
                   fi
-                  pattern='^(cli/|dist-workspace\.toml$|rust-toolchain(\.toml)?$|\.github/build-setup\.yml$|\.github/workflows/(ci|unmissed-cli-release)\.yml$)'
-                  files=$(git diff --name-only "$base" HEAD)
+                  pattern='^(cli/|\.cargo/|dist-workspace\.toml$|rust-toolchain(\.toml)?$|\.github/build-setup\.yml$|\.github/workflows/(ci|unmissed-cli-release)\.yml$)'
+                  # Without renames, a file moved out of cli/ counts as a change to cli/.
+                  files=$(git diff --name-only --no-renames "$base" HEAD)
                   if grep -qE "$pattern" <<<"$files"; then
                       echo "changed=true" >> "$GITHUB_OUTPUT"
                   else
@@ -161,6 +170,7 @@ jobs:
                   GH_TOKEN: ${{ github.token }}
               run: |
                   dist plan --output-format=json > plan-dist-manifest.json
+                  jq -e '.ci.github.artifacts_matrix.include | length > 0' plan-dist-manifest.json > /dev/null
                   echo "matrix=$(jq -c '.ci.github.artifacts_matrix' plan-dist-manifest.json)" >> "$GITHUB_OUTPUT"
 
     cli-build:
@@ -207,7 +217,8 @@ jobs:
         needs: [frontend, clippy, test, cli-plan, cli-build]
         if: always()
         runs-on: ubuntu-24.04
-        permissions: {}
+        permissions:
+            actions: read
         steps:
             - name: Fail if any check failed
               env:
@@ -215,3 +226,13 @@ jobs:
               run: |
                   echo "Results: $RESULTS"
                   [[ ! $RESULTS =~ failure|cancelled ]]
+
+            # A matrix job GitHub cancelled for want of a runner can still leave the matrix's result at success.
+            - name: Fail if any job didn't succeed
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  bad=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+                      --jq '.jobs[] | select(.conclusion != null and .conclusion != "success" and .conclusion != "skipped") | "\(.name): \(.conclusion)"')
+                  echo "$bad"
+                  [[ -z $bad ]]
