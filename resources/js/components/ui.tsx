@@ -21,7 +21,7 @@ const buttonVariants = {
     secondary: 'bg-surface text-fg ring-1 ring-line-strong ring-inset hover:bg-surface-hover hover:ring-fg/40',
     quiet: 'text-fg-muted hover:bg-fg/6 hover:text-fg',
     onInk: 'bg-paper text-ink hover:bg-white',
-    danger: 'bg-surface text-danger ring-1 ring-danger/ ring-inset hover:bg-danger/8 hover:ring-danger/',
+    danger: 'bg-surface text-danger ring-1 ring-danger/30 ring-inset hover:bg-danger/8 hover:ring-danger/50',
     destructive: 'bg-danger-solid text-white hover:bg-danger-solid-hover',
 };
 

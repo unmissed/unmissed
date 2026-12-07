@@ -56,7 +56,7 @@ function NavList({ items, path, role }: { items: NavItem[]; path: string; role: 
                         <Link href={item.href} aria-current={current(item)} className={navLinkClass}>
                             <span
                                 aria-hidden
-                                className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-kingfisher opacity-0 transition-opacity duration-150 group-aria-[current=page]/nav:opacity-100"
+                                className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-accent opacity-0 transition-opacity duration-150 group-aria-[current=page]/nav:opacity-100"
                             />
                             <item.icon
                                 aria-hidden

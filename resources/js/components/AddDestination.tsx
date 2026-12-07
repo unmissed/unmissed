@@ -138,7 +138,7 @@ export default function AddDestination({
                                                     key={other.id}
                                                     value={other}
                                                     onClick={() => setPicked(other.id)}
-                                                    className="flex cursor-default flex-col gap-0.5 px-3 py-2 outline-hidden select-none data-highlighted:bg-wash pointer-coarse:min-h-11"
+                                                    className="flex cursor-default flex-col gap-0.5 px-3 py-2 outline-hidden select-none data-highlighted:bg-wash data-highlighted:shadow-[inset_2px_0_0_var(--color-focus)] pointer-coarse:min-h-11"
                                                 >
                                                     <span className="truncate font-mono text-[13px] text-fg">
                                                         {other.url}

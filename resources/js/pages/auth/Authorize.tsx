@@ -139,13 +139,13 @@ function Choice({
     defaultChecked?: boolean;
 }) {
     return (
-        <label className="flex cursor-pointer items-start gap-3 rounded-control bg-surface p-3 ring-1 ring-line-strong has-checked:ring-2 has-checked:ring-kingfisher">
+        <label className="flex cursor-pointer items-start gap-3 rounded-control bg-surface p-3 ring-1 ring-line-strong has-checked:ring-2 has-checked:ring-accent">
             <input
                 type="radio"
                 name="access"
                 value={value}
                 defaultChecked={defaultChecked}
-                className="mt-1 size-4 accent-kingfisher"
+                className="mt-1 size-4 accent-accent"
             />
             <span>
                 <span className="block text-sm font-semibold text-fg">{title}</span>

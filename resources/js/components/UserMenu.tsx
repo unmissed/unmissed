@@ -65,7 +65,7 @@ export default function UserMenu({ email, url, compact = false }: { email: strin
                     collisionPadding={16}
                     className="z-50"
                 >
-                    <Menu.Popup className="w-60 max-w-[calc(100vw-2rem)] origin-(--transform-origin) overflow-hidden rounded-xl bg-raised py-1 shadow-lg ring-1 ring-line outline-hidden transition-[opacity,scale] duration-150 ease-out data-ending-style:scale-95 data-ending-style:opacity-0 data-ending-style:duration-100 data-starting-style:scale-95 data-starting-style:opacity-0">
+                    <Menu.Popup className="w-60 max-h-(--available-height) max-w-[calc(100vw-2rem)] origin-(--transform-origin) overflow-y-auto overscroll-contain rounded-xl bg-raised py-1 shadow-lg ring-1 ring-line outline-hidden transition-[opacity,scale] duration-150 ease-out data-ending-style:scale-95 data-ending-style:opacity-0 data-ending-style:duration-100 data-starting-style:scale-95 data-starting-style:opacity-0">
                         <Menu.Group>
                             <Menu.GroupLabel className="mb-1 border-b border-line px-3 pt-2 pb-2.5 text-sm wrap-anywhere text-fg-subtle">
                                 {email}

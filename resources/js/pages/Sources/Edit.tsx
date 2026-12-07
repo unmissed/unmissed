@@ -47,7 +47,7 @@ export default function Edit({
                     />
                 </Card>
 
-                <section className="flex flex-wrap items-center justify-between gap-4 rounded-panel px-5 py-4 ring-1 ring-danger/ sm:px-6">
+                <section className="flex flex-wrap items-center justify-between gap-4 rounded-panel px-5 py-4 ring-1 ring-danger/20 sm:px-6">
                     <div>
                         <h2 className="text-base font-semibold text-fg">Delete this source</h2>
                         <p className="mt-0.5 text-sm text-fg-muted">

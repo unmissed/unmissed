@@ -178,7 +178,7 @@ function RightNow({ outages: all }: { outages: Outage[] }) {
     }
 
     return (
-        <Card className="overflow-hidden ring-danger/">
+        <Card className="overflow-hidden ring-danger/30">
             <ul className="divide-y divide-line">
                 {outages.map((outage) => (
                     <li key={outage.host}>

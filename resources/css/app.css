@@ -112,8 +112,9 @@
  * with light-dark(), so it follows the color-scheme in use. They're declared again on every
  * element that changes color-scheme (keep this list in step with the rules below), so an Ink
  * panel resolves them to their dark values even where the build turns light-dark() into
- * variables. Text keeps at least 4.5:1 on canvas, surface and raised in both themes; line-strong
- * and control keep 3:1 for the edges of controls.
+ * variables. Text keeps at least 4.5:1 on canvas, surface and raised in both themes; control
+ * keeps 3:1 for the edge of an input. line-strong is a softer edge for buttons and wells, which
+ * their label already sets apart.
  */
 :root,
 .on-ink {

@@ -70,9 +70,13 @@ function SourceRow({ source }: { source: SourceSummary }) {
                         {health && (
                             <Link
                                 href={`/sources/${source.id}${health.query}`}
-                                className="relative z-10 rounded-full transition-opacity duration-150 after:absolute after:-inset-x-1 after:-inset-y-2.5 hover:opacity-80"
+                                className="group/health relative z-10 rounded-full after:absolute after:-inset-x-1 after:-inset-y-2.5"
                             >
-                                <Chip tone={health.tone} live={health.live}>
+                                <Chip
+                                    tone={health.tone}
+                                    live={health.live}
+                                    className="underline-offset-2 group-hover/health:underline"
+                                >
                                     {health.label}
                                 </Chip>
                             </Link>

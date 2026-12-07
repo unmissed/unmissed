@@ -141,7 +141,7 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                     <h2 className="text-lg font-semibold text-fg">Deliveries</h2>
                     <div className="mt-3 space-y-4">
                         {webhook.rejection && (
-                            <Card className="px-4 py-3 text-sm ring-danger/">
+                            <Card className="px-4 py-3 text-sm ring-danger/25">
                                 <div className="font-semibold text-danger">Rejected: {webhook.rejection}</div>
                                 {!latest && (
                                     <p className="mt-1 text-fg-muted">
