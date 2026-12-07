@@ -92,7 +92,7 @@ Follow these on every dashboard page. They're how Unmissed should look, read and
 
 ### Code
 
-- Combine class names with `cn` (`import { cn } from 'cn'`). Use Inertia's `<Form>` for ordinary forms and `useForm` for forms that change shape; reach for TanStack Form only when a form needs lists of sub-forms or fields that depend on each other.
+- Combine class names with `cn` (`import { cn } from 'cn'`). Use Inertia's `<Form>` for ordinary forms and `useForm` for forms that change shape. Don't add TanStack Form or another form library.
 
 ## Verification Commands
 
