@@ -2,7 +2,8 @@ use app::actions::actor::{Actor, Via};
 use app::actions::search::{EventStatus, Filters, Moment};
 use app::actions::{deliveries, failures, resends, search, webhooks};
 use app::models::{
-    ApiToken, AuditAction, AuditEntry, AuditVia, Delivery, DeliveryStatus, Role, SignatureScheme, Source, User, Webhook,
+    ApiToken, ApiTokenId, AuditAction, AuditEntry, AuditVia, Delivery, DeliveryStatus, DestinationId, Role, SignatureScheme,
+    Source, User, Webhook,
 };
 use laravel::http::client;
 use laravel::model::{create, update};
@@ -162,7 +163,7 @@ async fn a_failed_webhook_is_resent_only_where_it_failed(app: Application) -> la
     app.assert_database_count("deliveries", 3).await;
     app.assert_database_has(
         "deliveries",
-        json!({ "webhook_id": webhook.id, "destination_id": app_test.id, "status": "pending" }),
+        json!({ "webhook_id": webhook.id.uuid(), "destination_id": app_test.id.uuid(), "status": "pending" }),
     )
     .await;
 
@@ -170,7 +171,7 @@ async fn a_failed_webhook_is_resent_only_where_it_failed(app: Application) -> la
 }
 
 /// The webhook's delivery to app.test, which failed, as a delivery the worker gave up on.
-async fn given_up(source: &Source) -> laravel::Result<(i64, Delivery)> {
+async fn given_up(source: &Source) -> laravel::Result<(DestinationId, Delivery)> {
     let app_test = source.destinations().await?.remove(0);
     let mut delivery = Delivery::first_where(Delivery::destination_id.eq(app_test.id))
         .await?
@@ -183,7 +184,7 @@ async fn given_up(source: &Source) -> laravel::Result<(i64, Delivery)> {
     Ok((app_test.id, delivery))
 }
 
-async fn unfinished(webhook: &Webhook, destination_id: i64) -> laravel::Result<Vec<Delivery>> {
+async fn unfinished(webhook: &Webhook, destination_id: DestinationId) -> laravel::Result<Vec<Delivery>> {
     Delivery::query()
         .filter(Delivery::webhook_id.eq(webhook.id))
         .filter(Delivery::destination_id.eq(destination_id))
@@ -201,7 +202,7 @@ async fn resends_at_once_queue_one_send(_app: Application) -> laravel::Result<()
     let agent = Actor::new(
         User::factory().create().await?,
         Via::ApiToken {
-            id: 1,
+            id: ApiTokenId::new(),
             name: "Claude".to_owned(),
         },
     );
@@ -302,7 +303,7 @@ async fn a_destination_since_disconnected_doesnt_stop_a_resend(app: Application)
     app.assert_database_count("deliveries", 3).await;
     app.assert_database_missing(
         "deliveries",
-        json!({ "destination_id": app_test.id, "status": "pending" }),
+        json!({ "destination_id": app_test.id.uuid(), "status": "pending" }),
     )
     .await;
 
@@ -315,7 +316,7 @@ async fn an_agent_names_a_status_before_resending_in_bulk(_app: Application) -> 
     let agent = Actor::new(
         user.clone(),
         Via::ApiToken {
-            id: 1,
+            id: ApiTokenId::new(),
             name: "CI".to_owned(),
         },
     );
@@ -368,7 +369,7 @@ async fn actions_log_who_acted_and_how(_app: Application) -> laravel::Result<()>
     );
     assert_eq!(
         (entries[1].action, entries[1].via, entries[1].via_id),
-        (AuditAction::WebhooksResent, AuditVia::ApiToken, Some(token.id))
+        (AuditAction::WebhooksResent, AuditVia::ApiToken, Some(token.id.uuid()))
     );
     assert_eq!(
         entries[1].sentence(),

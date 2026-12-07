@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::actions::actor::Actor;
 use crate::actions::search::{Filters, Moment};
-use crate::models::{Source, TeamPolicy};
+use crate::models::{DestinationId, Source, SourceId, TeamPolicy, WebhookId};
 
 /// The most groups a summary lists, the biggest first.
 const MAX_GROUPS: i64 = 50;
@@ -16,7 +16,7 @@ const MAX_GROUPS: i64 = 50;
 /// Deliveries to one destination that failed the same way.
 #[derive(Clone, Debug, Serialize, db::FromRow)]
 pub struct FailureGroup {
-    pub destination_id: i64,
+    pub destination_id: DestinationId,
     pub url: String,
     /// The app's response status, or `None` when it couldn't be reached.
     pub status_code: Option<i32>,
@@ -27,7 +27,7 @@ pub struct FailureGroup {
     pub retrying: i64,
     pub gave_up: i64,
     /// A recent one, to open with Show a webhook.
-    pub sample_webhook_id: i64,
+    pub sample_webhook_id: WebhookId,
     /// What the app answered for that one, as Unmissed keeps it: the first 2,000 characters.
     pub sample_response: Option<String>,
     pub last_failed_at: Timestamp,
@@ -38,7 +38,7 @@ pub struct FailureGroup {
 pub async fn summary(actor: &Actor, filters: &Filters) -> laravel::Result<Vec<FailureGroup>> {
     actor.authorize(TeamPolicy::view, ()).await?;
 
-    let source_ids: Vec<i64> = match filters.source_id {
+    let source_ids: Vec<SourceId> = match filters.source_id {
         Some(id) => vec![id],
         None => Source::query().pluck(Source::id).await?,
     };
@@ -63,7 +63,7 @@ pub async fn summary(actor: &Actor, filters: &Filters) -> laravel::Result<Vec<Fa
              WHERE d.status IN ('failed', 'retrying') AND d.next_attempt_at >= {since}
                AND w.created_at >= {since} AND ({until}::timestamp IS NULL OR w.created_at < {until})
                AND w.source_id IN ({...source_ids})
-               AND ({destination_id}::bigint IS NULL OR d.destination_id = {destination_id})
+               AND ({destination_id}::uuid IS NULL OR d.destination_id = {destination_id})
                AND NOT EXISTS (
                    SELECT 1 FROM deliveries newer
                    WHERE newer.webhook_id = d.webhook_id AND newer.destination_id = d.destination_id
@@ -75,7 +75,7 @@ pub async fn summary(actor: &Actor, filters: &Filters) -> laravel::Result<Vec<Fa
                     COUNT(*) AS count,
                     COUNT(*) FILTER (WHERE status = 'retrying') AS retrying,
                     COUNT(*) FILTER (WHERE status = 'failed') AS gave_up,
-                    MAX(id) AS sample_delivery_id,
+                    (array_agg(id ORDER BY id DESC))[1] AS sample_delivery_id,
                     MAX(updated_at) AS last_failed_at
              FROM failing
              GROUP BY destination_id, last_status_code, last_error

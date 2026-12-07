@@ -6,13 +6,13 @@ use serde::Serialize;
 
 use crate::actions::actor::Actor;
 use crate::actions::destinations::{self, Deletion};
-use crate::models::{Connection, DeliveryStatus, Destination, Source};
+use crate::models::{Connection, DeliveryId, DeliveryStatus, Destination, DestinationId, Source, SourceId, WebhookId};
 
 const DELIVERIES_PER_PAGE: i64 = 50;
 
 #[laravel::query]
 pub struct DeliveryPage {
-    pub before: Option<i64>,
+    pub before: Option<String>,
 }
 
 /// A destination with what's happening to it right now, whichever sources are sending.
@@ -29,16 +29,16 @@ struct DestinationHealth {
 
 #[derive(Serialize)]
 struct SourceLink {
-    id: i64,
+    id: SourceId,
     name: String,
     waiting: i64,
 }
 
 #[derive(Serialize, db::FromRow)]
 struct DeliveryRow {
-    id: i64,
-    webhook_id: i64,
-    source_id: i64,
+    id: DeliveryId,
+    webhook_id: WebhookId,
+    source_id: SourceId,
     source_name: String,
     event_type: Option<String>,
     method: String,
@@ -51,8 +51,8 @@ struct DeliveryRow {
 
 #[derive(db::FromRow)]
 struct Waiting {
-    destination_id: i64,
-    source_id: i64,
+    destination_id: DestinationId,
+    source_id: SourceId,
     waiting: i64,
 }
 
@@ -68,7 +68,7 @@ pub async fn index(me: Actor) -> laravel::Result<Page> {
 }
 
 pub async fn show(destination: Destination, Query(page): Query<DeliveryPage>) -> laravel::Result<Page> {
-    let before = page.before.unwrap_or(i64::MAX);
+    let before = page.before.as_deref().and_then(|id| id.parse::<DeliveryId>().ok());
     let limit = DELIVERIES_PER_PAGE + 1;
     let mut deliveries = db::query!(
         "SELECT d.id, d.webhook_id, w.source_id, s.name AS source_name, w.event_type, w.method,
@@ -76,7 +76,7 @@ pub async fn show(destination: Destination, Query(page): Query<DeliveryPage>) ->
          FROM deliveries d
          JOIN webhooks w ON w.id = d.webhook_id
          JOIN sources s ON s.id = w.source_id
-         WHERE d.destination_id = {destination.id} AND d.id < {before}
+         WHERE d.destination_id = {destination.id} AND ({before}::uuid IS NULL OR d.id < {before})
          ORDER BY d.id DESC
          LIMIT {limit}"
     )
@@ -117,12 +117,12 @@ pub async fn destroy(me: Actor, destination: Destination) -> laravel::Result<Red
 
 /// Each destination's sources and how many webhooks are waiting for it, from each of them.
 async fn health(destinations: Vec<Destination>) -> laravel::Result<Vec<DestinationHealth>> {
-    let ids: Vec<i64> = destinations.iter().map(|destination| destination.id).collect();
+    let ids: Vec<DestinationId> = destinations.iter().map(|destination| destination.id).collect();
     let connections = Connection::query()
         .filter(Connection::destination_id.is_in(&ids))
         .get()
         .await?;
-    let source_ids: Vec<i64> = connections.iter().map(|connection| connection.source_id).collect();
+    let source_ids: Vec<SourceId> = connections.iter().map(|connection| connection.source_id).collect();
     let sources = Source::query()
         .filter(Source::id.is_in(&source_ids))
         .order_by(Source::name)
@@ -140,7 +140,7 @@ async fn health(destinations: Vec<Destination>) -> laravel::Result<Vec<Destinati
     Ok(destinations
         .into_iter()
         .map(|destination| {
-            let waiting_from = |source_id: i64| {
+            let waiting_from = |source_id: SourceId| {
                 waiting
                     .iter()
                     .find(|row| row.destination_id == destination.id && row.source_id == source_id)

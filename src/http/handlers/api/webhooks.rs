@@ -7,7 +7,7 @@ use crate::actions::actor::Actor;
 use crate::actions::agent_safe::{self, Body};
 use crate::actions::search::{self, EventStatus, FilterInput, WebhookPage, WebhookRow};
 use crate::actions::webhooks::{self, DeliveryWithAttempts, DestinationForWebhook, Details};
-use crate::models::{DeliveryStatus, Source, Webhook};
+use crate::models::{DeliveryId, DeliveryStatus, DestinationId, Source, SourceId, Webhook, WebhookId};
 
 const PER_PAGE: i64 = 50;
 const MAX_PER_PAGE: i64 = 100;
@@ -41,13 +41,13 @@ impl WebhookQuery {
 pub struct WebhookList {
     pub webhooks: Vec<WebhookSummary>,
     /// Pass as `before` for the next, older page, or `null` on the last page.
-    pub next_before: Option<i64>,
+    pub next_before: Option<WebhookId>,
 }
 
 /// A webhook in a list. Lists never include headers or bodies.
 #[derive(Serialize)]
 pub struct WebhookSummary {
-    pub id: i64,
+    pub id: WebhookId,
     pub source: SourceName,
     pub method: String,
     pub event_type: Option<String>,
@@ -55,7 +55,7 @@ pub struct WebhookSummary {
     pub size: i64,
     pub status: EventStatus,
     pub rejection: Option<String>,
-    pub duplicate_of: Option<i64>,
+    pub duplicate_of: Option<WebhookId>,
     pub destinations_count: i64,
     pub delivered_count: i64,
     pub attempts: Option<i64>,
@@ -66,13 +66,13 @@ pub struct WebhookSummary {
 
 #[derive(Clone, Serialize)]
 pub struct SourceName {
-    pub id: i64,
+    pub id: SourceId,
     pub name: String,
 }
 
 pub async fn index(me: Actor, Query(query): Query<WebhookQuery>) -> laravel::Result<Json<WebhookList>> {
     let filters = query.filters().parse().await?;
-    let before = whole_number(query.before.as_deref(), "before", 1)?;
+    let before = webhook_id(query.before.as_deref(), "before")?;
     let limit = whole_number(query.limit.as_deref(), "limit", 1)?.unwrap_or(PER_PAGE);
     if limit > MAX_PER_PAGE {
         invalid!(limit => format!("Ask for at most {MAX_PER_PAGE} webhooks at a time."));
@@ -86,7 +86,7 @@ pub async fn index(me: Actor, Query(query): Query<WebhookQuery>) -> laravel::Res
 /// A page of webhooks as API clients and agents see it, each with its source's name.
 pub async fn list(page: WebhookPage) -> laravel::Result<WebhookList> {
     let sources = Source::query().get().await?;
-    let name = |id: i64| SourceName {
+    let name = |id: SourceId| SourceName {
         id,
         name: sources
             .iter()
@@ -129,13 +129,13 @@ pub struct ShowQuery {
 
 #[derive(Serialize)]
 pub struct WebhookDetails {
-    pub id: i64,
+    pub id: WebhookId,
     pub source: SourceName,
     pub method: String,
     pub event_type: Option<String>,
     pub content_type: Option<String>,
     pub rejection: Option<String>,
-    pub duplicate_of: Option<i64>,
+    pub duplicate_of: Option<WebhookId>,
     pub created_at: Timestamp,
     /// In order, with anything that looks like a credential or signature hidden.
     pub headers: Vec<(String, String)>,
@@ -147,15 +147,15 @@ pub struct WebhookDetails {
 /// A destination the source sends to now, and whether its filter takes this webhook.
 #[derive(Serialize)]
 pub struct DestinationView {
-    pub id: i64,
+    pub id: DestinationId,
     pub url: String,
     pub matches: bool,
 }
 
 #[derive(Serialize)]
 pub struct DeliveryView {
-    pub id: i64,
-    pub destination_id: i64,
+    pub id: DeliveryId,
+    pub destination_id: DestinationId,
     pub url: Option<String>,
     pub status: DeliveryStatus,
     pub attempts_count: i32,
@@ -255,6 +255,17 @@ pub async fn details(me: &Actor, webhook: Webhook, full: bool) -> laravel::Resul
             )
             .collect(),
     })
+}
+
+/// A query parameter that must be a webhook's ID, when given, like a page's `next_before`.
+pub fn webhook_id(value: Option<&str>, field: &str) -> laravel::Result<Option<WebhookId>> {
+    let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    match value.parse() {
+        Ok(id) => Ok(Some(id)),
+        Err(error) => invalid!(String::from(field) => error.to_string()),
+    }
 }
 
 /// A query parameter that must be a whole number of at least `min`, when given.

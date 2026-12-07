@@ -1,9 +1,12 @@
 use laravel::db::Json;
 use laravel::model::model;
 use laravel::prelude::*;
+use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::models::{DestinationId, Id, Prefixed, UserId, WebhookId};
 
 /// What someone did. Stored by name, so renaming a variant needs a migration.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
@@ -155,18 +158,19 @@ pub struct Change {
 /// than [`AuditEntry::KEEP_DAYS`].
 #[model]
 pub struct AuditEntry {
-    pub id: i64,
-    pub actor_id: Option<u64>,
+    pub id: AuditEntryId,
+    pub actor_id: Option<UserId>,
     pub actor_email: Option<String>,
     pub via: AuditVia,
-    /// The token or OAuth client, with its name as it was then.
-    pub via_id: Option<i64>,
+    /// The CLI token or connected app, with its name as it was then. Which one `via` says.
+    pub via_id: Option<Uuid>,
     pub via_name: Option<String>,
     /// Whether it came through the MCP server, as an agent's tool call.
     #[default]
     pub over_mcp: bool,
     pub action: AuditAction,
-    pub subject_id: Option<i64>,
+    /// What it was done to. Which kind of thing the action says.
+    pub subject_id: Option<Uuid>,
     pub subject_name: Option<String>,
     #[default]
     pub changes: Json<Vec<Change>>,
@@ -174,6 +178,13 @@ pub struct AuditEntry {
     pub details: Value,
     #[default]
     pub created_at: Timestamp,
+}
+
+pub type AuditEntryId = Id<AuditEntry>;
+
+impl Prefixed for AuditEntry {
+    const PREFIX: &'static str = "audit";
+    const NOUN: &'static str = "an audit entry";
 }
 
 impl AuditEntry {
@@ -212,10 +223,10 @@ impl AuditEntry {
                 format!("{who} disconnected {source} from {}.", self.destination())
             }
             AuditAction::DestinationDeleted => format!("{who} deleted {}.", self.destination()),
-            AuditAction::WebhookResent => format!("{who} resent webhook #{} from {source}.", self.subject()),
+            AuditAction::WebhookResent => format!("{who} resent webhook {} from {source}.", self.webhook()),
             AuditAction::RejectedWebhookForwarded => format!(
-                "{who} forwarded webhook #{} from {source} anyway, after it failed its signature check.",
-                self.subject()
+                "{who} forwarded webhook {} from {source} anyway, after it failed its signature check.",
+                self.webhook()
             ),
             AuditAction::WebhooksResent => format!("{who} resent {} from {name}.", self.count()),
             AuditAction::RejectedWebhooksForwarded => {
@@ -378,18 +389,21 @@ impl AuditEntry {
         )
     }
 
-    /// A destination by its number and where it goes, since several can share a host.
+    /// A destination by its ID and where it goes, since several can share a host.
     fn destination(&self) -> String {
         let url = self.subject_name.as_deref().unwrap_or("somewhere since removed");
-        format!("destination #{} ({url})", self.subject())
+        match self.subject_id {
+            Some(id) => format!("destination {} ({url})", DestinationId::from_uuid(id)),
+            None => format!("the destination {url}"),
+        }
     }
 
-    /// The destination named in the details, by number when the entry has it.
+    /// The destination named in the details, by ID when the entry has it.
     fn sent_to(&self) -> Option<String> {
         let url = self.detail("destination")?;
 
-        Some(match self.details["destination_id"].as_i64() {
-            Some(id) => format!("destination #{id} ({url})"),
+        Some(match self.detail("destination_id") {
+            Some(id) => format!("destination {id} ({url})"),
             None => url.to_owned(),
         })
     }
@@ -398,8 +412,10 @@ impl AuditEntry {
         self.details.get(key).and_then(Value::as_str)
     }
 
-    fn subject(&self) -> String {
-        self.subject_id.map(|id| id.to_string()).unwrap_or_default()
+    fn webhook(&self) -> String {
+        self.subject_id
+            .map(|id| WebhookId::from_uuid(id).to_string())
+            .unwrap_or_default()
     }
 
     fn count(&self) -> String {

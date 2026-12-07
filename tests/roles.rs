@@ -104,7 +104,7 @@ async fn members_cant_change_sources_or_destinations(app: Application) -> larave
         .await
         .assert_forbidden();
 
-    app.assert_model_exists(&source).await;
+    assert!(Source::find(source.id).await?.is_some());
     app.assert_database_count("sources", 1).await;
     app.assert_database_count("destinations", 1).await;
     app.assert_database_has("destinations", json!({ "url": "https://app.test/webhooks" }))
@@ -179,9 +179,9 @@ async fn members_cant_change_the_team(app: Application) -> laravel::Result<()> {
 
     app.assert_database_count("invites", 1).await;
     app.assert_database_count("users", 3).await;
-    app.assert_database_has("users", json!({ "id": member.id, "role": "member" }))
+    app.assert_database_has("users", json!({ "id": member.id.uuid(), "role": "member" }))
         .await;
-    app.assert_database_has("users", json!({ "id": teammate.id, "role": "member" }))
+    app.assert_database_has("users", json!({ "id": teammate.id.uuid(), "role": "member" }))
         .await;
 
     app.get("/team")
@@ -312,7 +312,7 @@ async fn admins_promote_and_demote_and_it_applies_on_the_next_request(app: Appli
         .form([("role", "admin")])
         .await
         .assert_redirect_to("/team");
-    app.assert_database_has("users", json!({ "id": sam.id, "role": "admin" }))
+    app.assert_database_has("users", json!({ "id": sam.id.uuid(), "role": "admin" }))
         .await;
     app.get("/sources/create").with_cookies_from(&session).await.assert_ok();
 
@@ -321,7 +321,7 @@ async fn admins_promote_and_demote_and_it_applies_on_the_next_request(app: Appli
         .form([("role", "member")])
         .await
         .assert_redirect_to("/team");
-    app.assert_database_has("users", json!({ "id": sam.id, "role": "member" }))
+    app.assert_database_has("users", json!({ "id": sam.id.uuid(), "role": "member" }))
         .await;
     app.get("/sources/create")
         .with_cookies_from(&session)
@@ -347,7 +347,7 @@ async fn admins_cant_change_their_own_role(app: Application) -> laravel::Result<
         .form([("role", "member")])
         .await
         .assert_redirect_to("/team");
-    app.assert_database_has("users", json!({ "id": admin.id, "role": "admin" }))
+    app.assert_database_has("users", json!({ "id": admin.id.uuid(), "role": "admin" }))
         .await;
 
     Ok(())
@@ -377,9 +377,9 @@ async fn a_demoted_admin_cant_demote_or_remove_anyone_on_their_way_out(app: Appl
         .await
         .assert_forbidden();
 
-    app.assert_database_has("users", json!({ "id": admin.id, "role": "admin" }))
+    app.assert_database_has("users", json!({ "id": admin.id.uuid(), "role": "admin" }))
         .await;
-    app.assert_database_has("users", json!({ "id": kim.id, "role": "member" }))
+    app.assert_database_has("users", json!({ "id": kim.id.uuid(), "role": "member" }))
         .await;
 
     Ok(())
@@ -409,7 +409,7 @@ async fn the_last_admin_cant_be_demoted_or_removed(app: Application) -> laravel:
         .await
         .assert_forbidden();
 
-    app.assert_database_has("users", json!({ "id": admin.id, "role": "admin" }))
+    app.assert_database_has("users", json!({ "id": admin.id.uuid(), "role": "admin" }))
         .await;
 
     Ok(())
@@ -544,9 +544,9 @@ async fn viewers_are_refused_on_every_write_route(app: Application) -> laravel::
     app.assert_database_count("alerts", 1).await;
     app.assert_database_count("invites", 1).await;
     app.assert_database_count("api_tokens", 0).await;
-    app.assert_database_has("users", json!({ "id": viewer.id, "role": "viewer" }))
+    app.assert_database_has("users", json!({ "id": viewer.id.uuid(), "role": "viewer" }))
         .await;
-    app.assert_database_has("users", json!({ "id": teammate.id, "role": "member" }))
+    app.assert_database_has("users", json!({ "id": teammate.id.uuid(), "role": "member" }))
         .await;
 
     Ok(())
@@ -663,7 +663,7 @@ async fn admins_invite_viewers_and_change_teammates_to_and_from_viewer(app: Appl
         .await
         .assert_inertia()
         .flash("toast", format!("{} is now a viewer.", sam.email));
-    app.assert_database_has("users", json!({ "id": sam.id, "role": "viewer" }))
+    app.assert_database_has("users", json!({ "id": sam.id.uuid(), "role": "viewer" }))
         .await;
     // Their tokens go with the role, so making them a member again doesn't wake an old laptop.
     app.assert_database_count("api_tokens", 0).await;
@@ -674,7 +674,7 @@ async fn admins_invite_viewers_and_change_teammates_to_and_from_viewer(app: Appl
         .form([("role", "admin")])
         .await
         .assert_redirect_to("/team");
-    app.assert_database_has("users", json!({ "id": sam.id, "role": "admin" }))
+    app.assert_database_has("users", json!({ "id": sam.id.uuid(), "role": "admin" }))
         .await;
 
     Ok(())
@@ -696,7 +696,7 @@ async fn the_last_admin_cant_become_a_viewer(app: Application) -> laravel::Resul
         .await
         .assert_forbidden();
 
-    app.assert_database_has("users", json!({ "id": admin.id, "role": "admin" }))
+    app.assert_database_has("users", json!({ "id": admin.id.uuid(), "role": "admin" }))
         .await;
 
     Ok(())

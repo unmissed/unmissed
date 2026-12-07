@@ -58,7 +58,7 @@ pub async fn update(auth: Auth<User>, me: Actor, Valid(form): Valid<UpdatePasswo
         auth.update_password(&form.password).await?;
         audit::record(
             Some(&me),
-            Entry::new(AuditAction::PasswordChanged).on(me.id as i64, &me.email),
+            Entry::new(AuditAction::PasswordChanged).on(me.id, &me.email),
         )
         .await
     })

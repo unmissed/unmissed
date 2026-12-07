@@ -41,7 +41,7 @@ pub async fn users_password(
         update!(user { password: &password }).await?;
         audit::record(
             None,
-            Entry::new(AuditAction::PasswordChanged).on(user.id as i64, &user.email),
+            Entry::new(AuditAction::PasswordChanged).on(user.id, &user.email),
         )
         .await
     })

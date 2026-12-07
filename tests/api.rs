@@ -1,7 +1,7 @@
 use app::actions::{deliveries, webhooks};
 use app::models::{
     ApiToken, AuditAction, AuditEntry, AuditVia, Delivery, DeliveryStatus, Destination, SignatureScheme, Source, User,
-    Webhook,
+    Webhook, WebhookId,
 };
 use laravel::http::client;
 use laravel::model::{create, update};
@@ -118,7 +118,7 @@ async fn webhooks_are_listed_across_sources_without_bodies(app: Application) -> 
         .token(&token)
         .await
         .assert_json_count_at("webhooks", 1)
-        .assert_json_path_where("next_before", |before: i64| before > failed.id);
+        .assert_json_path_where("next_before", |before: String| before > failed.id.to_string());
 
     Ok(())
 }
@@ -173,7 +173,7 @@ async fn a_filter_that_doesnt_parse_is_an_error_not_ignored(app: Application) ->
         .token(&token)
         .await
         .assert_status(422)
-        .assert_json_path("errors.source.0", "There's no source with that name or id.");
+        .assert_json_path("errors.source.0", "There's no source with that name or ID.");
     app.get("/api/v1/webhooks?since=2026-12-05T10:00:00Z&until=2026-12-05T09:00:00Z")
         .token(&token)
         .await
@@ -372,7 +372,7 @@ async fn a_bulk_resend_through_the_api_needs_a_status(app: Application) -> larav
         (
             "destination=",
             "destination",
-            "Use a destination's id, or leave destination out.",
+            "Use a destination's ID, or leave destination out.",
         ),
         (
             "before=",
@@ -380,7 +380,7 @@ async fn a_bulk_resend_through_the_api_needs_a_status(app: Application) -> larav
             "Use a capped resend's next_before, or leave before out.",
         ),
         // A blank filter mustn't quietly widen a resend to everything.
-        ("source=", "source", "Use a source's name or id, or leave source out."),
+        ("source=", "source", "Use a source's name or ID, or leave source out."),
         (
             "since=%20",
             "since",
@@ -549,9 +549,11 @@ async fn a_capped_bulk_resend_says_how_many_matched(app: Application) -> laravel
         .await?;
     let source_id = source.id;
     let now = laravel::now().timestamp();
+    let ids = (0..1204).map(|_| WebhookId::new().uuid().to_string()).collect::<Vec<_>>().join(",");
     laravel::db::query!(
-        "INSERT INTO webhooks (source_id, method, headers, body, size, created_at, updated_at)
-         SELECT {source_id}, 'POST', '[]'::jsonb, ''::bytea, 0, {now}, {now} FROM generate_series(1, 1204)"
+        "INSERT INTO webhooks (id, source_id, method, headers, body, size, created_at, updated_at)
+         SELECT id, {source_id}, 'POST', '[]'::jsonb, ''::bytea, 0, {now}, {now}
+         FROM unnest(string_to_array({ids}, ',')::uuid[]) AS id"
     )
     .insert()
     .await?;
@@ -563,11 +565,10 @@ async fn a_capped_bulk_resend_says_how_many_matched(app: Application) -> laravel
         .assert_json_path("capped", true)
         .assert_json_path("message", "Matched 1,204 webhooks. A resend sends the newest 1,000.");
 
-    let newest: i64 = laravel::db::query!("SELECT max(id) FROM webhooks")
+    let next_before: WebhookId = laravel::db::query!("SELECT id FROM webhooks ORDER BY id DESC OFFSET 999 LIMIT 1")
         .scalar()
         .await?
         .expect("webhooks");
-    let next_before = newest - 999;
     app.post(format!("/api/v1/resends?status=skipped&source={source_id}"))
         .token(&token)
         .await

@@ -1,5 +1,5 @@
 use app::actions::webhooks;
-use app::models::{Delivery, DeliveryStatus, SignatureScheme, Source, User, Webhook};
+use app::models::{Delivery, DeliveryStatus, SignatureScheme, Source, User, Webhook, WebhookId};
 use laravel::model::update;
 use laravel::testing::prelude::*;
 use serde_json::json;
@@ -49,11 +49,11 @@ async fn every_matching_webhook_is_resent(app: Application) -> laravel::Result<(
         .assert_redirect_to(format!("/sources/{}?status=failed", source.id));
 
     app.assert_database_count("deliveries", 5).await;
-    app.assert_database_has("deliveries", json!({ "webhook_id": failed.id, "status": "pending" }))
+    app.assert_database_has("deliveries", json!({ "webhook_id": failed.id.uuid(), "status": "pending" }))
         .await;
     app.assert_database_has(
         "deliveries",
-        json!({ "webhook_id": also_failed.id, "status": "pending" }),
+        json!({ "webhook_id": also_failed.id.uuid(), "status": "pending" }),
     )
     .await;
     assert_eq!(
@@ -119,7 +119,7 @@ async fn rejected_webhooks_are_resent_only_where_their_filter_matches(app: Appli
         .assert_redirect();
 
     app.assert_database_count("deliveries", 1).await;
-    app.assert_database_has("deliveries", json!({ "webhook_id": invoice.id }))
+    app.assert_database_has("deliveries", json!({ "webhook_id": invoice.id.uuid() }))
         .await;
 
     Ok(())
@@ -194,7 +194,7 @@ async fn a_bulk_resend_queues_the_oldest_webhook_first(app: Application) -> lara
         .assert_redirect();
 
     // The order the delivery worker claims them in.
-    let queued: Vec<i64> = Delivery::query()
+    let queued: Vec<WebhookId> = Delivery::query()
         .filter(Delivery::status.eq(DeliveryStatus::Pending))
         .order_by(Delivery::next_attempt_at)
         .order_by(Delivery::id)
@@ -214,13 +214,15 @@ async fn a_capped_bulk_resend_queues_the_oldest_of_the_newest_first(app: Applica
         .await?;
     let source_id = source.id;
     let now = laravel::now().timestamp();
+    let ids = (0..1001).map(|_| WebhookId::new().uuid().to_string()).collect::<Vec<_>>().join(",");
     laravel::db::query!(
-        "INSERT INTO webhooks (source_id, method, headers, body, size, created_at, updated_at)
-         SELECT {source_id}, 'POST', '[]'::jsonb, ''::bytea, 0, {now}, {now} FROM generate_series(1, 1001)"
+        "INSERT INTO webhooks (id, source_id, method, headers, body, size, created_at, updated_at)
+         SELECT id, {source_id}, 'POST', '[]'::jsonb, ''::bytea, 0, {now}, {now}
+         FROM unnest(string_to_array({ids}, ',')::uuid[]) AS id"
     )
     .insert()
     .await?;
-    let oldest: Vec<i64> = Webhook::query()
+    let oldest: Vec<WebhookId> = Webhook::query()
         .order_by(Webhook::id)
         .limit(2)
         .pluck(Webhook::id)
@@ -232,7 +234,7 @@ async fn a_capped_bulk_resend_queues_the_oldest_of_the_newest_first(app: Applica
         .assert_redirect();
 
     app.assert_database_count("deliveries", 1000).await;
-    app.assert_database_missing("deliveries", json!({ "webhook_id": oldest[0] }))
+    app.assert_database_missing("deliveries", json!({ "webhook_id": oldest[0].uuid() }))
         .await;
     let next = Delivery::query()
         .order_by(Delivery::next_attempt_at)

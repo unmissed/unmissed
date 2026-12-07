@@ -200,7 +200,7 @@ async fn sending_a_duplicate_anyway_respects_filters(app: Application) -> larave
         .assert_redirect();
 
     app.assert_database_count("deliveries", 2).await;
-    app.assert_database_has("deliveries", json!({ "webhook_id": copy.id }))
+    app.assert_database_has("deliveries", json!({ "webhook_id": copy.id.uuid() }))
         .await;
 
     Ok(())

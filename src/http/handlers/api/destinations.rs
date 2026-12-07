@@ -6,13 +6,13 @@ use serde::Serialize;
 use crate::actions::actor::{self, Actor};
 use crate::actions::agent_safe;
 use crate::actions::destinations::{self, Deletion, DestinationInput, Details};
-use crate::models::{Destination, FilterOn, RatePer, TeamPolicy};
+use crate::models::{Destination, DestinationId, FilterOn, RatePer, SourceId, TeamPolicy};
 
 /// A destination as the API shows it. Its URL leaves out credentials and the query string, which
 /// often hold secrets.
 #[derive(Serialize)]
 pub struct DestinationView {
-    pub id: i64,
+    pub id: DestinationId,
     pub url: String,
     /// Shared by every source sending here.
     pub rate_limit: Option<i32>,
@@ -28,7 +28,7 @@ pub struct DestinationView {
 /// A source sending here, with its filter for this destination.
 #[derive(Serialize)]
 pub struct SendingSource {
-    pub id: i64,
+    pub id: SourceId,
     pub name: String,
     pub filter_on: Option<FilterOn>,
     pub filter_field: Option<String>,
@@ -94,7 +94,7 @@ pub struct DeletedDestinationCounts {
 
 #[derive(Serialize)]
 pub struct DestinationRef {
-    pub id: i64,
+    pub id: DestinationId,
     pub url: String,
 }
 
@@ -154,9 +154,9 @@ pub async fn destroy(me: Actor, destination: Destination) -> laravel::Result<Jso
     };
 
     let message = match deliveries {
-        0 => format!("Deleted destination #{}.", destination.id),
-        1 => format!("Deleted destination #{} and its 1 delivery.", destination.id),
-        count => format!("Deleted destination #{} and its {count} deliveries.", destination.id),
+        0 => format!("Deleted destination {}.", destination.id),
+        1 => format!("Deleted destination {} and its 1 delivery.", destination.id),
+        count => format!("Deleted destination {} and its {count} deliveries.", destination.id),
     };
 
     Ok(Json(DeletedDestination {

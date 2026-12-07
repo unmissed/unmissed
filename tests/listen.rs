@@ -1,6 +1,7 @@
 use app::actions::webhooks;
 use app::http::handlers::api::sources::stream::{Cursor, StreamedWebhook, received_after};
-use app::models::{ApiToken, Source, User};
+use app::models::{ApiToken, Source, User, WebhookId};
+use laravel::str::Uuid;
 use laravel::testing::prelude::*;
 
 async fn token_for(app: &Application, user: &User) -> laravel::Result<String> {
@@ -115,7 +116,7 @@ async fn the_stream_reads_each_new_webhook_once_in_order(_app: Application) -> l
     webhooks::receive(&other, "POST", vec![], b"{}".to_vec()).await?;
     let second = webhooks::receive(&source, "PUT", vec![], vec![0, 159, 255]).await?;
 
-    let ids: Vec<i64> = received_after(source.id, 0, 10).await?.iter().map(|w| w.id).collect();
+    let ids: Vec<WebhookId> = received_after(source.id, start(), 10).await?.iter().map(|w| w.id).collect();
     assert_eq!(ids, [first.id, second.id]);
     assert!(received_after(source.id, second.id, 10).await?.is_empty());
 
@@ -125,21 +126,24 @@ async fn the_stream_reads_each_new_webhook_once_in_order(_app: Application) -> l
     assert_eq!(streamed["method"], "PUT");
     assert_eq!(streamed["body"], "AJ//", "binary bodies survive as base64");
 
-    let streamed = serde_json::to_value(StreamedWebhook::from(received_after(source.id, 0, 10).await?.remove(0)))?;
+    let streamed = serde_json::to_value(StreamedWebhook::from(received_after(source.id, start(), 10).await?.remove(0)))?;
     assert_eq!(streamed["headers"][0], serde_json::json!(["x-test", "1"]));
 
     Ok(())
 }
 
-async fn reserve_an_id() -> laravel::Result<i64> {
-    Ok(laravel::db::query!("SELECT nextval('webhooks_id_seq')")
-        .scalar::<i64>()
-        .await?
-        .unwrap_or_default())
+/// Before every webhook, where a new stream on an empty source starts.
+fn start() -> WebhookId {
+    WebhookId::from_uuid(Uuid::nil())
 }
 
-/// Commits a webhook with an id that was handed out earlier, like a slow insert finishing.
-async fn commit_late(source: &Source, id: i64) -> laravel::Result<()> {
+/// An ID made now, for a webhook whose insert hasn't committed yet.
+async fn reserve_an_id() -> laravel::Result<WebhookId> {
+    Ok(WebhookId::new())
+}
+
+/// Commits a webhook with an ID that was made earlier, like a slow insert finishing.
+async fn commit_late(source: &Source, id: WebhookId) -> laravel::Result<()> {
     let source_id = source.id;
     let now = laravel::now().timestamp();
     laravel::db::query!(
@@ -155,7 +159,7 @@ async fn commit_late(source: &Source, id: i64) -> laravel::Result<()> {
 #[laravel::test]
 async fn a_webhook_that_commits_after_a_later_one_is_still_streamed(app: Application) -> laravel::Result<()> {
     let source = Source::factory().create().await?;
-    let mut cursor = Cursor::new(0);
+    let mut cursor = Cursor::new(start());
 
     let slow = reserve_an_id().await?;
     let fast = webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
@@ -185,7 +189,7 @@ async fn a_webhook_that_commits_after_a_later_one_is_still_streamed(app: Applica
 #[laravel::test]
 async fn a_stream_held_up_sending_still_watches_its_gaps(app: Application) -> laravel::Result<()> {
     let source = Source::factory().create().await?;
-    let mut cursor = Cursor::new(0);
+    let mut cursor = Cursor::new(start());
 
     let slow = reserve_an_id().await?;
     webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
@@ -212,7 +216,7 @@ async fn a_resumed_stream_sends_recent_webhooks_again(app: Application) -> larav
 
     let mut cursor = Cursor::resume(seen.id);
     let (sent, _) = cursor.next(source.id).await?;
-    let ids: Vec<i64> = sent.iter().map(|w| w.id).collect();
+    let ids: Vec<WebhookId> = sent.iter().map(|w| w.id).collect();
     assert_eq!(ids, [slow, seen.id], "the CLI skips the ones it already has");
     assert!(!ids.contains(&old.id), "only the last few seconds");
 
@@ -230,7 +234,7 @@ async fn a_resumed_stream_sends_recent_webhooks_again(app: Application) -> larav
 async fn late_webhooks_share_the_batch_limit(_app: Application) -> laravel::Result<()> {
     let source = Source::factory().create().await?;
     let other = Source::factory().create().await?;
-    let mut cursor = Cursor::new(0);
+    let mut cursor = Cursor::new(start());
 
     let mut slow = Vec::new();
     for _ in 0..12 {

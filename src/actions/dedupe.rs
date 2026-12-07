@@ -3,7 +3,7 @@ use laravel::prelude::*;
 use sha2::{Digest, Sha256};
 
 use crate::actions::filters::Event;
-use crate::models::{DedupeBy, FilterOn, Source};
+use crate::models::{DedupeBy, FilterOn, Source, WebhookId};
 
 const WINDOW_DAYS: i64 = 7;
 
@@ -50,8 +50,8 @@ fn event_id(event: &Event, on: FilterOn, field: &str) -> Option<String> {
 }
 
 /// Finds the first copy of this webhook, holding a lock so a simultaneous copy waits for it...
-pub async fn original(source: &Source, key: &str) -> laravel::Result<Option<i64>> {
-    db::query!("SELECT pg_advisory_xact_lock(hashtextextended({key}, {source.id}))")
+pub async fn original(source: &Source, key: &str) -> laravel::Result<Option<WebhookId>> {
+    db::query!("SELECT pg_advisory_xact_lock(hashtextextended({source.id}::text || ':' || {key}, 0))")
         .statement()
         .await?;
 
@@ -65,6 +65,6 @@ pub async fn original(source: &Source, key: &str) -> laravel::Result<Option<i64>
          ORDER BY id LIMIT 1
          FOR KEY SHARE"
     )
-    .scalar::<i64>()
+    .scalar::<WebhookId>()
     .await
 }

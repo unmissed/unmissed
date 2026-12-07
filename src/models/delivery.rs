@@ -3,6 +3,8 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::models::{DestinationId, Id, Prefixed, WebhookId};
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum DeliveryStatus {
@@ -14,9 +16,9 @@ pub enum DeliveryStatus {
 
 #[model]
 pub struct Delivery {
-    pub id: i64,
-    pub webhook_id: i64,
-    pub destination_id: i64,
+    pub id: DeliveryId,
+    pub webhook_id: WebhookId,
+    pub destination_id: DestinationId,
     pub status: DeliveryStatus,
     #[default]
     pub attempts_count: i32,
@@ -31,8 +33,8 @@ pub struct Delivery {
 
 #[model]
 pub struct DeliveryAttempt {
-    pub id: i64,
-    pub delivery_id: i64,
+    pub id: DeliveryAttemptId,
+    pub delivery_id: DeliveryId,
     pub number: i32,
     pub url: String,
     pub status_code: Option<i32>,
@@ -41,4 +43,18 @@ pub struct DeliveryAttempt {
     pub duration_ms: i32,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+pub type DeliveryId = Id<Delivery>;
+
+impl Prefixed for Delivery {
+    const PREFIX: &'static str = "dlv";
+    const NOUN: &'static str = "a delivery";
+}
+
+pub type DeliveryAttemptId = Id<DeliveryAttempt>;
+
+impl Prefixed for DeliveryAttempt {
+    const PREFIX: &'static str = "att";
+    const NOUN: &'static str = "a delivery attempt";
 }

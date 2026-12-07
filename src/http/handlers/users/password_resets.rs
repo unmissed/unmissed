@@ -34,7 +34,7 @@ pub async fn store(me: Actor, passwords: Passwords<User>, user: User) -> laravel
     let link = password_resets::link(&token, &user.email)?;
     audit::record(
         Some(&me),
-        Entry::new(AuditAction::ResetLinkMade).on(user.id as i64, &user.email),
+        Entry::new(AuditAction::ResetLinkMade).on(user.id, &user.email),
     )
     .await?;
 

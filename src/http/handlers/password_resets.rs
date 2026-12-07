@@ -115,7 +115,7 @@ pub async fn update(
         audit::record(
             Some(&Actor::session(user.clone())),
             Entry::new(AuditAction::PasswordChanged)
-                .on(user.id as i64, &user.email)
+                .on(user.id, &user.email)
                 .details(json!({ "with": "reset_link" })),
         )
         .await?;

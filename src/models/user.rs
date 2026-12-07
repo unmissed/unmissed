@@ -6,6 +6,8 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::models::{Id, Prefixed};
+
 /// Admins change what Unmissed does with webhooks and who's on the team. Members see every webhook
 /// and can send them again. Viewers only look.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
@@ -30,7 +32,7 @@ impl Role {
 #[model]
 #[derive(Authenticatable)]
 pub struct User {
-    pub id: u64,
+    pub id: UserId,
     pub name: String,
     pub email: String,
     pub email_verified_at: Option<Timestamp>,
@@ -57,7 +59,7 @@ impl User {
 
     /// Call under `lock_team`: whether this person is still on the team, and still an admin. Their
     /// own request may have been checked before a teammate removed or demoted them.
-    pub async fn still_admin(id: u64) -> laravel::Result<bool> {
+    pub async fn still_admin(id: UserId) -> laravel::Result<bool> {
         User::query()
             .filter(User::id.eq(id))
             .filter(User::role.eq(Role::Admin))
@@ -66,13 +68,20 @@ impl User {
     }
 
     /// Call under `lock_team`: whether anyone but this person is an admin.
-    pub async fn other_admins(id: u64) -> laravel::Result<bool> {
+    pub async fn other_admins(id: UserId) -> laravel::Result<bool> {
         User::query()
             .filter(User::id.ne(id))
             .filter(User::role.eq(Role::Admin))
             .exists()
             .await
     }
+}
+
+pub type UserId = Id<User>;
+
+impl Prefixed for User {
+    const PREFIX: &'static str = "user";
+    const NOUN: &'static str = "a user";
 }
 
 pub struct TeamPolicy;

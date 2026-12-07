@@ -8,7 +8,7 @@ use laravel::validation::invalid;
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::actions::actor::Actor;
-use crate::models::{DeliveryStatus, Destination, Source, TeamPolicy};
+use crate::models::{DeliveryStatus, Destination, DestinationId, Source, SourceId, TeamPolicy, WebhookId, id};
 
 const MAX_SEARCH_CHARS: usize = 200;
 
@@ -79,9 +79,9 @@ impl Serialize for Moment {
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Filters {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub source_id: Option<i64>,
+    pub source_id: Option<SourceId>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub destination_id: Option<i64>,
+    pub destination_id: Option<DestinationId>,
     pub status: Option<EventStatus>,
     pub q: Option<String>,
     pub since: Option<Moment>,
@@ -108,7 +108,7 @@ impl Filters {
 /// so a typo is an error rather than a filter quietly left out.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct FilterInput {
-    /// A source's id or name.
+    /// A source's ID or name.
     pub source: Option<String>,
     pub destination: Option<String>,
     pub status: Option<String>,
@@ -125,12 +125,12 @@ impl FilterInput {
         };
         let destination_id = match given(&self.destination) {
             Some(destination) => {
-                let found = match destination.parse::<i64>() {
-                    Ok(id) => Destination::find(id).await?,
-                    Err(_) => None,
+                let id = match destination.parse::<DestinationId>() {
+                    Ok(id) => id,
+                    Err(error) => invalid!(destination => error.to_string()),
                 };
-                let Some(found) = found else {
-                    invalid!(destination => "There's no destination with that id. Destinations come with each webhook's deliveries.");
+                let Some(found) = Destination::find(id).await? else {
+                    invalid!(destination => "There's no destination with that ID. Destinations come with each webhook's deliveries.");
                 };
                 Some(found.id)
             }
@@ -184,35 +184,35 @@ fn moment(text: Option<&str>, field: &str) -> laravel::Result<Option<Moment>> {
     }
 }
 
-/// Names are unique regardless of case, so either finds one source.
+/// Names are unique regardless of case, so either finds one source. Text that's another kind of
+/// ID says so, unless a source has that name.
 pub async fn find_source(source: &str) -> laravel::Result<Source> {
-    let by_id = match source.parse::<i64>() {
-        Ok(id) => Source::find(id).await?,
-        Err(_) => None,
-    };
+    let by_id = source.parse::<SourceId>();
     let found = match by_id {
-        Some(source) => Some(source),
-        None => Source::named(source).await?,
+        Ok(id) => Source::find(id).await?,
+        Err(_) => Source::named(source).await?,
     };
 
-    match found {
-        Some(source) => Ok(source),
-        None => invalid!(source => "There's no source with that name or id."),
+    match (found, by_id) {
+        (Some(source), _) => Ok(source),
+        (None, Ok(_)) => invalid!(source => "There's no source with that ID."),
+        (None, Err(error)) if id::is_any(source) => invalid!(source => error.to_string()),
+        (None, Err(_)) => invalid!(source => "There's no source with that name or ID."),
     }
 }
 
 /// One webhook in a list: what it was and how it went, without its headers or body.
 #[derive(Clone, Debug, Serialize, db::FromRow)]
 pub struct WebhookRow {
-    pub id: i64,
-    pub source_id: i64,
+    pub id: WebhookId,
+    pub source_id: SourceId,
     pub method: String,
     pub event_type: Option<String>,
     pub size: i64,
     pub content_type: Option<String>,
     pub created_at: Timestamp,
     pub rejection: Option<String>,
-    pub duplicate_of: Option<i64>,
+    pub duplicate_of: Option<WebhookId>,
     pub status: Option<DeliveryStatus>,
     pub outcome: EventStatus,
     pub destinations_count: i64,
@@ -223,18 +223,23 @@ pub struct WebhookRow {
     pub last_status_code: Option<i32>,
 }
 
-/// A page of webhooks, newest first, and the id to pass as `before` for the next one.
+/// A page of webhooks, newest first, and the ID to pass as `before` for the next one.
 #[derive(Debug, Serialize)]
 pub struct WebhookPage {
     pub webhooks: Vec<WebhookRow>,
-    pub next_before: Option<i64>,
+    pub next_before: Option<WebhookId>,
 }
 
 /// Lists webhooks matching the filters, newest first, `limit` at a time. Everyone on the team can look.
-pub async fn list(actor: &Actor, filters: &Filters, before: Option<i64>, limit: i64) -> laravel::Result<WebhookPage> {
+pub async fn list(
+    actor: &Actor,
+    filters: &Filters,
+    before: Option<WebhookId>,
+    limit: i64,
+) -> laravel::Result<WebhookPage> {
     actor.authorize(TeamPolicy::view, ()).await?;
 
-    let mut webhooks = matching(filters, before.unwrap_or(i64::MAX), limit + 1, Picking::Looking).await?;
+    let mut webhooks = matching(filters, before, limit + 1, Picking::Looking).await?;
     let next_before = if webhooks.len() as i64 > limit {
         webhooks.truncate(limit as usize);
         webhooks.last().map(|webhook| webhook.id)
@@ -257,11 +262,11 @@ pub enum Picking {
 /// The webhooks matching the filters, newest first, at most `limit`.
 pub async fn matching(
     filters: &Filters,
-    before: i64,
+    before: Option<WebhookId>,
     limit: i64,
     picking: Picking,
 ) -> laravel::Result<Vec<WebhookRow>> {
-    let source_ids: Vec<i64> = match filters.source_id {
+    let source_ids: Vec<SourceId> = match filters.source_id {
         Some(id) => vec![id],
         None => Source::query().pluck(Source::id).await?,
     };
@@ -273,7 +278,7 @@ pub async fn matching(
     let destination_id = filters.destination_id;
     let search = filters.search();
     let pattern = search.map(|q| format!("%{}%", q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")));
-    let id = search.and_then(|q| q.trim_start_matches('#').parse::<i64>().ok());
+    let id = search.and_then(|q| q.parse::<WebhookId>().ok());
     let since = filters.since.as_ref().map(Moment::timestamp);
     let until = filters.until.as_ref().map(Moment::timestamp);
     let replaying = picking != Picking::Looking;
@@ -301,14 +306,14 @@ pub async fn matching(
                  FROM (
                      SELECT DISTINCT ON (destination_id) *
                      FROM deliveries
-                     WHERE webhook_id = w.id AND ({destination_id}::bigint IS NULL OR destination_id = {destination_id})
+                     WHERE webhook_id = w.id AND ({destination_id}::uuid IS NULL OR destination_id = {destination_id})
                      ORDER BY destination_id, id DESC
                  ) latest
              ) d
-             WHERE w.source_id IN ({...source_ids}) AND w.id < {before}
+             WHERE w.source_id IN ({...source_ids}) AND ({before}::uuid IS NULL OR w.id < {before})
                AND ({since}::timestamp IS NULL OR w.created_at >= {since})
                AND ({until}::timestamp IS NULL OR w.created_at < {until})
-               AND ({destination_id}::bigint IS NULL OR d.destinations_count > 0)
+               AND ({destination_id}::uuid IS NULL OR d.destinations_count > 0)
                AND ({pattern}::text IS NULL
                     OR w.id = {id}
                     OR position(convert_to({search}, 'UTF8') in w.body) > 0
@@ -318,7 +323,7 @@ pub async fn matching(
          WHERE ({status}::text IS NULL OR outcome = {status})
            AND (NOT {replaying} OR {status}::text IS NOT NULL OR outcome NOT IN ('rejected', 'duplicate'))
            AND (NOT {replaying} OR {admin} OR rejection IS NULL)
-           AND (NOT {replaying} OR {destination_id}::bigint IS NULL
+           AND (NOT {replaying} OR {destination_id}::uuid IS NULL
                 OR EXISTS (SELECT 1 FROM connections c WHERE c.source_id = events.source_id AND c.destination_id = {destination_id}))
          ORDER BY id DESC
          LIMIT {limit}"

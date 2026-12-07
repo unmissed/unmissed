@@ -3,11 +3,13 @@ use laravel::str;
 use laravel::time::Timestamp;
 use sha2::{Digest, Sha256};
 
+use crate::models::{Id, Prefixed, UserId};
+
 /// Lets the `unmissed` CLI act as one person, without their password...
 #[model]
 pub struct ApiToken {
-    pub id: i64,
-    pub user_id: u64,
+    pub id: ApiTokenId,
+    pub user_id: UserId,
     pub name: String,
     #[serde(skip)]
     pub token_hash: String,
@@ -25,4 +27,11 @@ impl ApiToken {
     pub fn hash(token: &str) -> String {
         hex::encode(Sha256::digest(token.as_bytes()))
     }
+}
+
+pub type ApiTokenId = Id<ApiToken>;
+
+impl Prefixed for ApiToken {
+    const PREFIX: &'static str = "tok";
+    const NOUN: &'static str = "a CLI token";
 }

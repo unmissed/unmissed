@@ -12,7 +12,9 @@ use laravel::http::Request;
 use serde::{Deserialize, Serialize};
 
 use crate::actions::oauth::{self, Resource};
-use crate::models::{AuditVia, Role, User};
+use laravel::str::Uuid;
+
+use crate::models::{ApiTokenId, AuditVia, OauthGrantId, Role, User};
 
 const VIA: &str = "actor.via";
 const READ_ONLY: &str = "actor.read_only";
@@ -40,8 +42,8 @@ pub struct ReadOnly {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Via {
     Session,
-    ApiToken { id: i64, name: String },
-    OauthClient { id: i64, name: String },
+    ApiToken { id: ApiTokenId, name: String },
+    OauthClient { id: OauthGrantId, name: String },
 }
 
 impl Actor {
@@ -106,11 +108,11 @@ impl Deref for Actor {
 
 impl Via {
     /// The audit log's `via`, `via_id` and `via_name`.
-    pub fn audit(&self) -> (AuditVia, Option<i64>, Option<String>) {
+    pub fn audit(&self) -> (AuditVia, Option<Uuid>, Option<String>) {
         match self {
             Self::Session => (AuditVia::Session, None, None),
-            Self::ApiToken { id, name } => (AuditVia::ApiToken, Some(*id), Some(name.clone())),
-            Self::OauthClient { id, name } => (AuditVia::OauthClient, Some(*id), Some(name.clone())),
+            Self::ApiToken { id, name } => (AuditVia::ApiToken, Some(id.uuid()), Some(name.clone())),
+            Self::OauthClient { id, name } => (AuditVia::OauthClient, Some(id.uuid()), Some(name.clone())),
         }
     }
 }

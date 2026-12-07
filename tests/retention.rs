@@ -1,5 +1,5 @@
 use app::actions::{deliveries, retention, webhooks};
-use app::models::{DedupeBy, DeliveryAttempt, Source, User, Webhook};
+use app::models::{DedupeBy, DeliveryAttempt, DestinationId, Source, User, Webhook, WebhookId};
 use laravel::db;
 use laravel::http::client;
 use laravel::model::update;
@@ -162,9 +162,11 @@ async fn a_long_backlog_is_deleted_a_few_batches_at_a_time(app: Application) -> 
     let mut source = Source::factory().create().await?;
     keep_for(&mut source, 7).await?;
     let source_id = source.id;
+    let ids = (0..1001).map(|_| WebhookId::new().uuid().to_string()).collect::<Vec<_>>().join(",");
     db::query!(
-        "INSERT INTO webhooks (source_id, method, headers, body, size, created_at, updated_at)
-         SELECT {source_id}, 'POST', '[]'::jsonb, ''::bytea, 0, now(), now() FROM generate_series(1, 1001)"
+        "INSERT INTO webhooks (id, source_id, method, headers, body, size, created_at, updated_at)
+         SELECT id, {source_id}, 'POST', '[]'::jsonb, ''::bytea, 0, now(), now()
+         FROM unnest(string_to_array({ids}, ',')::uuid[]) AS id"
     )
     .insert()
     .await?;
@@ -233,7 +235,7 @@ async fn an_original_is_kept_while_a_copy_of_it_is(app: Application) -> laravel:
     Ok(())
 }
 
-async fn destination_ids(source: &Source) -> laravel::Result<Vec<i64>> {
+async fn destination_ids(source: &Source) -> laravel::Result<Vec<DestinationId>> {
     Ok(source
         .connections()
         .await?

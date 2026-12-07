@@ -216,7 +216,7 @@ async fn a_filtered_webhook_can_be_sent_anyway(app: Application) -> laravel::Res
 
     app.assert_database_has(
         "deliveries",
-        json!({ "webhook_id": webhook.id, "destination_id": connection.destination_id }),
+        json!({ "webhook_id": webhook.id.uuid(), "destination_id": connection.destination_id.uuid() }),
     )
     .await;
 

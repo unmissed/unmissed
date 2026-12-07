@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use crate::models::{AuditEntry, AuditKind, TeamPolicy, User};
+use crate::models::{AuditEntry, AuditEntryId, AuditKind, TeamPolicy, User, UserId};
 
 const ENTRIES_PER_PAGE: usize = 50;
 
@@ -12,14 +12,14 @@ const ENTRIES_PER_PAGE: usize = 50;
 #[derive(Clone, Serialize)]
 pub struct AuditFilters {
     #[serde(skip_serializing)]
-    pub before: Option<i64>,
-    pub person: Option<i64>,
+    pub before: Option<String>,
+    pub person: Option<String>,
     pub kind: Option<AuditKind>,
 }
 
 #[derive(Serialize)]
 struct EntryRow {
-    id: i64,
+    id: AuditEntryId,
     kind: AuditKind,
     sentence: String,
     lines: Vec<String>,
@@ -29,7 +29,7 @@ struct EntryRow {
 /// Everyone who has done something, including people since removed.
 #[derive(Serialize, db::FromRow)]
 struct Person {
-    id: i64,
+    id: UserId,
     email: String,
 }
 
@@ -40,12 +40,11 @@ pub async fn index(
 ) -> laravel::Result<Page> {
     me.authorize(TeamPolicy::manage, ()).await?;
 
-    let before = filters.before.unwrap_or(i64::MAX);
+    let before = filters.before.as_deref().and_then(|id| id.parse::<AuditEntryId>().ok());
+    let person = filters.person.as_deref().and_then(|id| id.parse::<UserId>().ok());
     let mut entries = AuditEntry::query()
-        .filter(AuditEntry::id.lt(before))
-        .when_some(filters.person, |query, id| {
-            query.filter(AuditEntry::actor_id.eq(id as u64))
-        })
+        .when_some(before, |query, id| query.filter(AuditEntry::id.lt(id)))
+        .when_some(person, |query, id| query.filter(AuditEntry::actor_id.eq(Some(id))))
         .when_some(filters.kind, |query, kind| {
             query.filter(AuditEntry::action.is_in(kind.actions()))
         })

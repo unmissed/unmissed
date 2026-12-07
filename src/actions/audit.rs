@@ -4,13 +4,14 @@
 use laravel::db::{self, Json};
 use laravel::model::create;
 use laravel::prelude::*;
+use laravel::str::Uuid;
 use serde_json::{Value, json};
 
 use crate::actions::actor::Actor;
 use crate::actions::links;
 use crate::actions::retention::Pruned;
 use crate::models::{
-    AuditAction, AuditEntry, AuditVia, Change, Connection, DedupeBy, Destination, FilterOn, RatePer, Role, Secret,
+    AuditAction, AuditEntry, AuditVia, Change, Connection, DedupeBy, Destination, FilterOn, Id, RatePer, Role, Secret,
     SignatureScheme, Source,
 };
 
@@ -19,7 +20,7 @@ const PRUNE_BATCH: i64 = 1000;
 /// What happened, and to what. The person who did it is passed to [`record`].
 pub struct Entry {
     action: AuditAction,
-    subject_id: Option<i64>,
+    subject_id: Option<Uuid>,
     subject_name: Option<String>,
     changes: Vec<Change>,
     details: Value,
@@ -36,8 +37,8 @@ impl Entry {
         }
     }
 
-    pub fn on(mut self, id: i64, name: impl Into<String>) -> Self {
-        self.subject_id = Some(id);
+    pub fn on<M>(mut self, id: Id<M>, name: impl Into<String>) -> Self {
+        self.subject_id = Some(id.uuid());
         self.subject_name = Some(name.into());
         self
     }

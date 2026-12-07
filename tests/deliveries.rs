@@ -1,5 +1,5 @@
 use app::actions::{deliveries, webhooks};
-use app::models::{Delivery, DeliveryAttempt, DeliveryStatus, Source, Webhook};
+use app::models::{Delivery, DeliveryAttempt, DeliveryStatus, DestinationId, Source, Webhook};
 use laravel::http::Method;
 use laravel::http::client;
 use laravel::testing::prelude::*;
@@ -64,7 +64,7 @@ async fn a_webhook_is_forwarded_with_its_body_and_headers(app: Application) -> l
 
     app.assert_database_has(
         "delivery_attempts",
-        json!({ "delivery_id": delivery.id, "number": 1, "status_code": 200 }),
+        json!({ "delivery_id": delivery.id.uuid(), "number": 1, "status_code": 200 }),
     )
     .await;
 
@@ -290,7 +290,7 @@ async fn deliveries_are_claimed_oldest_due_first(app: Application) -> laravel::R
     Ok(())
 }
 
-async fn destination_ids(source: &Source) -> laravel::Result<Vec<i64>> {
+async fn destination_ids(source: &Source) -> laravel::Result<Vec<DestinationId>> {
     Ok(source
         .connections()
         .await?

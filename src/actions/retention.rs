@@ -1,6 +1,8 @@
 use laravel::db;
 use laravel::prelude::*;
 
+use crate::models::WebhookId;
+
 const BATCH: i64 = 1000;
 /// A webhook sent within this many hours stays, whatever its age. Rate limits and down alerts read
 /// recent deliveries, so deleting a just-resent webhook would undercount one or wake the other.
@@ -40,12 +42,12 @@ pub async fn prune(batches: usize) -> laravel::Result<Pruned> {
                  LIMIT {BATCH}
                  FOR UPDATE OF w SKIP LOCKED"
             )
-            .select_as::<i64>()
+            .select_as::<WebhookId>()
             .await?;
 
-            let ids = locked.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+            let ids = locked.iter().map(|id| id.uuid().to_string()).collect::<Vec<_>>().join(",");
             let deleted = db::query!(
-                "DELETE FROM webhooks w WHERE w.id = ANY(string_to_array({ids}, ',')::bigint[])
+                "DELETE FROM webhooks w WHERE w.id = ANY(string_to_array({ids}, ',')::uuid[])
                    AND NOT EXISTS (
                        SELECT 1 FROM deliveries d
                        WHERE d.webhook_id = w.id

@@ -5,6 +5,8 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::models::{Id, Prefixed, UserId};
+
 /// What a connected app may do for its person. Full access includes reading.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
@@ -27,8 +29,8 @@ impl Scope {
 /// goes [`OauthGrant::IDLE_DAYS`] without being used.
 #[model]
 pub struct OauthGrant {
-    pub id: i64,
-    pub user_id: u64,
+    pub id: OauthGrantId,
+    pub user_id: UserId,
     /// The URL of the app's metadata document, or `unmissed-cli`.
     pub client_id: String,
     pub client_name: String,
@@ -58,8 +60,8 @@ impl OauthGrant {
 /// A one-time code from the consent screen, which the app trades for tokens.
 #[model]
 pub struct OauthCode {
-    pub id: i64,
-    pub grant_id: i64,
+    pub id: Id<OauthCode>,
+    pub grant_id: OauthGrantId,
     #[serde(skip)]
     pub code_hash: String,
     pub code_challenge: String,
@@ -79,8 +81,8 @@ pub enum TokenKind {
 /// it used, and presenting a used one again revokes its grant.
 #[model]
 pub struct OauthToken {
-    pub id: i64,
-    pub grant_id: i64,
+    pub id: Id<OauthToken>,
+    pub grant_id: OauthGrantId,
     pub kind: TokenKind,
     #[serde(skip)]
     pub token_hash: String,
@@ -108,4 +110,21 @@ impl OauthToken {
     pub fn hash(secret: &str) -> String {
         hex::encode(Sha256::digest(secret.as_bytes()))
     }
+}
+
+pub type OauthGrantId = Id<OauthGrant>;
+
+impl Prefixed for OauthGrant {
+    const PREFIX: &'static str = "app";
+    const NOUN: &'static str = "a connected app";
+}
+
+impl Prefixed for OauthCode {
+    const PREFIX: &'static str = "authcode";
+    const NOUN: &'static str = "a sign-in code";
+}
+
+impl Prefixed for OauthToken {
+    const PREFIX: &'static str = "authtok";
+    const NOUN: &'static str = "a sign-in token";
 }

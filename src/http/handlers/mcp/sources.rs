@@ -22,7 +22,7 @@ pub async fn index(actor: &Actor, _: ListSources) -> Result<Value, ToolError> {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ShowSource {
-    /// The source: its name, or its id as a number.
+    /// The source: its name, or its ID.
     source: SourceRef,
 }
 
@@ -80,7 +80,7 @@ pub async fn store(actor: &Actor, arguments: CreateSource) -> Result<Value, Tool
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateSource {
-    /// The source: its name, or its id as a number.
+    /// The source: its name, or its ID.
     source: SourceRef,
     /// A new name.
     #[serde(default)]
@@ -138,7 +138,7 @@ pub async fn update(actor: &Actor, arguments: UpdateSource) -> Result<Value, Too
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeleteSource {
-    /// The source: its name, or its id as a number.
+    /// The source: its name, or its ID.
     source: SourceRef,
 }
 

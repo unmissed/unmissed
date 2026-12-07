@@ -140,7 +140,7 @@ async fn counts_are_written_by_the_flush_tick_and_add_up(app: Application) -> la
     app.tick("unmissed:flush-metrics").await?;
     app.assert_database_has(
         "metric_counts",
-        serde_json::json!({ "metric": "webhooks_received", "subject_id": source.id, "label": "accepted", "value": 2 }),
+        serde_json::json!({ "metric": "webhooks_received", "subject_id": source.id.uuid(), "label": "accepted", "value": 2 }),
     )
     .await;
 

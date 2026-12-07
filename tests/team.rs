@@ -220,13 +220,13 @@ async fn teammates_can_be_removed_but_not_yourself(app: Application) -> laravel:
         .acting_as(&admin)
         .await
         .assert_redirect_to("/team");
-    app.assert_database_has("users", json!({ "id": admin.id })).await;
+    app.assert_database_has("users", json!({ "id": admin.id.uuid() })).await;
 
     app.delete(format!("/users/{}", sam.id))
         .acting_as(&admin)
         .await
         .assert_redirect_to("/team");
-    app.assert_database_missing("users", json!({ "id": sam.id })).await;
+    app.assert_database_missing("users", json!({ "id": sam.id.uuid() })).await;
 
     app.get("/team").await.assert_redirect_to("/login");
 
@@ -260,7 +260,7 @@ async fn a_removed_teammate_cant_remove_anyone_on_their_way_out(app: Application
         .acting_as(&sam)
         .await
         .assert_forbidden();
-    app.assert_database_has("users", json!({ "id": admin.id })).await;
+    app.assert_database_has("users", json!({ "id": admin.id.uuid() })).await;
 
     Ok(())
 }
