@@ -18,7 +18,7 @@ env:
 jobs:
     frontend:
         name: Format and frontend
-        runs-on: ubuntu-24.04
+        runs-on: blacksmith-4vcpu-ubuntu-2604
         permissions:
             contents: read
         steps:
@@ -54,7 +54,7 @@ jobs:
 
     clippy:
         name: Clippy
-        runs-on: ubuntu-24.04
+        runs-on: blacksmith-4vcpu-ubuntu-2604
         permissions:
             contents: read
         steps:
@@ -74,7 +74,7 @@ jobs:
 
     test:
         name: Rust tests
-        runs-on: ubuntu-24.04
+        runs-on: blacksmith-4vcpu-ubuntu-2604
         permissions:
             contents: read
         # The same Postgres as docker-compose.yml. Tests copy unmissed_test into unmissed_test_1, unmissed_test_2, and so on.
@@ -111,7 +111,7 @@ jobs:
         name: All checks
         needs: [frontend, clippy, test]
         if: always()
-        runs-on: ubuntu-24.04
+        runs-on: blacksmith-2vcpu-ubuntu-2604
         permissions: {}
         steps:
             - name: Fail unless every check passed
