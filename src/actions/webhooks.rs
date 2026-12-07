@@ -196,7 +196,8 @@ pub async fn resend(webhook: &Webhook, destination_ids: &[DestinationId]) -> lar
             return Ok(false);
         }
 
-        let sends: Vec<(WebhookId, DestinationId)> = ids.iter().map(|&destination_id| (webhook.id, destination_id)).collect();
+        let sends: Vec<(WebhookId, DestinationId)> =
+            ids.iter().map(|&destination_id| (webhook.id, destination_id)).collect();
         deliveries::queue(&sends).await?;
 
         Ok(true)

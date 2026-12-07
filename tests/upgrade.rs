@@ -1,9 +1,7 @@
 //! Upgrading an install from numbered IDs: the migration runs on a copy of the old schema, filled
 //! like a team's, in a schema of its own that the test's transaction throws away.
 
-use app::models::{
-    ApiTokenId, AuditEntry, DestinationId, OauthGrantId, Source, SourceId, UserId, Webhook, WebhookId,
-};
+use app::models::{ApiTokenId, AuditEntry, DestinationId, OauthGrantId, Source, SourceId, UserId, Webhook, WebhookId};
 use laravel::db::{self, sqlx::AssertSqlSafe};
 use laravel::str::Uuid;
 use laravel::testing::prelude::*;
@@ -17,10 +15,18 @@ mod use_prefixed_ids;
 
 async fn upgraded() -> laravel::Result<()> {
     db::query!("CREATE SCHEMA before_prefixed_ids").statement().await?;
-    db::query!("SET LOCAL search_path TO before_prefixed_ids").statement().await?;
+    db::query!("SET LOCAL search_path TO before_prefixed_ids")
+        .statement()
+        .await?;
     for statement in include_str!("fixtures/before_prefixed_ids.sql").split(";\n") {
-        if statement.lines().any(|line| !line.trim().is_empty() && !line.starts_with("--")) {
-            db::default_connection()?.query(AssertSqlSafe(statement.to_owned())).statement().await?;
+        if statement
+            .lines()
+            .any(|line| !line.trim().is_empty() && !line.starts_with("--"))
+        {
+            db::default_connection()?
+                .query(AssertSqlSafe(statement.to_owned()))
+                .statement()
+                .await?;
         }
     }
 
@@ -28,7 +34,11 @@ async fn upgraded() -> laravel::Result<()> {
 }
 
 async fn uuid(sql: &'static str) -> laravel::Result<Uuid> {
-    Ok(db::default_connection()?.query(sql).scalar::<Uuid>().await?.expect("a row"))
+    Ok(db::default_connection()?
+        .query(sql)
+        .scalar::<Uuid>()
+        .await?
+        .expect("a row"))
 }
 
 async fn texts(sql: &'static str) -> laravel::Result<Vec<String>> {
@@ -48,7 +58,10 @@ async fn every_key_becomes_a_uuid(_app: Application) -> laravel::Result<()> {
     .await?;
     assert_eq!(numbered, Vec::<String>::new());
 
-    let sequences = texts("SELECT sequence_name::text FROM information_schema.sequences WHERE sequence_schema = 'before_prefixed_ids'").await?;
+    let sequences = texts(
+        "SELECT sequence_name::text FROM information_schema.sequences WHERE sequence_schema = 'before_prefixed_ids'",
+    )
+    .await?;
     assert_eq!(sequences, Vec::<String>::new());
 
     let leftovers = texts(
@@ -78,7 +91,10 @@ async fn each_uuid_keeps_its_rows_time_and_order(_app: Application) -> laravel::
     assert_eq!(newest_first, ["five", "four", "three", "two", "one"]);
 
     let audit_newest_first = texts("SELECT action FROM audit_entries ORDER BY id DESC LIMIT 3").await?;
-    assert_eq!(audit_newest_first, ["signed_in", "destination_deleted", "app_connected"]);
+    assert_eq!(
+        audit_newest_first,
+        ["signed_in", "destination_deleted", "app_connected"]
+    );
 
     Ok(())
 }
@@ -88,7 +104,10 @@ async fn relationships_survive(_app: Application) -> laravel::Result<()> {
     upgraded().await?;
 
     let stripe = Source::named("Stripe").await?.expect("Stripe");
-    let stripes = Webhook::query().filter(Webhook::source_id.eq(stripe.id)).count().await?;
+    let stripes = Webhook::query()
+        .filter(Webhook::source_id.eq(stripe.id))
+        .count()
+        .await?;
     assert_eq!(stripes, 4);
 
     let routes = texts(
@@ -112,12 +131,13 @@ async fn relationships_survive(_app: Application) -> laravel::Result<()> {
          GROUP BY d.id, w.body, d.status ORDER BY d.id",
     )
     .await?;
-    assert_eq!(deliveries, ["one delivered 1", "one failed 2", "two pending 0", "five retrying 0"]);
+    assert_eq!(
+        deliveries,
+        ["one delivered 1", "one failed 2", "two pending 0", "five retrying 0"]
+    );
 
-    let original = texts(
-        "SELECT convert_from(o.body, 'UTF8') FROM webhooks w JOIN webhooks o ON o.id = w.duplicate_of",
-    )
-    .await?;
+    let original =
+        texts("SELECT convert_from(o.body, 'UTF8') FROM webhooks w JOIN webhooks o ON o.id = w.duplicate_of").await?;
     assert_eq!(original, ["two"]);
 
     let owners = texts(
@@ -140,7 +160,9 @@ async fn relationships_survive(_app: Application) -> laravel::Result<()> {
         ]
     );
 
-    db::query!("DELETE FROM sources WHERE name = 'Stripe'").statement().await?;
+    db::query!("DELETE FROM sources WHERE name = 'Stripe'")
+        .statement()
+        .await?;
     let left = texts("SELECT convert_from(body, 'UTF8') FROM webhooks ORDER BY id").await?;
     assert_eq!(left, ["five"]);
 
@@ -157,7 +179,8 @@ async fn the_audit_log_points_at_the_same_things(_app: Application) -> laravel::
         .expect("Ada");
     let stripe = SourceId::from_uuid(uuid("SELECT id FROM sources WHERE name = 'Stripe'").await?);
     let app_hooks = DestinationId::from_uuid(uuid("SELECT id FROM destinations WHERE url LIKE 'https://app.%'").await?);
-    let billing = DestinationId::from_uuid(uuid("SELECT id FROM destinations WHERE url LIKE 'https://billing.%'").await?);
+    let billing =
+        DestinationId::from_uuid(uuid("SELECT id FROM destinations WHERE url LIKE 'https://billing.%'").await?);
     let laptop = ApiTokenId::from_uuid(uuid("SELECT id FROM api_tokens WHERE name = 'Laptop'").await?);
     let agent = OauthGrantId::from_uuid(uuid("SELECT id FROM oauth_grants").await?);
     let four = WebhookId::from_uuid(uuid("SELECT id FROM webhooks WHERE body = 'four'").await?);
@@ -185,12 +208,13 @@ async fn the_audit_log_points_at_the_same_things(_app: Application) -> laravel::
     assert_eq!(resent.subject_id, Some(four.uuid()));
     assert_eq!(resent.subject_name.as_deref(), Some(four.to_string().as_str()));
     assert_eq!(resent.details["destination_id"], billing.to_string());
-    assert_eq!(resent.sentence(), format!("grace@example.com resent webhook {four} from Stripe."));
-    assert!(
-        resent
-            .lines()
-            .contains(&format!("Only to destination {billing} (https://billing.example.com/hooks)."))
+    assert_eq!(
+        resent.sentence(),
+        format!("grace@example.com resent webhook {four} from Stripe.")
     );
+    assert!(resent.lines().contains(&format!(
+        "Only to destination {billing} (https://billing.example.com/hooks)."
+    )));
 
     let bulk = entries
         .iter()
@@ -199,7 +223,10 @@ async fn the_audit_log_points_at_the_same_things(_app: Application) -> laravel::
     assert_eq!(bulk[0].details["filters"]["source_id"], stripe.to_string());
     assert_eq!(bulk[0].details["filters"]["destination_id"], billing.to_string());
     assert_eq!(bulk[1].subject_id, None);
-    assert_eq!(bulk[1].details["filters"], serde_json::json!({ "status": "failed", "q": null, "since": null }));
+    assert_eq!(
+        bulk[1].details["filters"],
+        serde_json::json!({ "status": "failed", "q": null, "since": null })
+    );
 
     // Someone since removed is one person still, whether they acted or were acted on.
     let removed = entry("member_removed").subject_id;

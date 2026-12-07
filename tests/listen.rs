@@ -116,7 +116,11 @@ async fn the_stream_reads_each_new_webhook_once_in_order(_app: Application) -> l
     webhooks::receive(&other, "POST", vec![], b"{}".to_vec()).await?;
     let second = webhooks::receive(&source, "PUT", vec![], vec![0, 159, 255]).await?;
 
-    let ids: Vec<WebhookId> = received_after(source.id, start(), 10).await?.iter().map(|w| w.id).collect();
+    let ids: Vec<WebhookId> = received_after(source.id, start(), 10)
+        .await?
+        .iter()
+        .map(|w| w.id)
+        .collect();
     assert_eq!(ids, [first.id, second.id]);
     assert!(received_after(source.id, second.id, 10).await?.is_empty());
 
@@ -126,7 +130,9 @@ async fn the_stream_reads_each_new_webhook_once_in_order(_app: Application) -> l
     assert_eq!(streamed["method"], "PUT");
     assert_eq!(streamed["body"], "AJ//", "binary bodies survive as base64");
 
-    let streamed = serde_json::to_value(StreamedWebhook::from(received_after(source.id, start(), 10).await?.remove(0)))?;
+    let streamed = serde_json::to_value(StreamedWebhook::from(
+        received_after(source.id, start(), 10).await?.remove(0),
+    ))?;
     assert_eq!(streamed["headers"][0], serde_json::json!(["x-test", "1"]));
 
     Ok(())

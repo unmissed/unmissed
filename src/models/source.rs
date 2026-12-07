@@ -140,8 +140,8 @@ impl Source {
         let taken = db::query!(
             "SELECT 1 FROM sources WHERE lower(name) = lower({name}) AND ({except}::uuid IS NULL OR id <> {except})"
         )
-            .scalar::<i32>()
-            .await?;
+        .scalar::<i32>()
+        .await?;
 
         Ok(taken.is_some())
     }

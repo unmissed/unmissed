@@ -2,8 +2,8 @@ use app::actions::actor::{Actor, Via};
 use app::actions::search::{EventStatus, Filters, Moment};
 use app::actions::{deliveries, failures, resends, search, webhooks};
 use app::models::{
-    ApiToken, ApiTokenId, AuditAction, AuditEntry, AuditVia, Delivery, DeliveryStatus, DestinationId, Role, SignatureScheme,
-    Source, User, Webhook,
+    ApiToken, ApiTokenId, AuditAction, AuditEntry, AuditVia, Delivery, DeliveryStatus, DestinationId, Role,
+    SignatureScheme, Source, User, Webhook,
 };
 use laravel::http::client;
 use laravel::model::{create, update};

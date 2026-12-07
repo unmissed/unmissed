@@ -14,7 +14,9 @@ pub use crate::actions::search::EventStatus;
 use crate::actions::search::{self, Filters, Moment};
 use crate::actions::sources::{self, SourceInput};
 use crate::http::handlers::ingest;
-use crate::models::{Connection, Destination, DestinationId, FilterOn, Secret, Source, SourceId, TeamPolicy, WebhookId};
+use crate::models::{
+    Connection, Destination, DestinationId, FilterOn, Secret, Source, SourceId, TeamPolicy, WebhookId,
+};
 
 #[laravel::query]
 #[derive(Clone, Serialize)]

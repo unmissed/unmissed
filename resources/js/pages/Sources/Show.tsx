@@ -25,7 +25,7 @@ interface Props {
     receiving_url: string | null;
     destinations: ConnectedDestination[];
     events: EventRow[];
-    older: number | null;
+    older: string | null;
     paged: boolean;
     filtered: boolean;
     filters: EventFilters;
@@ -129,13 +129,13 @@ function attempts(event: EventRow) {
     return most > 1 ? `${delivered} · ${tries(most)}` : delivered;
 }
 
-function query(filters: EventFilters, before?: number) {
+function query(filters: EventFilters, before?: string) {
     const params = new URLSearchParams();
 
     if (filters.status) params.set('status', filters.status);
     if (filters.q) params.set('q', filters.q);
     if (filters.since) params.set('since', filters.since);
-    if (before) params.set('before', String(before));
+    if (before) params.set('before', before);
 
     const search = params.toString();
 
@@ -213,7 +213,7 @@ function FilterBar({
                     type="search"
                     value={q}
                     onChange={(event) => setQ(event.target.value)}
-                    placeholder="Search body, headers or #number"
+                    placeholder="Search body, headers or a webhook ID"
                     aria-label="Search webhooks"
                     className="control w-full pl-9"
                 />
@@ -287,8 +287,7 @@ function EventName({ event, truncate = false }: { event: EventRow; truncate?: bo
                 title={truncate ? name : undefined}
             >
                 {name}
-            </span>{' '}
-            <span className="shrink-0 text-ink-subtle tabular-nums">#{event.id}</span>
+            </span>
         </span>
     );
 }
@@ -299,7 +298,7 @@ function Attempts({ event, brief = false }: { event: EventRow; brief?: boolean }
     return (
         <>
             {event.status === null ? (
-                <span>{event.duplicate_of ? `Duplicate of #${event.duplicate_of}` : 'Not forwarded'}</span>
+                <span>{event.duplicate_of ? `Duplicate of ${event.duplicate_of}` : 'Not forwarded'}</span>
             ) : (
                 <span className="text-ink-muted">{attempts(event)}</span>
             )}
@@ -482,7 +481,7 @@ export default function Show({
                         </h3>
                         <p className="mx-auto mt-2 max-w-md text-sm text-pretty text-ink-muted">
                             {filters.q
-                                ? 'Try a different search, status or time range. A #number finds one webhook.'
+                                ? 'Try a different search, status or time range. A webhook ID finds that one webhook.'
                                 : 'Try a different status or time range.'}
                         </p>
                         <Link href={`/sources/${source.id}`} className={cn(buttonClass('secondary'), 'mt-4')}>

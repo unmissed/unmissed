@@ -7,7 +7,7 @@ import { dateTime } from '@/lib/format';
 type Kind = 'sources' | 'destinations' | 'resends' | 'team' | 'tokens' | 'apps' | 'alerts' | 'sign_ins';
 
 interface Entry {
-    id: number;
+    id: string;
     kind: Kind;
     sentence: string;
     lines: string[];
@@ -15,15 +15,15 @@ interface Entry {
 }
 
 interface Filters {
-    person: number | null;
+    person: string | null;
     kind: Kind | null;
 }
 
 interface Props {
     entries: Entry[];
-    people: { id: number; email: string }[];
+    people: { id: string; email: string }[];
     filters: Filters;
-    older: number | null;
+    older: string | null;
     paged: boolean;
     keep_days: number;
 }
@@ -39,12 +39,12 @@ const kindLabels: Record<Kind, string> = {
     sign_ins: 'Sign-ins',
 };
 
-function query(filters: Filters, before?: number) {
+function query(filters: Filters, before?: string) {
     const params = new URLSearchParams();
 
-    if (filters.person) params.set('person', String(filters.person));
+    if (filters.person) params.set('person', filters.person);
     if (filters.kind) params.set('kind', filters.kind);
-    if (before) params.set('before', String(before));
+    if (before) params.set('before', before);
 
     const search = params.toString();
 
@@ -90,7 +90,7 @@ export default function Index({ entries, people, filters, older, paged, keep_day
             <div className="mt-6 grid grid-cols-2 gap-2 sm:flex">
                 <select
                     value={chosen.person ?? ''}
-                    onChange={(event) => apply({ person: event.target.value ? Number(event.target.value) : null })}
+                    onChange={(event) => apply({ person: event.target.value || null })}
                     aria-label="Person"
                     className="control control-select min-w-0 sm:max-w-72"
                 >

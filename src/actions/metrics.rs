@@ -236,7 +236,11 @@ pub async fn render() -> laravel::Result<String> {
     family(&mut out, &name, "counter", "Webhooks that ran out of retries.");
     for destination in &destinations {
         let id = destination.destination_id;
-        let _ = writeln!(out, "{name}{{destination_id=\"{id}\"}} {}", value(GAVE_UP, id.uuid(), ""));
+        let _ = writeln!(
+            out,
+            "{name}{{destination_id=\"{id}\"}} {}",
+            value(GAVE_UP, id.uuid(), "")
+        );
     }
 
     gauge(

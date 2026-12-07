@@ -4,7 +4,7 @@ import { Button, Card, Field, PageHeader, Section } from '@/components/ui';
 import { timeAgo } from '@/lib/format';
 
 interface ConnectedApp {
-    id: number;
+    id: string;
     name: string;
     scope: 'read' | 'write';
     api: 'mcp' | 'api' | null;

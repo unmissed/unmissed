@@ -549,7 +549,10 @@ async fn a_capped_bulk_resend_says_how_many_matched(app: Application) -> laravel
         .await?;
     let source_id = source.id;
     let now = laravel::now().timestamp();
-    let ids = (0..1204).map(|_| WebhookId::new().uuid().to_string()).collect::<Vec<_>>().join(",");
+    let ids = (0..1204)
+        .map(|_| WebhookId::new().uuid().to_string())
+        .collect::<Vec<_>>()
+        .join(",");
     laravel::db::query!(
         "INSERT INTO webhooks (id, source_id, method, headers, body, size, created_at, updated_at)
          SELECT id, {source_id}, 'POST', '[]'::jsonb, ''::bytea, 0, {now}, {now}
@@ -669,6 +672,70 @@ async fn whoami_names_the_api_token(app: Application) -> laravel::Result<()> {
         .assert_json_path("access", "full")
         .assert_json_path("via.kind", "api_token")
         .assert_json_path("via.name", "My laptop");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_id_of_the_wrong_kind_says_which_kind_to_pass(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let token = token_for(&user).await?;
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    let destination = source.destinations().await?.remove(0);
+
+    app.get(format!("/api/v1/sources/{}", destination.id))
+        .token(&token)
+        .await
+        .assert_not_found()
+        .assert_json_path("message", "That's a destination ID. Pass a source ID, like src_…");
+    app.get("/api/v1/webhooks/123")
+        .token(&token)
+        .await
+        .assert_not_found()
+        .assert_json_path("message", "That isn't a webhook ID. Pass one like wh_…");
+    app.delete(format!("/api/v1/sources/{}/destinations/{}", source.id, source.id))
+        .token(&token)
+        .await
+        .assert_not_found()
+        .assert_json_path("message", "That's a source ID. Pass a destination ID, like dst_…");
+    app.get(format!("/api/v1/sources/{}", source.id))
+        .token(&token)
+        .await
+        .assert_ok()
+        .assert_json_path("id", source.id.to_string());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_cli_from_before_prefixed_ids_is_told_to_update(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let token = token_for(&user).await?;
+    let update = "Update the Unmissed CLI to use this server: brew upgrade unmissed, or run the install script again.";
+
+    for path in ["/api/v1/sources", "/api/sources", "/api/v1/me"] {
+        app.get(path)
+            .token(&token)
+            .header("user-agent", "unmissed-cli/0.2.0")
+            .await
+            .assert_status(426)
+            .assert_json_path("message", update);
+    }
+    app.get("/api/v1/sources")
+        .header("user-agent", "unmissed-cli/0.1.0")
+        .await
+        .assert_status(426);
+
+    app.get("/api/v1/sources")
+        .token(&token)
+        .header("user-agent", "unmissed-cli/0.2.0")
+        .header("unmissed-ids", "prefixed")
+        .await
+        .assert_ok();
+    app.get("/api/v1/sources").token(&token).await.assert_ok();
 
     Ok(())
 }

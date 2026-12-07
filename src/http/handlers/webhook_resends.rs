@@ -14,7 +14,12 @@ pub struct ResendForm {
 }
 
 pub async fn store(me: Actor, webhook: Webhook, Valid(form): Valid<ResendForm>) -> laravel::Result<Redirect> {
-    let destination_id = match form.destination_id.as_deref().map(str::parse::<DestinationId>).transpose() {
+    let destination_id = match form
+        .destination_id
+        .as_deref()
+        .map(str::parse::<DestinationId>)
+        .transpose()
+    {
         Ok(id) => id,
         Err(error) => invalid!(destination_id => error.to_string()),
     };

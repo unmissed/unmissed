@@ -186,8 +186,11 @@ async fn the_resend_button_queues_the_webhook_again(app: Application) -> laravel
         .assert_redirect();
 
     app.assert_database_count("deliveries", 2).await;
-    app.assert_database_has("deliveries", json!({ "webhook_id": webhook.id.uuid(), "status": "pending" }))
-        .await;
+    app.assert_database_has(
+        "deliveries",
+        json!({ "webhook_id": webhook.id.uuid(), "status": "pending" }),
+    )
+    .await;
 
     Ok(())
 }

@@ -49,8 +49,11 @@ async fn every_matching_webhook_is_resent(app: Application) -> laravel::Result<(
         .assert_redirect_to(format!("/sources/{}?status=failed", source.id));
 
     app.assert_database_count("deliveries", 5).await;
-    app.assert_database_has("deliveries", json!({ "webhook_id": failed.id.uuid(), "status": "pending" }))
-        .await;
+    app.assert_database_has(
+        "deliveries",
+        json!({ "webhook_id": failed.id.uuid(), "status": "pending" }),
+    )
+    .await;
     app.assert_database_has(
         "deliveries",
         json!({ "webhook_id": also_failed.id.uuid(), "status": "pending" }),
@@ -214,7 +217,10 @@ async fn a_capped_bulk_resend_queues_the_oldest_of_the_newest_first(app: Applica
         .await?;
     let source_id = source.id;
     let now = laravel::now().timestamp();
-    let ids = (0..1001).map(|_| WebhookId::new().uuid().to_string()).collect::<Vec<_>>().join(",");
+    let ids = (0..1001)
+        .map(|_| WebhookId::new().uuid().to_string())
+        .collect::<Vec<_>>()
+        .join(",");
     laravel::db::query!(
         "INSERT INTO webhooks (id, source_id, method, headers, body, size, created_at, updated_at)
          SELECT id, {source_id}, 'POST', '[]'::jsonb, ''::bytea, 0, {now}, {now}

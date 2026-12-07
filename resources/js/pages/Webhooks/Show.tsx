@@ -76,10 +76,10 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                         {webhook.event_type ? (
                             <span className="min-w-0 font-mono text-xl/[1.625rem] tracking-tight sm:text-[1.375rem]/7">
                                 {webhook.event_type}{' '}
-                                <span className="font-medium whitespace-nowrap text-ink-subtle">#{webhook.id}</span>
+                                <span className="font-medium break-all text-ink-subtle">{webhook.id}</span>
                             </span>
                         ) : (
-                            <>Webhook #{webhook.id}</>
+                            <span className="min-w-0 break-all">Webhook {webhook.id}</span>
                         )}
                         {latest ? (
                             <StatusBadge status={latest.status} live />
@@ -146,7 +146,7 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                                 <div className="font-semibold text-ink">
                                     Duplicate of{' '}
                                     <Link href={`/webhooks/${webhook.duplicate_of}`} className={linkClass}>
-                                        webhook #{webhook.duplicate_of}
+                                        webhook {webhook.duplicate_of}
                                     </Link>
                                 </div>
                                 {!latest && (
@@ -302,7 +302,7 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
 }
 
 Show.layout = ({ webhook }: Props) => ({
-    title: webhook.event_type ? `${webhook.event_type} #${webhook.id}` : `Webhook #${webhook.id}`,
+    title: webhook.event_type ? `${webhook.event_type} ${webhook.id}` : `Webhook ${webhook.id}`,
 });
 
 function Stat({ label, value, title, mono }: { label: string; value: string; title?: string; mono?: boolean }) {

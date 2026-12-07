@@ -226,7 +226,8 @@ async fn teammates_can_be_removed_but_not_yourself(app: Application) -> laravel:
         .acting_as(&admin)
         .await
         .assert_redirect_to("/team");
-    app.assert_database_missing("users", json!({ "id": sam.id.uuid() })).await;
+    app.assert_database_missing("users", json!({ "id": sam.id.uuid() }))
+        .await;
 
     app.get("/team").await.assert_redirect_to("/login");
 

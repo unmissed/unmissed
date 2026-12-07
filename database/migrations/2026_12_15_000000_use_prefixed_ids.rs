@@ -13,7 +13,11 @@ use crate::models::{DestinationId, SourceId, WebhookId};
 //
 // Sessions hold the old numbers, so everyone signs in again.
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    run(tx, "CREATE TABLE prefixed_id_map (kind text, old bigint, new uuid NOT NULL, PRIMARY KEY (kind, old))").await?;
+    run(
+        tx,
+        "CREATE TABLE prefixed_id_map (kind text, old bigint, new uuid NOT NULL, PRIMARY KEY (kind, old))",
+    )
+    .await?;
     run(
         tx,
         "CREATE FUNCTION prefixed_id(kind text, old bigint) RETURNS uuid LANGUAGE sql STABLE
@@ -49,7 +53,9 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             ));
         }
         columns.extend(match table {
-            "webhooks" => vec!["ALTER COLUMN duplicate_of TYPE uuid USING prefixed_id('webhooks', duplicate_of)".to_owned()],
+            "webhooks" => {
+                vec!["ALTER COLUMN duplicate_of TYPE uuid USING prefixed_id('webhooks', duplicate_of)".to_owned()]
+            }
             "audit_entries" => vec![
                 "ALTER COLUMN actor_id TYPE uuid USING prefixed_id('users', actor_id)".to_owned(),
                 format!("ALTER COLUMN via_id TYPE uuid USING prefixed_id({VIA_KIND}, via_id)"),
@@ -61,14 +67,19 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     }
     run(
         tx,
-        &format!("ALTER TABLE metric_counts ALTER COLUMN subject_id TYPE uuid USING prefixed_id({METRIC_KIND}, subject_id)"),
+        &format!(
+            "ALTER TABLE metric_counts ALTER COLUMN subject_id TYPE uuid USING prefixed_id({METRIC_KIND}, subject_id)"
+        ),
     )
     .await?;
 
     for (table, column, parent) in FOREIGN_KEYS {
         tx.schema()
             .alter(table, |blueprint| {
-                blueprint.foreign([column]).references(parent, ["id"]).cascade_on_delete();
+                blueprint
+                    .foreign([column])
+                    .references(parent, ["id"])
+                    .cascade_on_delete();
             })
             .await?;
     }
@@ -76,7 +87,11 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     audit_details(tx).await?;
 
     run(tx, "DELETE FROM sessions").await?;
-    run(tx, "ALTER TABLE sessions ALTER COLUMN user_id TYPE varchar(255) USING NULL").await?;
+    run(
+        tx,
+        "ALTER TABLE sessions ALTER COLUMN user_id TYPE varchar(255) USING NULL",
+    )
+    .await?;
 
     run(tx, "DROP FUNCTION prefixed_id(text, bigint)").await?;
     run(tx, "DROP TABLE prefixed_id_map").await
@@ -139,9 +154,8 @@ END";
 
 /// Every reference without a foreign key, by the table it points to, as `(old id, when)` rows.
 fn references() -> Vec<(&'static str, String)> {
-    let audited = |column: &str, condition: &str| {
-        format!("SELECT {column}, created_at FROM audit_entries WHERE {condition}")
-    };
+    let audited =
+        |column: &str, condition: &str| format!("SELECT {column}, created_at FROM audit_entries WHERE {condition}");
     let subject = |kind: &'static str| (kind, audited("subject_id", &format!("({SUBJECT_KIND}) = '{kind}'")));
     let detail = |path: &str| {
         audited(
@@ -149,7 +163,8 @@ fn references() -> Vec<(&'static str, String)> {
             &format!("jsonb_typeof(details #> '{{{path}}}') = 'number'"),
         )
     };
-    let metric = |kind: &str| format!("SELECT subject_id, NULL::timestamp FROM metric_counts WHERE ({METRIC_KIND}) = '{kind}'");
+    let metric =
+        |kind: &str| format!("SELECT subject_id, NULL::timestamp FROM metric_counts WHERE ({METRIC_KIND}) = '{kind}'");
 
     vec![
         ("users", audited("actor_id", "true")),

@@ -315,10 +315,7 @@ struct Latest {
 
 /// For webhooks sent before, as [`webhooks::resend_targets`] decides it: the connected destinations
 /// that didn't get it. Those in `everywhere` that every destination got go to all of them again.
-async fn sent_before(
-    ids: &[WebhookId],
-    everywhere: &[WebhookId],
-) -> laravel::Result<Vec<(WebhookId, DestinationId)>> {
+async fn sent_before(ids: &[WebhookId], everywhere: &[WebhookId]) -> laravel::Result<Vec<(WebhookId, DestinationId)>> {
     let latest = db::query!(
         "SELECT DISTINCT ON (d.webhook_id, d.destination_id) d.webhook_id, d.destination_id,
                 d.status = 'delivered' AS delivered

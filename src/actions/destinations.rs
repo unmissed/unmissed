@@ -11,7 +11,9 @@ use crate::actions::actor::{self, Actor};
 use crate::actions::audit::{self, Entry};
 use crate::actions::connections::{Filter, refilter};
 use crate::actions::deliveries;
-use crate::models::{AuditAction, Connection, Destination, DestinationId, FilterOn, RatePer, Source, SourceId, TeamPolicy};
+use crate::models::{
+    AuditAction, Connection, Destination, DestinationId, FilterOn, RatePer, Source, SourceId, TeamPolicy,
+};
 
 #[laravel::input(fills = Destination)]
 pub struct DestinationInput {

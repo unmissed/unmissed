@@ -45,7 +45,11 @@ pub async fn prune(batches: usize) -> laravel::Result<Pruned> {
             .select_as::<WebhookId>()
             .await?;
 
-            let ids = locked.iter().map(|id| id.uuid().to_string()).collect::<Vec<_>>().join(",");
+            let ids = locked
+                .iter()
+                .map(|id| id.uuid().to_string())
+                .collect::<Vec<_>>()
+                .join(",");
             let deleted = db::query!(
                 "DELETE FROM webhooks w WHERE w.id = ANY(string_to_array({ids}, ',')::uuid[])
                    AND NOT EXISTS (

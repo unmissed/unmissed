@@ -84,7 +84,11 @@ fn next_uuid() -> Uuid {
 
     let fresh = str::uuid7().as_u128();
     let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
-    let next = if fresh > *last || *last & RANDOM_BITS == RANDOM_BITS { fresh } else { *last + 1 };
+    let next = if fresh > *last || *last & RANDOM_BITS == RANDOM_BITS {
+        fresh
+    } else {
+        *last + 1
+    };
     *last = next;
 
     Uuid::from_u128(next)
@@ -119,9 +123,8 @@ impl<M: Prefixed> Id<M> {
 
 /// Whether `text` is an ID of any kind, like `dst_01jf3k8v9q2w7x4m5n6p8r0t1y`.
 pub fn is_any(text: &str) -> bool {
-    text.rsplit_once('_').is_some_and(|(prefix, suffix)| {
-        KINDS.iter().any(|(known, _)| *known == prefix) && decode(suffix).is_some()
-    })
+    text.rsplit_once('_')
+        .is_some_and(|(prefix, suffix)| KINDS.iter().any(|(known, _)| *known == prefix) && decode(suffix).is_some())
 }
 
 impl<M: Prefixed> Default for Id<M> {
@@ -343,8 +346,14 @@ mod tests {
         let id = Id::<Source>::from_uuid(uuid);
 
         assert_eq!(id.to_string(), "src_01h455vb4pex5vsknk084sn02q");
-        assert_eq!(Id::<Source>::from_uuid(Uuid::nil()).to_string(), "src_00000000000000000000000000");
-        assert_eq!(Id::<Source>::from_uuid(Uuid::max()).to_string(), "src_7zzzzzzzzzzzzzzzzzzzzzzzzz");
+        assert_eq!(
+            Id::<Source>::from_uuid(Uuid::nil()).to_string(),
+            "src_00000000000000000000000000"
+        );
+        assert_eq!(
+            Id::<Source>::from_uuid(Uuid::max()).to_string(),
+            "src_7zzzzzzzzzzzzzzzzzzzzzzzzz"
+        );
     }
 
     #[test]

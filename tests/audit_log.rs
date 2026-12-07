@@ -624,7 +624,11 @@ async fn a_change_through_a_cli_token_names_it(_app: Application) -> laravel::Re
             name: token.name.clone(),
         },
     );
-    audit::record(Some(&via_token), Entry::new(AuditAction::SourceDeleted).on(SourceId::new(), "Stripe")).await?;
+    audit::record(
+        Some(&via_token),
+        Entry::new(AuditAction::SourceDeleted).on(SourceId::new(), "Stripe"),
+    )
+    .await?;
 
     let entry = last().await?;
     assert_eq!(entry.actor_id, Some(user.id));
@@ -680,7 +684,10 @@ async fn admins_page_through_the_log_newest_first_and_filter_it(app: Application
         .equals("entries.0.kind", "sign_ins")
         .equals("paged", false)
         .has_count("people", 2);
-    let older = serde_json::to_value(page.page())?["props"]["older"].as_str().unwrap().to_owned();
+    let older = serde_json::to_value(page.page())?["props"]["older"]
+        .as_str()
+        .unwrap()
+        .to_owned();
 
     app.get(format!("/audit-log?before={older}"))
         .acting_as(&admin)

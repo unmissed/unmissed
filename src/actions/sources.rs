@@ -12,8 +12,8 @@ use crate::actions::audit::{self, Entry};
 use crate::actions::links;
 use crate::http::handlers::ingest;
 use crate::models::{
-    DestinationId, SourceId,
-    AuditAction, Connection, DedupeBy, Destination, FilterOn, Role, Secret, SignatureScheme, Source, TeamPolicy,
+    AuditAction, Connection, DedupeBy, Destination, DestinationId, FilterOn, Role, Secret, SignatureScheme, Source,
+    SourceId, TeamPolicy,
 };
 
 #[laravel::input(fills = Source)]

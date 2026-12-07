@@ -28,8 +28,8 @@ mod sources;
 mod webhooks;
 
 use crate::actions::actor::Actor;
-use crate::actions::search;
 use crate::actions::oauth::{self, Resource};
+use crate::actions::search;
 use crate::http::middleware::OriginalContentType;
 use crate::models::Source;
 
@@ -255,9 +255,7 @@ impl<'de> Deserialize<'de> for SourceRef {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         match Value::deserialize(deserializer)? {
             Value::String(text) => Ok(Self(text)),
-            _ => Err(serde::de::Error::custom(
-                "Pass a source's name, or its ID, like src_…",
-            )),
+            _ => Err(serde::de::Error::custom("Pass a source's name, or its ID, like src_…")),
         }
     }
 }

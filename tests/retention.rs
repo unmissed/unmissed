@@ -162,7 +162,10 @@ async fn a_long_backlog_is_deleted_a_few_batches_at_a_time(app: Application) -> 
     let mut source = Source::factory().create().await?;
     keep_for(&mut source, 7).await?;
     let source_id = source.id;
-    let ids = (0..1001).map(|_| WebhookId::new().uuid().to_string()).collect::<Vec<_>>().join(",");
+    let ids = (0..1001)
+        .map(|_| WebhookId::new().uuid().to_string())
+        .collect::<Vec<_>>()
+        .join(",");
     db::query!(
         "INSERT INTO webhooks (id, source_id, method, headers, body, size, created_at, updated_at)
          SELECT id, {source_id}, 'POST', '[]'::jsonb, ''::bytea, 0, now(), now()

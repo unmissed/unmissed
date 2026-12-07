@@ -4,9 +4,9 @@ use app::models::{
     ApiToken, AuditAction, AuditEntry, Connection, Delivery, DeliveryStatus, Destination, DestinationId, OauthGrant,
     OauthToken, Role, Scope, SignatureScheme, Source, SourceId, TokenKind, User, Webhook, WebhookId,
 };
-use laravel::str::Uuid;
 use laravel::http::client;
 use laravel::model::{create, update};
+use laravel::str::Uuid;
 use laravel::testing::TestRequest;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
@@ -432,7 +432,10 @@ async fn every_role_can_look(app: Application) -> laravel::Result<()> {
 
         let sources = structured(&app, &token, "list_sources", json!({})).await;
         assert_eq!(sources["sources"][0]["name"], source.name.as_str());
-        assert_eq!(sources["sources"][0]["destinations"][0]["id"], destination.id.to_string());
+        assert_eq!(
+            sources["sources"][0]["destinations"][0]["id"],
+            destination.id.to_string()
+        );
         assert_eq!(sources["sources"][0]["destinations"][0]["url"], "https://app.test/…");
         let shown = structured(&app, &token, "show_source", json!({ "source": source.name })).await;
         assert_eq!(shown["id"], source.id.to_string());
@@ -450,7 +453,10 @@ async fn every_role_can_look(app: Application) -> laravel::Result<()> {
 
         let destinations = structured(&app, &token, "list_destinations", json!({})).await;
         assert_eq!(destinations["destinations"][0]["url"], "https://app.test/…");
-        assert_eq!(destinations["destinations"][0]["sources"][0]["id"], source.id.to_string());
+        assert_eq!(
+            destinations["destinations"][0]["sources"][0]["id"],
+            source.id.to_string()
+        );
         let shown = structured(
             &app,
             &token,
@@ -540,11 +546,20 @@ async fn members_resend_one_webhook_and_the_log_says_it_was_over_mcp(app: Applic
 
     let missing = WebhookId::new();
     let message = refused(&app, &token, "resend_webhook", json!({ "id": missing })).await;
-    assert_eq!(message, format!("There's no webhook {missing}. Find one with list_webhooks."));
+    assert_eq!(
+        message,
+        format!("There's no webhook {missing}. Find one with list_webhooks.")
+    );
     let message = refused(&app, &token, "resend_webhook", json!({ "id": 42 })).await;
-    assert_eq!(message, "Check the arguments: That isn't a webhook ID. Pass one like wh_…");
+    assert_eq!(
+        message,
+        "Check the arguments: That isn't a webhook ID. Pass one like wh_…"
+    );
     let message = refused(&app, &token, "resend_webhook", json!({ "id": webhook.source_id })).await;
-    assert_eq!(message, "Check the arguments: That's a source ID. Pass a webhook ID, like wh_…");
+    assert_eq!(
+        message,
+        "Check the arguments: That's a source ID. Pass a webhook ID, like wh_…"
+    );
 
     Ok(())
 }
@@ -715,7 +730,10 @@ async fn each_tool_call_runs_as_its_own_request(app: Application) -> laravel::Re
         .collect();
     assert_eq!(
         actors,
-        [(Some(first.id.uuid()), Some(alex.email)), (Some(second.id.uuid()), Some(sam.email))]
+        [
+            (Some(first.id.uuid()), Some(alex.email)),
+            (Some(second.id.uuid()), Some(sam.email))
+        ]
     );
 
     Ok(())
@@ -1071,10 +1089,7 @@ async fn admins_set_up_sources_and_destinations_and_secrets_stay_hidden(app: App
     }));
 
     let message = refused(&app, &token, "show_source", json!({ "source": "Nowhere" })).await;
-    assert_eq!(
-        message,
-        "source: There's no source with that name or ID."
-    );
+    assert_eq!(message, "source: There's no source with that name or ID.");
     let message = refused(&app, &token, "show_source", json!({ "source": 999_999 })).await;
     assert_eq!(
         message,
@@ -1104,7 +1119,10 @@ async fn a_source_is_named_or_given_by_id(app: Application) -> laravel::Result<(
     let message = refused(&app, &token, "delete_source", json!({ "source": destination })).await;
     assert_eq!(message, "source: That's a destination ID. Pass a source ID, like src_…");
     let message = refused(&app, &token, "delete_source", json!({ "source": 42 })).await;
-    assert_eq!(message, "Check the arguments: Pass a source's name, or its ID, like src_…");
+    assert_eq!(
+        message,
+        "Check the arguments: Pass a source's name, or its ID, like src_…"
+    );
     let message = refused(&app, &token, "delete_source", json!({ "source": SourceId::new() })).await;
     assert_eq!(message, "source: There's no source with that ID.");
     assert!(Source::find(source.id).await?.is_some());
