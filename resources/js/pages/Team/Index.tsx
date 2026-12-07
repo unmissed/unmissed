@@ -44,7 +44,7 @@ function Avatar({ email, pending = false }: { email: string; pending?: boolean }
             aria-hidden
             className={cn(
                 'grid size-8 shrink-0 place-items-center rounded-full text-sm font-semibold uppercase',
-                pending ? 'border border-dashed border-ink/30 text-ink-subtle' : 'bg-ink text-paper',
+                pending ? 'border border-dashed border-fg/30 text-fg-subtle' : 'bg-inverse text-on-inverse',
             )}
         >
             {email.charAt(0)}
@@ -81,7 +81,7 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
         <>
             <PageHeader title="Team" description="Everyone who can sign in to this Unmissed server." />
 
-            <div className="mt-8 divide-y divide-ink/10 *:py-8 *:first:pt-0 *:last:pb-0">
+            <div className="mt-8 divide-y divide-line *:py-8 *:first:pt-0 *:last:pb-0">
                 <Section
                     title="Members"
                     description={Object.values(roles)
@@ -89,7 +89,7 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                         .join(' ')}
                 >
                     <Card>
-                        <ul className="divide-y divide-ink/8">
+                        <ul className="divide-y divide-line">
                             {users.map((member) => (
                                 <li
                                     key={member.id}
@@ -97,12 +97,12 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                                 >
                                     <Avatar email={member.email} />
                                     <span className="min-w-0 flex-1 basis-48">
-                                        <span className="block text-sm font-medium wrap-anywhere text-ink">
+                                        <span className="block text-sm font-medium wrap-anywhere text-fg">
                                             {member.email}
-                                            {member.you && <span className="font-normal text-ink-subtle"> (you)</span>}
+                                            {member.you && <span className="font-normal text-fg-subtle"> (you)</span>}
                                         </span>
                                         <span
-                                            className="block text-[13px] text-ink-subtle"
+                                            className="block text-[13px] text-fg-subtle"
                                             title={dateTime(member.created_at)}
                                         >
                                             Joined {timeAgo(member.created_at)}
@@ -153,10 +153,10 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                                 >
                                     <Avatar email={invite.email} pending />
                                     <span className="min-w-0 flex-1 basis-48">
-                                        <span className="block text-sm wrap-anywhere text-ink-muted">
+                                        <span className="block text-sm wrap-anywhere text-fg-muted">
                                             {invite.email}
                                         </span>
-                                        <span className="block text-[13px] text-ink-subtle">
+                                        <span className="block text-[13px] text-fg-subtle">
                                             Invited by {invite.emailed ? 'email' : 'link'}. The link expires{' '}
                                             {timeAgo(invite.expires_at)}.
                                         </span>
@@ -178,17 +178,17 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                         </ul>
                     </Card>
                     {!admin && (
-                        <p className="mt-3 text-[13px] text-ink-subtle">
+                        <p className="mt-3 text-[13px] text-fg-subtle">
                             Only admins can invite people or change roles. Ask an admin on your team.
                         </p>
                     )}
 
                     {typeof reset_link === 'string' && (
-                        <div className="mt-4 animate-rise rounded-panel bg-sheet p-4 ring-1 ring-kingfisher/40">
-                            <div className="text-sm font-semibold break-words text-ink">
+                        <div className="mt-4 animate-rise rounded-panel bg-surface p-4 ring-1 ring-kingfisher/40">
+                            <div className="text-sm font-semibold break-words text-fg">
                                 Send {typeof reset_email === 'string' ? reset_email : 'them'} this link
                             </div>
-                            <p className="mt-1 text-[13px] leading-5 text-ink-subtle">
+                            <p className="mt-1 text-[13px] leading-5 text-fg-subtle">
                                 It lets them choose a new password. It works once, for an hour, and anyone with it can
                                 sign in as them, so send it privately. It's only shown now.
                             </p>
@@ -207,12 +207,12 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                         <Card className="p-6">
                             {typeof invite_link === 'string' && (
                                 <div className="mb-5 animate-rise rounded-control bg-kingfisher/8 p-4 ring-1 ring-kingfisher/30">
-                                    <div className="text-sm font-semibold text-ink">Send them this link</div>
-                                    <p className="mt-1 text-[13px] leading-5 text-ink-subtle">
+                                    <div className="text-sm font-semibold text-fg">Send them this link</div>
+                                    <p className="mt-1 text-[13px] leading-5 text-fg-subtle">
                                         It works once, for 7 days. It's only shown now, so copy it before you leave.
                                     </p>
                                     {typeof invite_email === 'string' && (
-                                        <p className="mt-1 text-[13px] leading-5 break-words text-ink-subtle">
+                                        <p className="mt-1 text-[13px] leading-5 break-words text-fg-subtle">
                                             Anyone with this link can join as {invite_email}, so send it privately.
                                         </p>
                                     )}
@@ -225,7 +225,7 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                             <Form action="/invites" method="post" resetOnSuccess options={{ preserveScroll: true }}>
                                 {({ errors, processing }) => (
                                     <>
-                                        <label className="text-sm font-semibold text-ink" htmlFor="invite-email">
+                                        <label className="text-sm font-semibold text-fg" htmlFor="invite-email">
                                             Email
                                         </label>
                                         <div className="mt-1.5 flex flex-wrap gap-2">
@@ -253,7 +253,7 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                                                 Invite
                                             </Button>
                                         </div>
-                                        <p id="invite-role-description" className="mt-2 text-[13px] text-ink-subtle">
+                                        <p id="invite-role-description" className="mt-2 text-[13px] text-fg-subtle">
                                             {roles[inviteRole].description}
                                         </p>
                                         {errors.email && (

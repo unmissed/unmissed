@@ -64,7 +64,7 @@ export function draftPayload(draft: DestinationDraft, filtering: boolean, limiti
 }
 
 const disclosureClass =
-    'inline-flex min-h-8 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold text-ink-muted ring-1 ring-ink/15 ring-inset transition-colors duration-150 hover:bg-white hover:text-ink aria-expanded:bg-ink aria-expanded:text-paper aria-expanded:ring-ink pointer-coarse:min-h-11';
+    'inline-flex min-h-8 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold text-fg-muted ring-1 ring-line-strong ring-inset transition-colors duration-150 hover:bg-surface-hover hover:text-fg aria-expanded:bg-inverse aria-expanded:text-on-inverse aria-expanded:ring-inverse pointer-coarse:min-h-11';
 
 /** A pill that opens one optional setting. Closing it again drops the setting. */
 export function Option({
@@ -97,7 +97,7 @@ export function Option({
                 />
             </button>
             {open && (
-                <div id={id} className="order-last w-full rounded-control bg-paper/70 p-3.5 ring-1 ring-ink/8">
+                <div id={id} className="order-last w-full rounded-control bg-wash p-3.5 ring-1 ring-line">
                     {children}
                 </div>
             )}
@@ -121,7 +121,7 @@ export function FilterFields({
 
     return (
         <div className="space-y-2.5">
-            <div className="flex flex-wrap items-center gap-2 text-sm text-ink">
+            <div className="flex flex-wrap items-center gap-2 text-sm text-fg">
                 <span>Only when</span>
                 <select
                     value={draft.filter_on}
@@ -155,7 +155,7 @@ export function FilterFields({
                 className="control w-full font-mono text-[13px]"
             />
             {errors.filter_values && <FieldError id={`${id}-values`}>{errors.filter_values}</FieldError>}
-            <p id={`${id}-hint`} className="text-[13px] leading-5 text-ink-subtle">
+            <p id={`${id}-hint`} className="text-[13px] leading-5 text-fg-subtle">
                 One value per line, like {suggestion.example}. * matches anything, and a line starting with ! leaves
                 matches out.
             </p>
@@ -179,7 +179,7 @@ export function RateFields({
 
     return (
         <div className="space-y-2.5">
-            <div className="flex flex-wrap items-center gap-2 text-sm text-ink">
+            <div className="flex flex-wrap items-center gap-2 text-sm text-fg">
                 <span>Up to</span>
                 <input
                     type="number"
@@ -204,7 +204,7 @@ export function RateFields({
                 </select>
             </div>
             {errors.rate_limit && <FieldError id={`${id}-limit`}>{errors.rate_limit}</FieldError>}
-            <p id={`${id}-hint`} className={cn('text-[13px] leading-5 text-ink-subtle')}>
+            <p id={`${id}-hint`} className={cn('text-[13px] leading-5 text-fg-subtle')}>
                 Extra webhooks wait their turn. None are dropped.
                 {sharedWith.length > 0 && ' The limit covers every source sending here.'}
             </p>

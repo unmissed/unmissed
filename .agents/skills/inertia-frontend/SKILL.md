@@ -33,7 +33,7 @@ Put reusable components in `resources/js/components/`, layouts in `resources/js/
 - Always use Inertia's `<Link>` component (not `<a>` tags) for internal links so navigation stays client-side.
 - Prefer Inertia's `<Form>` component from `@inertiajs/react` for form submissions (it handles CSRF, validation errors, `processing`, and resets cleanly). Use `useForm` only when you need programmatic control, and never submit raw `<form>` elements without Inertia.
 - Always handle the initial `undefined` state with a loading or skeleton state when rendering deferred props.
-- Configure Tailwind CSS v4 theme tokens in `resources/css/app.css` with `@import "tailwindcss";` and `@theme` (do not create a `tailwind.config.js`). Avoid deprecated v3 utilities (`bg-opacity-*` → `bg-blue-500/50`, `flex-shrink-*` → `shrink-*`, `flex-grow-*` → `grow-*`), prefer `gap-*` over margins for spacing between siblings, and match existing `dark:` variants if the app supports dark mode.
+- Configure Tailwind CSS v4 theme tokens in `resources/css/app.css` with `@import "tailwindcss";` and `@theme` (do not create a `tailwind.config.js`). Avoid deprecated v3 utilities (`bg-opacity-*` → `bg-blue-500/50`, `flex-shrink-*` → `shrink-*`, `flex-grow-*` → `grow-*`) and prefer `gap-*` over margins for spacing between siblings.
 - If SSR is enabled, keep initial server and client renders identical—pass timestamps, locale, or random values from Rust props, or initialize browser-only state inside `useEffect`.
 - If frontend changes aren't appearing or you hit a Vite manifest error, run `bun run build` (or ensure `bun run dev` is running).
 
@@ -43,15 +43,24 @@ Follow these on every dashboard page. They're how Unmissed should look, read and
 
 ### Look
 
-- **Colour tokens only**, from `resources/css/app.css`, never raw hex. Ink is for dark surfaces and text on light ones; Paper is the page; Sheet is a panel on the page. Kingfisher is for links, focus rings and the current nav item. Amber is the one primary button on a screen and the dot that means "a webhook is arriving", nothing else, so it keeps its meaning. Red is for failures and destructive actions. Inside an Ink panel (`on-ink`), chips switch to their Ink tones so they stay readable.
+- **Two themes, one set of tokens.** Every page has a light and a dark theme. It follows the system until someone picks System, Light or Dark from the account menu (`lib/theme.ts`, set before the first paint in `app.html`).
+- **Semantic colour tokens only**, from `resources/css/app.css`, never raw hex and never a brand colour for something that should change with the theme. Each token is defined once for both themes with `light-dark()`, so a page never needs `dark:`:
+  - Surfaces: `canvas` (the page), `surface` (a panel), `surface-hover`, `raised` (menus, dialogs, popovers), `field` (inputs), `wash` (hovered rows, table heads, inset wells), `sidebar` and its `-hover`, `-current` and `-line`, `scrim` (behind a dialog).
+  - Text: `fg`, then `fg-muted`, `fg-subtle`, `fg-faint` for less important text. `inverse` and `on-inverse` for solid fills like avatars and step numbers.
+  - Edges: `line` for hairlines and panel rings, `line-strong` for control edges, `control` for inputs.
+  - Meaning: `accent` for links and "delivered", `focus` for the focus ring, `attention` for amber text ("retrying", "held"), `danger` for failures and destructive actions (`danger-solid` for the destructive button).
+- **Brand colours stay the same in both themes**, so use them only where that's the point: `amber` for the one primary button on a screen and the dot that means "a webhook is arriving" (nothing else, so it keeps its meaning); `kingfisher` for dots and the current nav marker; `ink` and `paper` for the Ink panels (the receiving URL, terminals and code, toasts) and the text on them.
+- **Ink panels** carry `on-ink`, which switches every semantic token inside them to its dark value, so chips, links and lines stay readable without extra classes. Give them `ring-1 ring-ink-edge` so they keep an edge on the dark canvas.
+- **Contrast:** text tokens keep 4.5:1 and control edges 3:1 on `canvas`, `surface` and `raised` in both themes. Check a new token in both before adding it.
+- **Images that change with the theme** (the logo, the kingfisher mark) use the `-on-light` file on the light theme and `-on-dark` on the dark one, as `Mascot` does, so the beak never disappears.
 - **Type**: Figtree for the interface, JetBrains Mono for URLs, IDs, headers and code. Page titles use `text-title`. Sentence case everywhere; no all-caps labels.
 - **Shape**: panels are `rounded-panel` and flat (a hairline ring, no shadow); controls are `rounded-control`; buttons are pills from `buttonClass`/`Button`. Only floating layers (menus, dialogs, toasts) cast a shadow.
 
 ### Layout
 
-- Pages render inside `AppLayout`: an Ink sidebar from `lg` up (the flow first, Sources and Destinations, then the tools), an Ink top bar with a menu sheet below it. Content is at most `max-w-5xl`.
+- Pages render inside `AppLayout`: a sidebar from `lg` up (the flow first, Sources and Destinations, then the tools), a top bar with a menu sheet below it. The sidebar is deeper Paper on the light theme and Ink on the dark one. Content is at most `max-w-5xl`.
 - Every page opens with `PageHeader`: the way back up as the eyebrow, a title of a few words, at most one short line under it, actions on the right.
-- A source's pages share `SourceHeader`: the receiving URL on Ink beside "Sends to", then the Webhooks, Destinations and Settings tabs. The header is identical on every tab, with no per-tab hints or buttons in it, so switching tabs never moves it. Pages always reserve room for the scrollbar for the same reason.
+- A source's pages share `SourceHeader`: the receiving URL on Ink (in both themes) beside "Sends to", then the Webhooks, Destinations and Settings tabs. The header is identical on every tab, with no per-tab hints or buttons in it, so switching tabs never moves it. Pages always reserve room for the scrollbar for the same reason.
 - **One primary action per screen.** Everything else is `secondary` or `quiet`. Destructive actions go through `ConfirmDialog`.
 - Creating something and editing it use the same form component in the same layout (`SourceForm` for both New source and Settings).
 - Put the next step where the person already is. A new source lands on a setup guide: give the sender the receiving URL, choose where webhooks go (inline), send a test.
@@ -75,7 +84,7 @@ Follow these on every dashboard page. They're how Unmissed should look, read and
 ### Keyboard, accessibility and motion
 
 - Every control is reachable by keyboard and shows the shared focus ring. When a button opens a form or panel, focus moves into it, and back to the button when it closes.
-- Menus, dialogs, popovers and autocompletes come from Base UI (`@base-ui/react`). Icons are Phosphor, `aria-hidden` beside text; icon-only buttons have an `aria-label`.
+- Menus, dialogs, popovers and autocompletes come from Base UI (`@base-ui/react`), on `raised` with a `line` ring. Icons are Phosphor, `aria-hidden` beside text, and take their colour from a text token; icon-only buttons have an `aria-label`.
 - Touch targets are at least 44px on coarse pointers (`pointer-coarse:min-h-11`).
 - Motion answers an action or shows what changed. The amber `animate-arrive` dot is the one ambient motion, for "watching for a webhook". `prefers-reduced-motion` turns it all off.
 

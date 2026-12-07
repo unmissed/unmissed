@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import Toaster from '@/components/Toaster';
 import AppLayout from '@/layouts/AppLayout';
 import { keepFocusAcrossVisits } from '@/lib/focus';
+import { followOtherTabs } from '@/lib/theme';
 
 // Wraps every page and stays mounted across visits, so screen readers hear a toast that arrives with a new page.
 function WithToasts({ children }: { children: ReactNode }) {
@@ -29,6 +30,7 @@ void createInertiaApp({
 
 if (typeof document !== 'undefined') {
     keepFocusAcrossVisits(router);
+    followOtherTabs();
 }
 
 // A failed submit puts the keyboard on the first field that needs fixing.

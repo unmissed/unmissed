@@ -3,14 +3,26 @@
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="color-scheme" content="light dark">
+        <script>
+            try {
+                var theme = localStorage.getItem('theme');
+                if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+            } catch (error) {}
+        </script>
         <title>{{ error.status }} · Unmissed</title>
         <link rel="icon" href="/favicon.ico" sizes="any">
         <link rel="icon" href="/favicon.svg" type="image/svg+xml">
         <style>
-            body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 24px; text-align: center; font-family: Figtree, ui-sans-serif, system-ui, sans-serif; background: #f5f1e8; color: #0e1428; }
-            p { margin: 0; font-family: ui-monospace, monospace; font-size: 14px; opacity: .55; }
+            /* The canvas, text, muted text and accent colours from resources/css/app.css. */
+            :root { color-scheme: light dark; }
+            :root[data-theme="light"] { color-scheme: light; }
+            :root[data-theme="dark"] { color-scheme: dark; }
+            body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 24px; text-align: center; font-family: Figtree, ui-sans-serif, system-ui, sans-serif; background: light-dark(#f5f1e8, #131a30); color: light-dark(#0e1428, #f5f1e8); }
+            p { margin: 0; font-family: ui-monospace, monospace; font-size: 14px; color: light-dark(#5d6375, #a4a8b4); }
             h1 { margin: 4px 0 0; font-size: 20px; }
-            a { margin-top: 24px; font-size: 14px; font-weight: 600; color: #0b6fd0; text-decoration: none; }
+            a { margin-top: 24px; border-radius: 2px; font-size: 14px; font-weight: 600; color: light-dark(#0a5fb3, #5ab0ff); text-decoration: none; }
+            a:focus-visible { outline: 2px solid light-dark(#0a5fb3, #2e9bff); outline-offset: 2px; }
             a:hover { text-decoration: underline; }
         </style>
     </head>

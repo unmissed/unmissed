@@ -163,7 +163,7 @@ export default function SourceForm({
             action={source ? `/sources/${source.id}` : '/sources'}
             method={source ? 'put' : 'post'}
             noValidate
-            className="divide-y divide-ink/8"
+            className="divide-y divide-line"
         >
             {({ errors, processing }) => (
                 <>
@@ -182,7 +182,7 @@ export default function SourceForm({
 
                     <Group title="Signatures">
                         <label className="block">
-                            <span className="text-sm font-semibold text-ink">Check signatures</span>
+                            <span className="text-sm font-semibold text-fg">Check signatures</span>
                             <select
                                 name="signature_scheme"
                                 value={scheme}
@@ -198,7 +198,7 @@ export default function SourceForm({
                                     </option>
                                 ))}
                             </select>
-                            <span className="mt-1.5 block text-[13px] leading-5 text-ink-subtle">
+                            <span className="mt-1.5 block text-[13px] leading-5 text-fg-subtle">
                                 Turn this on to block fake webhooks. Ones that fail are kept so you can see them, but
                                 aren't sent to your app automatically.
                             </span>
@@ -257,17 +257,17 @@ export default function SourceForm({
                         onToggle={(event) => setMore(event.currentTarget.open)}
                         className="group/more"
                     >
-                        <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 px-5 text-sm font-semibold text-ink select-none hover:bg-paper/50 sm:px-6 [&::-webkit-details-marker]:hidden">
+                        <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 px-5 text-sm font-semibold text-fg select-none hover:bg-wash sm:px-6 [&::-webkit-details-marker]:hidden">
                             <CaretRightIcon
                                 aria-hidden
                                 weight="bold"
-                                className="size-3.5 text-ink-muted transition-transform duration-150 group-open/more:rotate-90"
+                                className="size-3.5 text-fg-muted transition-transform duration-150 group-open/more:rotate-90"
                             />
                             Duplicates and history
                         </summary>
                         <div className="space-y-5 px-5 pt-1 pb-6 sm:px-6">
                             <label className="block">
-                                <span className="text-sm font-semibold text-ink">Duplicates</span>
+                                <span className="text-sm font-semibold text-fg">Duplicates</span>
                                 <select
                                     name="dedupe_by"
                                     value={dedupeBy}
@@ -278,7 +278,7 @@ export default function SourceForm({
                                     <option value="id">Drop copies with the same event ID</option>
                                     <option value="content">Drop exact copies (same body)</option>
                                 </select>
-                                <span className="mt-1.5 block text-[13px] leading-5 text-ink-subtle">
+                                <span className="mt-1.5 block text-[13px] leading-5 text-fg-subtle">
                                     Senders sometimes send the same webhook twice. Copies seen within 7 days are kept
                                     here but not sent to your app again.
                                 </span>
@@ -305,7 +305,7 @@ export default function SourceForm({
                                         required
                                         className="control min-w-0 flex-1 font-mono text-[13px]"
                                     />
-                                    <span className="block w-full text-[13px] leading-5 text-ink-subtle">
+                                    <span className="block w-full text-[13px] leading-5 text-fg-subtle">
                                         Use an ID that's unique to each event, not to an order or customer.
                                     </span>
                                     {errors.dedupe_field && (
@@ -315,7 +315,7 @@ export default function SourceForm({
                             )}
 
                             <label className="block">
-                                <span className="text-sm font-semibold text-ink">Keep webhooks</span>
+                                <span className="text-sm font-semibold text-fg">Keep webhooks</span>
                                 <div className="mt-1.5 flex flex-wrap items-center gap-2">
                                     <select
                                         name={retention === 'custom' ? undefined : 'retention_days'}
@@ -349,7 +349,7 @@ export default function SourceForm({
                                         />
                                     )}
                                 </div>
-                                <span className="mt-1.5 block text-[13px] leading-5 text-ink-subtle">
+                                <span className="mt-1.5 block text-[13px] leading-5 text-fg-subtle">
                                     Older webhooks are deleted to keep your database small. Ones still being retried are
                                     always kept.
                                 </span>

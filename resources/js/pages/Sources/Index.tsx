@@ -2,10 +2,9 @@ import { Link, usePage } from '@inertiajs/react';
 import { CaretRightIcon } from '@phosphor-icons/react/dist/ssr/CaretRight';
 import { PlusIcon } from '@phosphor-icons/react/dist/ssr/Plus';
 import { cn } from 'cn';
-import { buttonClass, Card, Chip, CopyButton, PageHeader, type Tone, useCopy } from '@/components/ui';
+import { PageHeader, buttonClass, Card, Chip, CopyButton, Mascot, type Tone, useCopy } from '@/components/ui';
 import { count, dateTime, timeAgo } from '@/lib/format';
 import type { SourceHealth, SourceSummary } from '@/types';
-import mark from '../../../images/unmissed-mark-on-light.svg';
 
 function describe(health: SourceHealth): { label: string; tone: Tone; query: string; live?: boolean } {
     switch (health.state) {
@@ -32,7 +31,7 @@ function describe(health: SourceHealth): { label: string; tone: Tone; query: str
     }
 }
 
-const edges: Partial<Record<Tone, string>> = { red: 'before:bg-red-600', amber: 'before:bg-amber' };
+const edges: Partial<Record<Tone, string>> = { red: 'before:bg-danger', amber: 'before:bg-amber' };
 
 function needsAttention(source: SourceSummary) {
     const tone = source.health && describe(source.health).tone;
@@ -53,17 +52,17 @@ function SourceRow({ source }: { source: SourceSummary }) {
     return (
         <li
             className={cn(
-                'group relative min-w-0 px-4 py-4 transition-colors duration-150 ease-out before:absolute before:inset-y-3 before:left-0 before:w-0.75 before:rounded-full hover:bg-white has-[a.cover:focus-visible]:bg-white sm:px-5',
+                'group relative min-w-0 px-4 py-4 transition-colors duration-150 ease-out before:absolute before:inset-y-3 before:left-0 before:w-0.75 before:rounded-full hover:bg-surface-hover has-[a.cover:focus-visible]:bg-surface-hover sm:px-5',
                 health && edges[health.tone],
             )}
         >
             <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
                 <div className="min-w-0 flex-1 basis-72">
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                        <h2 className="text-base font-semibold break-words text-ink">
+                        <h2 className="text-base font-semibold break-words text-fg">
                             <Link
                                 href={`/sources/${source.id}`}
-                                className="cover outline-hidden after:absolute after:inset-0 focus-visible:after:rounded-[inherit] focus-visible:after:ring-2 focus-visible:after:ring-kingfisher-deep focus-visible:after:ring-inset"
+                                className="cover outline-hidden after:absolute after:inset-0 focus-visible:after:rounded-[inherit] focus-visible:after:ring-2 focus-visible:after:ring-focus focus-visible:after:ring-inset"
                             >
                                 {source.name}
                             </Link>
@@ -84,12 +83,12 @@ function SourceRow({ source }: { source: SourceSummary }) {
                             </Chip>
                         )}
                     </div>
-                    <div className="mt-1 truncate text-[13px] text-ink-subtle">
+                    <div className="mt-1 truncate text-[13px] text-fg-subtle">
                         {source.destinations.length === 0 ? (
                             'Not sending anywhere yet'
                         ) : (
                             <>
-                                Sends to <span className="font-mono text-ink-muted">{source.destinations[0]}</span>
+                                Sends to <span className="font-mono text-fg-muted">{source.destinations[0]}</span>
                                 {source.destinations.length > 1 && ` and ${source.destinations.length - 1} more`}
                             </>
                         )}
@@ -97,9 +96,9 @@ function SourceRow({ source }: { source: SourceSummary }) {
                 </div>
                 <div className="flex items-center gap-4 max-sm:w-full max-sm:justify-between">
                     <div className="text-[13px] tabular-nums sm:text-right">
-                        <div className="font-semibold text-ink">{count(source.webhooks_count, 'webhook')}</div>
+                        <div className="font-semibold text-fg">{count(source.webhooks_count, 'webhook')}</div>
                         <div
-                            className="text-ink-subtle"
+                            className="text-fg-subtle"
                             title={source.last_received_at ? dateTime(source.last_received_at) : undefined}
                         >
                             {source.last_received_at ? `Last ${timeAgo(source.last_received_at)}` : 'None yet'}
@@ -118,12 +117,12 @@ function SourceRow({ source }: { source: SourceSummary }) {
                     <CaretRightIcon
                         weight="bold"
                         aria-hidden
-                        className="hidden size-4 text-ink-faint transition-transform duration-150 ease-out group-hover:translate-x-0.5 group-hover:text-ink sm:block"
+                        className="hidden size-4 text-fg-faint transition-transform duration-150 ease-out group-hover:translate-x-0.5 group-hover:text-fg sm:block"
                     />
                 </div>
             </div>
             {state === 'failed' && (
-                <p className="relative z-10 mt-3 rounded-control bg-paper/60 px-3 py-2 font-mono text-[13px] break-all text-ink ring-1 ring-ink/15 select-all">
+                <p className="relative z-10 mt-3 rounded-control bg-wash px-3 py-2 font-mono text-[13px] break-all text-fg ring-1 ring-line-strong select-all">
                     {source.receiving_url}
                 </p>
             )}
@@ -145,7 +144,7 @@ export default function Index({ sources }: { sources: SourceSummary[] }) {
                         `${troubled} of ${sources.length} ${troubled === 1 ? 'needs' : 'need'} attention.`
                     ) : (
                         <span className="inline-flex items-center gap-2">
-                            <img src={mark} alt="" className="h-4 w-auto" />
+                            <Mascot className="h-4 w-auto" />
                             {sources.length === 1 ? 'Your source is' : `All ${sources.length} sources are`} delivering.
                         </span>
                     ))
@@ -161,11 +160,11 @@ export default function Index({ sources }: { sources: SourceSummary[] }) {
 
             {sources.length === 0 ? (
                 <Card className="mt-8 flex flex-col items-center px-6 py-16 text-center">
-                    <img src={mark} alt="" className="h-20 w-auto" />
-                    <h2 className="mt-6 text-lg font-semibold text-ink">Catch your first webhook</h2>
+                    <Mascot className="h-20 w-auto" />
+                    <h2 className="mt-6 text-lg font-semibold text-fg">Catch your first webhook</h2>
                     {admin ? (
                         <>
-                            <p className="mt-2 max-w-md text-sm text-pretty text-ink-muted">
+                            <p className="mt-2 max-w-md text-sm text-pretty text-fg-muted">
                                 Add a source for each service that sends you webhooks. You get a URL to give it, and
                                 choose where its webhooks go.
                             </p>
@@ -175,14 +174,14 @@ export default function Index({ sources }: { sources: SourceSummary[] }) {
                             </Link>
                         </>
                     ) : (
-                        <p className="mt-2 max-w-md text-sm text-pretty text-ink-muted">
+                        <p className="mt-2 max-w-md text-sm text-pretty text-fg-muted">
                             No sources yet. Ask an admin to add one for each service that sends you webhooks.
                         </p>
                     )}
                 </Card>
             ) : (
                 <Card className="mt-8 overflow-hidden">
-                    <ul className="divide-y divide-ink/8">
+                    <ul className="divide-y divide-line">
                         {[...sources]
                             .sort((a, b) => rank(a) - rank(b))
                             .map((source) => (

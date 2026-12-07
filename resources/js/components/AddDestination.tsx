@@ -102,7 +102,7 @@ export default function AddDestination({
     return (
         <form onSubmit={submit} noValidate className="space-y-4">
             <div>
-                <label htmlFor={`${id}-url`} className="text-sm font-semibold text-ink">
+                <label htmlFor={`${id}-url`} className="text-sm font-semibold text-fg">
                     {first ? 'Where should webhooks go?' : 'Destination URL'}
                 </label>
                 <div className="mt-1.5">
@@ -128,8 +128,8 @@ export default function AddDestination({
                             />
                             <Autocomplete.Portal>
                                 <Autocomplete.Positioner sideOffset={6} className="z-50 outline-hidden">
-                                    <Autocomplete.Popup className="w-(--anchor-width) has-data-empty:hidden max-w-(--available-width) overflow-hidden rounded-xl bg-sheet shadow-lg ring-1 ring-ink/10 transition-[opacity,scale] duration-150 ease-out data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0">
-                                        <div className="border-b border-ink/8 px-3 pt-2.5 pb-2 text-xs font-semibold text-ink-subtle">
+                                    <Autocomplete.Popup className="w-(--anchor-width) has-data-empty:hidden max-w-(--available-width) overflow-hidden rounded-xl bg-raised shadow-lg ring-1 ring-line transition-[opacity,scale] duration-150 ease-out data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0">
+                                        <div className="border-b border-line px-3 pt-2.5 pb-2 text-xs font-semibold text-fg-subtle">
                                             Or use one you already have
                                         </div>
                                         <Autocomplete.List className="max-h-[min(18rem,var(--available-height))] overflow-y-auto overscroll-contain py-1 outline-0">
@@ -138,12 +138,12 @@ export default function AddDestination({
                                                     key={other.id}
                                                     value={other}
                                                     onClick={() => setPicked(other.id)}
-                                                    className="flex cursor-default flex-col gap-0.5 px-3 py-2 outline-hidden select-none data-highlighted:bg-paper pointer-coarse:min-h-11"
+                                                    className="flex cursor-default flex-col gap-0.5 px-3 py-2 outline-hidden select-none data-highlighted:bg-wash pointer-coarse:min-h-11"
                                                 >
-                                                    <span className="truncate font-mono text-[13px] text-ink">
+                                                    <span className="truncate font-mono text-[13px] text-fg">
                                                         {other.url}
                                                     </span>
-                                                    <span className="truncate text-xs text-ink-subtle">
+                                                    <span className="truncate text-xs text-fg-subtle">
                                                         {other.sources.length > 0
                                                             ? `Gets webhooks from ${listOf(other.sources)}`
                                                             : 'No source sends here yet'}
@@ -176,7 +176,7 @@ export default function AddDestination({
                 {urlError ? (
                     <FieldError id={`${id}-error`}>{urlError}</FieldError>
                 ) : (
-                    <p id={`${id}-hint`} className="mt-1.5 text-[13px] leading-5 text-ink-subtle">
+                    <p id={`${id}-hint`} className="mt-1.5 text-[13px] leading-5 text-fg-subtle">
                         Your app's webhook endpoint.
                         {others.length > 0 && ' Or pick one you already have.'}
                     </p>
@@ -184,7 +184,7 @@ export default function AddDestination({
                 {existing && (
                     <p
                         id={`${id}-existing`}
-                        className="mt-2 flex items-start gap-2 rounded-control bg-kingfisher/10 px-3 py-2 text-[13px] leading-5 text-kingfisher-deep"
+                        className="mt-2 flex items-start gap-2 rounded-control bg-kingfisher/10 px-3 py-2 text-[13px] leading-5 text-accent"
                     >
                         <PlugsConnectedIcon aria-hidden weight="bold" className="mt-0.5 size-4 shrink-0" />
                         <span>

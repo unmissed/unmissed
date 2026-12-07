@@ -38,7 +38,7 @@ export function LocalhostHint({ input }: { input: RefObject<HTMLInputElement | n
     return (
         <div role="status">
             {in_docker && isLoopback(url) && (
-                <div className="mt-2 rounded-lg bg-amber/15 px-3 py-2 text-xs text-amber-ink">
+                <div className="mt-2 rounded-lg bg-amber/15 px-3 py-2 text-xs text-attention">
                     <p>
                         Inside Docker, localhost is Unmissed itself, not your machine. Use host.docker.internal to reach
                         an app on this computer.
@@ -64,7 +64,7 @@ export function LocalhostAttemptHint({ attempt }: { attempt: DeliveryAttempt }) 
     if (!in_docker || !couldNotConnect || !isLoopback(attempt.url)) return null;
 
     return (
-        <p className="rounded-md bg-amber/15 px-3 py-2 text-amber-ink">
+        <p className="rounded-md bg-amber/15 px-3 py-2 text-attention">
             Inside Docker, localhost is Unmissed itself. If your app runs on this computer, change this destination to
             host.docker.internal.
         </p>

@@ -21,18 +21,18 @@ export default function Edit({ apps }: { apps: ConnectedApp[] }) {
         <>
             <PageHeader title="Account" />
 
-            <div className="mt-8 divide-y divide-ink/10 *:py-8 *:first:pt-0 *:last:pb-0">
+            <div className="mt-8 divide-y divide-line *:py-8 *:first:pt-0 *:last:pb-0">
                 <Section title="You" description="The address you sign in with, and what you can do here.">
                     <div className="flex items-center gap-3">
                         <span
                             aria-hidden
-                            className="grid size-10 shrink-0 place-items-center rounded-full bg-ink text-base font-semibold text-paper uppercase"
+                            className="grid size-10 shrink-0 place-items-center rounded-full bg-inverse text-base font-semibold text-on-inverse uppercase"
                         >
                             {email?.charAt(0)}
                         </span>
                         <span className="min-w-0">
-                            <span className="block text-sm font-medium wrap-anywhere text-ink">{email}</span>
-                            <span className="block text-[13px] text-ink-subtle">
+                            <span className="block text-sm font-medium wrap-anywhere text-fg">{email}</span>
+                            <span className="block text-[13px] text-fg-subtle">
                                 {user?.role === 'admin'
                                     ? 'Admin. You manage sources, alerts and the team.'
                                     : user?.role === 'member'
@@ -108,17 +108,17 @@ export default function Edit({ apps }: { apps: ConnectedApp[] }) {
                     description="Apps like Claude that you let act as you. Ones unused for 90 days disconnect on their own."
                 >
                     {apps.length === 0 ? (
-                        <Card className="px-5 py-4 text-sm text-ink-muted">
+                        <Card className="px-5 py-4 text-sm text-fg-muted">
                             No apps yet. When you connect one, it shows up here.
                         </Card>
                     ) : (
                         <Card>
-                            <ul className="divide-y divide-ink/8 text-sm">
+                            <ul className="divide-y divide-line text-sm">
                                 {apps.map((app) => (
                                     <li key={app.id} className="flex flex-wrap items-center gap-3 px-4 py-3.5 sm:px-5">
-                                        <span className="min-w-0 flex-1 basis-48 font-medium wrap-anywhere text-ink">
+                                        <span className="min-w-0 flex-1 basis-48 font-medium wrap-anywhere text-fg">
                                             {app.name}
-                                            <span className="block text-[13px] font-normal text-ink-subtle">
+                                            <span className="block text-[13px] font-normal text-fg-subtle">
                                                 {[
                                                     app.scope === 'write' ? 'Full access' : 'Read-only',
                                                     app.api === 'mcp' ? 'MCP server' : 'API',

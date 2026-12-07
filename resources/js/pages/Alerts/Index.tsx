@@ -27,7 +27,7 @@ export default function Index({ alerts, outages, email_ready }: Props) {
                 description="Know the moment one of your apps stops accepting webhooks, and again when it's back. Your webhooks are held and retried either way."
             />
 
-            <div className="mt-8 divide-y divide-ink/10 *:py-8 *:first:pt-0 *:last:pb-0">
+            <div className="mt-8 divide-y divide-line *:py-8 *:first:pt-0 *:last:pb-0">
                 <Section title="Right now" description="Apps that aren't accepting webhooks at the moment.">
                     <RightNow outages={outages} />
                 </Section>
@@ -35,7 +35,7 @@ export default function Index({ alerts, outages, email_ready }: Props) {
                 <Section title="Where alerts go" description="One alert when an app goes down, one when it recovers.">
                     <Card className="p-5 sm:p-6">
                         {alerts.length > 0 && (
-                            <ul className="-mt-2 mb-5 divide-y divide-ink/8 border-b border-ink/10 pb-1">
+                            <ul className="-mt-2 mb-5 divide-y divide-line border-b border-line pb-1">
                                 {alerts.map((alert) => (
                                     <li key={alert.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3">
                                         <span className="flex min-w-0 flex-1 basis-64 items-center gap-3">
@@ -43,7 +43,7 @@ export default function Index({ alerts, outages, email_ready }: Props) {
                                                 {alert.kind === 'email' ? 'Email' : 'Webhook'}
                                             </Chip>
                                             <span
-                                                className="min-w-0 flex-1 truncate font-mono text-[13px] text-ink max-sm:wrap-anywhere max-sm:whitespace-normal"
+                                                className="min-w-0 flex-1 truncate font-mono text-[13px] text-fg max-sm:wrap-anywhere max-sm:whitespace-normal"
                                                 title={alert.target}
                                             >
                                                 {alert.target}
@@ -85,7 +85,7 @@ export default function Index({ alerts, outages, email_ready }: Props) {
                         >
                             {({ errors, processing }) => (
                                 <>
-                                    <label className="text-sm font-semibold text-ink" htmlFor="alert-target">
+                                    <label className="text-sm font-semibold text-fg" htmlFor="alert-target">
                                         {alerts.length > 0 ? 'Add another' : 'Send alerts to'}
                                     </label>
                                     <div className="mt-1.5 flex flex-wrap gap-2">
@@ -117,14 +117,14 @@ export default function Index({ alerts, outages, email_ready }: Props) {
                                         <FieldError id={'alert-target-error'}>{errors.target}</FieldError>
                                     )}
                                     {kind === 'email' && !email_ready ? (
-                                        <p className="mt-3 rounded-control bg-amber/12 px-3 py-2 text-[13px] leading-5 text-amber-ink ring-1 ring-amber/30">
+                                        <p className="mt-3 rounded-control bg-amber/12 px-3 py-2 text-[13px] leading-5 text-attention ring-1 ring-amber/30">
                                             This server can't send email yet, so alert emails only go to its log. Set{' '}
                                             <code className="font-mono">MAIL_MAILER=resend</code> and{' '}
                                             <code className="font-mono">RESEND_API_KEY</code> on the server to send
                                             them.
                                         </p>
                                     ) : (
-                                        <p className="mt-2 text-[13px] leading-5 text-ink-subtle">
+                                        <p className="mt-2 text-[13px] leading-5 text-fg-subtle">
                                             {kind === 'email'
                                                 ? 'Sent from this server.'
                                                 : 'Paste a Slack or Discord incoming webhook URL, or any URL that accepts JSON.'}
@@ -170,7 +170,7 @@ function RightNow({ outages: all }: { outages: Outage[] }) {
 
     if (outages.length === 0) {
         return (
-            <Card className="flex items-center gap-3 px-6 py-5 text-sm text-ink">
+            <Card className="flex items-center gap-3 px-6 py-5 text-sm text-fg">
                 <Dot tone="good" className="size-2" />
                 All your apps are accepting webhooks.
             </Card>
@@ -178,33 +178,33 @@ function RightNow({ outages: all }: { outages: Outage[] }) {
     }
 
     return (
-        <Card className="overflow-hidden ring-red-600/30">
-            <ul className="divide-y divide-ink/8">
+        <Card className="overflow-hidden ring-danger/">
+            <ul className="divide-y divide-line">
                 {outages.map((outage) => (
                     <li key={outage.host}>
                         <Link
                             href={`/destinations/${outage.destination_id}`}
-                            className="group flex items-start gap-3 px-6 py-4 text-sm -outline-offset-2 transition-colors duration-150 hover:bg-paper/60"
+                            className="group flex items-start gap-3 px-6 py-4 text-sm -outline-offset-2 transition-colors duration-150 hover:bg-wash"
                         >
                             <Dot tone="red" className="mt-1.5 size-2" />
                             <span className="min-w-0 flex-1">
-                                <span className="block font-semibold wrap-anywhere text-ink">
+                                <span className="block font-semibold wrap-anywhere text-fg">
                                     <span className="font-mono text-[13px]">{outage.host}</span>
                                     {outage.sources.length > 0 && (
-                                        <span className="font-normal text-ink-muted">
+                                        <span className="font-normal text-fg-muted">
                                             {' '}
                                             from {listOf(outage.sources)}
                                         </span>
                                     )}
                                 </span>
-                                <span className="mt-0.5 block text-ink-muted" title={dateTime(outage.since)}>
+                                <span className="mt-0.5 block text-fg-muted" title={dateTime(outage.since)}>
                                     {outageLine(outage)}
                                 </span>
                             </span>
                             <CaretRightIcon
                                 weight="bold"
                                 aria-hidden
-                                className="mt-1 size-4 shrink-0 text-ink-subtle transition-transform duration-150 ease-out group-hover:translate-x-0.5"
+                                className="mt-1 size-4 shrink-0 text-fg-subtle transition-transform duration-150 ease-out group-hover:translate-x-0.5"
                             />
                         </Link>
                     </li>

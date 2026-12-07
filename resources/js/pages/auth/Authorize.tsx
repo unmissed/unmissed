@@ -28,7 +28,7 @@ export default function Authorize(props: Props) {
     if (props.error !== undefined) {
         return (
             <AuthLayout title="Can't connect this app" subtitle="Nothing was shared with it.">
-                <p className="text-sm text-ink">{props.error}</p>
+                <p className="text-sm text-fg">{props.error}</p>
                 <Link href="/" className={`${linkClass} mt-6 inline-block text-sm`}>
                     Go to Unmissed
                 </Link>
@@ -51,11 +51,11 @@ export default function Authorize(props: Props) {
             <Form action={url} method="post" className="space-y-5">
                 {({ errors, processing }) => (
                     <>
-                        {from && <p className="text-sm text-ink-muted">{from}</p>}
+                        {from && <p className="text-sm text-fg-muted">{from}</p>}
 
                         {can_write ? (
                             <fieldset className="space-y-2">
-                                <legend className="text-sm font-semibold text-ink">What it can do</legend>
+                                <legend className="text-sm font-semibold text-fg">What it can do</legend>
                                 <Choice
                                     value="write"
                                     defaultChecked
@@ -68,7 +68,7 @@ export default function Authorize(props: Props) {
                                     description="See sources and webhooks, and change nothing."
                                 />
                                 {errors.access && (
-                                    <p role="alert" className="text-[13px] font-medium text-red-700">
+                                    <p role="alert" className="text-[13px] font-medium text-danger">
                                         {errors.access}
                                     </p>
                                 )}
@@ -76,21 +76,21 @@ export default function Authorize(props: Props) {
                         ) : (
                             <div>
                                 <input type="hidden" name="access" value="read" />
-                                <p className="text-sm font-semibold text-ink">Read-only</p>
-                                <p className="mt-0.5 text-sm text-ink-muted">
+                                <p className="text-sm font-semibold text-fg">Read-only</p>
+                                <p className="mt-0.5 text-sm text-fg-muted">
                                     It can see sources and webhooks, and change nothing.
                                 </p>
                             </div>
                         )}
 
-                        {change && <p className="text-[13px] leading-5 text-ink-muted">{change}</p>}
+                        {change && <p className="text-[13px] leading-5 text-fg-muted">{change}</p>}
 
                         <div>
-                            <p className="text-sm text-ink">
+                            <p className="text-sm text-fg">
                                 Afterwards you go back to <strong className="wrap-anywhere">{sends_back_to}</strong>.
                             </p>
                             {on_this_computer && (
-                                <p className="mt-2 flex items-start gap-1.5 rounded-lg bg-amber/15 px-3 py-2 text-[13px] leading-5 text-ink">
+                                <p className="mt-2 flex items-start gap-1.5 rounded-lg bg-amber/15 px-3 py-2 text-[13px] leading-5 text-fg">
                                     <WarningIcon weight="fill" aria-hidden className="mt-[3px] size-3.5 shrink-0" />
                                     That's an app on this computer. Only allow it if you just started connecting it
                                     yourself.
@@ -119,7 +119,7 @@ export default function Authorize(props: Props) {
                                 Cancel
                             </Button>
                         </div>
-                        <p className="text-xs text-ink-subtle">You can disconnect it any time on your Account page.</p>
+                        <p className="text-xs text-fg-subtle">You can disconnect it any time on your Account page.</p>
                     </>
                 )}
             </Form>
@@ -139,7 +139,7 @@ function Choice({
     defaultChecked?: boolean;
 }) {
     return (
-        <label className="flex cursor-pointer items-start gap-3 rounded-control bg-sheet p-3 ring-1 ring-ink/15 has-checked:ring-2 has-checked:ring-kingfisher">
+        <label className="flex cursor-pointer items-start gap-3 rounded-control bg-surface p-3 ring-1 ring-line-strong has-checked:ring-2 has-checked:ring-kingfisher">
             <input
                 type="radio"
                 name="access"
@@ -148,8 +148,8 @@ function Choice({
                 className="mt-1 size-4 accent-kingfisher"
             />
             <span>
-                <span className="block text-sm font-semibold text-ink">{title}</span>
-                <span className="block text-[13px] leading-5 text-ink-muted">{description}</span>
+                <span className="block text-sm font-semibold text-fg">{title}</span>
+                <span className="block text-[13px] leading-5 text-fg-muted">{description}</span>
             </span>
         </label>
     );

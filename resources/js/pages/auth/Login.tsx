@@ -20,7 +20,7 @@ export default function Login() {
                             error={errors.password ?? errors.email}
                         />
                         <div className="flex items-center justify-between gap-4">
-                            <label className="flex items-center gap-2 text-sm text-ink-muted">
+                            <label className="flex items-center gap-2 text-sm text-fg-muted">
                                 <input
                                     type="checkbox"
                                     name="remember"
@@ -31,7 +31,7 @@ export default function Login() {
                             </label>
                             <Link
                                 href="/forgot-password"
-                                className="rounded-sm text-sm font-semibold text-kingfisher-deep underline-offset-2 hover:underline"
+                                className="rounded-sm text-sm font-semibold text-accent underline-offset-2 hover:underline"
                             >
                                 Forgot password?
                             </Link>

@@ -57,17 +57,17 @@ export default function ConfirmDialog({
                 {children}
             </AlertDialog.Trigger>
             <AlertDialog.Portal>
-                <AlertDialog.Backdrop className="fixed inset-0 z-50 min-h-dvh bg-ink/40 transition-opacity duration-200 ease-out data-ending-style:opacity-0 data-ending-style:duration-150 data-starting-style:opacity-0 supports-[-webkit-touch-callout:none]:absolute" />
+                <AlertDialog.Backdrop className="fixed inset-0 z-50 min-h-dvh bg-scrim transition-opacity duration-200 ease-out data-ending-style:opacity-0 data-ending-style:duration-150 data-starting-style:opacity-0 supports-[-webkit-touch-callout:none]:absolute" />
                 <AlertDialog.Popup
                     initialFocus={destructive ? cancelButton : confirmButton}
                     finalFocus={() => trigger.current?.isConnected || focusHeadingLater()}
-                    className="fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] flex-col max-w-md -translate-x-1/2 -translate-y-1/2 rounded-panel bg-sheet p-6 shadow-2xl ring-1 ring-ink/10 outline-hidden transition-[scale,opacity] duration-200 ease-out data-ending-style:scale-[0.98] data-ending-style:opacity-0 data-ending-style:duration-150 data-starting-style:scale-[0.96] data-starting-style:opacity-0"
+                    className="fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] flex-col max-w-md -translate-x-1/2 -translate-y-1/2 rounded-panel bg-raised p-6 shadow-2xl ring-1 ring-line outline-hidden transition-[scale,opacity] duration-200 ease-out data-ending-style:scale-[0.98] data-ending-style:opacity-0 data-ending-style:duration-150 data-starting-style:scale-[0.96] data-starting-style:opacity-0"
                 >
-                    <AlertDialog.Title className="text-lg font-semibold tracking-tight wrap-anywhere text-ink">
+                    <AlertDialog.Title className="text-lg font-semibold tracking-tight wrap-anywhere text-fg">
                         {title}
                     </AlertDialog.Title>
                     {description && (
-                        <AlertDialog.Description className="mt-2 min-h-0 overflow-y-auto text-sm wrap-anywhere text-ink-muted">
+                        <AlertDialog.Description className="mt-2 min-h-0 overflow-y-auto text-sm wrap-anywhere text-fg-muted">
                             {description}
                         </AlertDialog.Description>
                     )}

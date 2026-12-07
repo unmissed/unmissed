@@ -4,9 +4,18 @@ import { cn } from 'cn';
 import type { ReactNode } from 'react';
 import { LocalhostAttemptHint } from '@/components/LocalhostHint';
 import CodeBlock from '@/components/CodeBlock';
-import { Button, Card, Chip, labelClass, linkClass, PageHeader, StatusBadge, eyebrowLinkClass } from '@/components/ui';
+import {
+    PageHeader,
+    eyebrowLinkClass,
+    Button,
+    Card,
+    Chip,
+    labelClass,
+    linkClass,
+    Mascot,
+    StatusBadge,
+} from '@/components/ui';
 import { bytes, dateTime, prettyBody, timeAgo } from '@/lib/format';
-import mark from '../../../images/unmissed-mark-on-light.svg';
 import type { Delivery, DeliveryAttempt, DeliveryStatus, Destination, Source, Webhook } from '@/types';
 
 interface Props {
@@ -76,7 +85,7 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                         {webhook.event_type ? (
                             <span className="min-w-0 font-mono text-xl/[1.625rem] tracking-tight sm:text-[1.375rem]/7">
                                 {webhook.event_type}
-                                <span className="mt-0.5 block text-[13px]/5 font-normal tracking-normal break-all text-ink-subtle">
+                                <span className="mt-0.5 block text-[13px]/5 font-normal tracking-normal break-all text-fg-subtle">
                                     {webhook.id}
                                 </span>
                             </span>
@@ -92,10 +101,10 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                 }
             >
                 {viewer ? null : webhook.rejection && !admin ? (
-                    <p className="text-sm text-ink-muted">Ask an admin to forward it.</p>
+                    <p className="text-sm text-fg-muted">Ask an admin to forward it.</p>
                 ) : destinations.length === 0 ? (
                     deliveries.length === 0 && (
-                        <p className="text-sm text-ink-muted">{source.name} has no destinations to send it to.</p>
+                        <p className="text-sm text-fg-muted">{source.name} has no destinations to send it to.</p>
                     )
                 ) : sentOnlyToDisconnected ? null : (
                     <Form action={`/webhooks/${webhook.id}/resends`} method="post">
@@ -120,7 +129,7 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                 )}
             </PageHeader>
 
-            <dl className="mt-6 grid grid-cols-2 gap-px overflow-hidden rounded-panel bg-ink/10 ring-1 ring-ink/10 md:grid-cols-4">
+            <dl className="mt-6 grid grid-cols-2 gap-px overflow-hidden rounded-panel bg-line ring-1 ring-line md:grid-cols-4">
                 <Stat label="Received" value={timeAgo(webhook.created_at)} title={dateTime(webhook.created_at)} />
                 <Stat label="Method" value={webhook.method} mono />
                 <Stat label="Size" value={bytes(webhook.size)} />
@@ -129,13 +138,13 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
 
             <div className="mt-8 grid gap-8 lg:grid-cols-5">
                 <section className="min-w-0 lg:sticky lg:top-24 lg:col-span-2 lg:max-h-[calc(100dvh-7rem)] lg:self-start lg:overflow-y-auto lg:p-1 lg:-m-1">
-                    <h2 className="text-lg font-semibold text-ink">Deliveries</h2>
+                    <h2 className="text-lg font-semibold text-fg">Deliveries</h2>
                     <div className="mt-3 space-y-4">
                         {webhook.rejection && (
-                            <Card className="px-4 py-3 text-sm ring-red-600/25">
-                                <div className="font-semibold text-red-700">Rejected: {webhook.rejection}</div>
+                            <Card className="px-4 py-3 text-sm ring-danger/">
+                                <div className="font-semibold text-danger">Rejected: {webhook.rejection}</div>
                                 {!latest && (
-                                    <p className="mt-1 text-ink-muted">
+                                    <p className="mt-1 text-fg-muted">
                                         {canSend
                                             ? "It wasn't sent to your app. If you trust it, forward it anyway."
                                             : "It wasn't sent to your app."}
@@ -145,14 +154,14 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                         )}
                         {webhook.duplicate_of && (
                             <Card className="px-4 py-3 text-sm">
-                                <div className="font-semibold text-ink">
+                                <div className="font-semibold text-fg">
                                     Duplicate of{' '}
                                     <Link href={`/webhooks/${webhook.duplicate_of}`} className={linkClass}>
                                         webhook {webhook.duplicate_of}
                                     </Link>
                                 </div>
                                 {!latest && (
-                                    <p className="mt-1 text-ink-muted">
+                                    <p className="mt-1 text-fg-muted">
                                         The sender sent it again, so it wasn't passed on twice.
                                     </p>
                                 )}
@@ -164,10 +173,10 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                                 className="flex items-center justify-between gap-3 px-4 py-3"
                             >
                                 <div className="min-w-0">
-                                    <div className="truncate font-mono text-xs text-ink-subtle" title={destination.url}>
+                                    <div className="truncate font-mono text-xs text-fg-subtle" title={destination.url}>
                                         {destination.url}
                                     </div>
-                                    <div className="text-sm text-ink-muted">
+                                    <div className="text-sm text-fg-muted">
                                         {destination.matches
                                             ? 'Not sent here yet.'
                                             : "Not sent here: it doesn't match this destination's filter."}
@@ -193,22 +202,22 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                         ))}
                         {deliveries.map((delivery, index) => (
                             <Card key={delivery.id} className="overflow-hidden">
-                                <div className="flex items-center justify-between gap-3 border-b border-ink/10 px-4 py-3">
+                                <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
                                     <div className="min-w-0">
                                         {delivery.url && (
                                             <div
-                                                className="truncate font-mono text-xs text-ink-subtle"
+                                                className="truncate font-mono text-xs text-fg-subtle"
                                                 title={delivery.url}
                                             >
                                                 {delivery.url}
                                             </div>
                                         )}
-                                        <div className="text-sm font-semibold text-ink">
+                                        <div className="text-sm font-semibold text-fg">
                                             {isFirst(delivery, index) && !webhook.rejection
                                                 ? 'First delivery'
                                                 : 'Resent'}
                                             <span
-                                                className="ml-2 font-normal text-ink-subtle"
+                                                className="ml-2 font-normal text-fg-subtle"
                                                 title={dateTime(delivery.created_at)}
                                             >
                                                 {timeAgo(delivery.created_at)}
@@ -249,7 +258,7 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                                 </div>
                                 <DeliverySummary delivery={delivery} canSend={canSend} />
                                 {delivery.attempts.length > 0 && (
-                                    <ol className="divide-y divide-ink/8">
+                                    <ol className="divide-y divide-line">
                                         {delivery.attempts.map((attempt) => (
                                             <Attempt key={attempt.id} attempt={attempt} />
                                         ))}
@@ -260,14 +269,14 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                     </div>
                 </section>
                 <section className="min-w-0 lg:col-span-3">
-                    <h2 className="text-lg font-semibold text-ink">Body</h2>
-                    <div className="mt-3 overflow-hidden rounded-panel bg-sheet ring-1 ring-ink/10 has-[pre]:ring-0">
+                    <h2 className="text-lg font-semibold text-fg">Body</h2>
+                    <div className="mt-3 overflow-hidden rounded-panel bg-surface ring-1 ring-line has-[pre]:ring-ink-edge">
                         {body === null ? (
-                            <p className="px-5 py-4 text-sm text-ink-muted">
+                            <p className="px-5 py-4 text-sm text-fg-muted">
                                 Binary body ({bytes(webhook.size)}). It is forwarded byte for byte.
                             </p>
                         ) : body === '' ? (
-                            <p className="px-5 py-4 text-sm text-ink-muted">Empty body.</p>
+                            <p className="px-5 py-4 text-sm text-fg-muted">Empty body.</p>
                         ) : (
                             <CodeBlock
                                 code={body}
@@ -280,16 +289,16 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                         )}
                     </div>
 
-                    <h2 className="mt-8 text-lg font-semibold text-ink">Headers</h2>
+                    <h2 className="mt-8 text-lg font-semibold text-fg">Headers</h2>
                     <Card className="mt-3 overflow-hidden">
                         <table className="w-full text-left font-mono text-xs">
-                            <tbody className="divide-y divide-ink/8">
+                            <tbody className="divide-y divide-line">
                                 {headers.map(([name, value], index) => (
                                     <tr key={index}>
-                                        <th className="w-1/3 px-5 py-2 align-top font-medium text-ink-subtle max-sm:block max-sm:w-auto max-sm:pb-0 max-sm:wrap-anywhere">
+                                        <th className="w-1/3 px-5 py-2 align-top font-medium text-fg-subtle max-sm:block max-sm:w-auto max-sm:pb-0 max-sm:wrap-anywhere">
                                             {name}
                                         </th>
-                                        <td className="px-5 py-2 break-all text-ink max-sm:block max-sm:pt-0.5">
+                                        <td className="px-5 py-2 break-all text-fg max-sm:block max-sm:pt-0.5">
                                             {value}
                                         </td>
                                     </tr>
@@ -309,10 +318,10 @@ Show.layout = ({ webhook }: Props) => ({
 
 function Stat({ label, value, title, mono }: { label: string; value: string; title?: string; mono?: boolean }) {
     return (
-        <div className="min-w-0 bg-sheet px-4 py-3">
+        <div className="min-w-0 bg-surface px-4 py-3">
             <dt className={labelClass}>{label}</dt>
             <dd
-                className={cn('mt-1 truncate text-sm text-ink tabular-nums', mono ? 'font-mono' : 'font-semibold')}
+                className={cn('mt-1 truncate text-sm text-fg tabular-nums', mono ? 'font-mono' : 'font-semibold')}
                 title={title ?? value}
             >
                 {value}
@@ -342,8 +351,8 @@ function DeliverySummary({ delivery, canSend }: { delivery: Delivery; canSend: b
     }[delivery.status];
 
     return (
-        <p className="flex items-start gap-2 px-4 py-3 text-sm text-pretty text-ink">
-            {delivery.status === 'delivered' && <img src={mark} alt="" className="mt-0.5 h-4 w-auto shrink-0" />}
+        <p className="flex items-start gap-2 px-4 py-3 text-sm text-pretty text-fg">
+            {delivery.status === 'delivered' && <Mascot className="mt-0.5 h-4 w-auto shrink-0" />}
             {text}
         </p>
     );
@@ -356,20 +365,20 @@ function Attempt({ attempt }: { attempt: DeliveryAttempt }) {
     return (
         <li className="text-xs">
             <details className="group/attempt">
-                <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center justify-between gap-x-3 gap-y-0.5 px-4 py-2 -outline-offset-2 transition-colors duration-100 hover:bg-paper/60 [&::-webkit-details-marker]:hidden">
+                <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center justify-between gap-x-3 gap-y-0.5 px-4 py-2 -outline-offset-2 transition-colors duration-100 hover:bg-wash [&::-webkit-details-marker]:hidden">
                     <span className="flex min-w-0 items-center gap-2">
                         <CaretRightIcon
                             weight="bold"
                             aria-hidden
-                            className="size-3.5 shrink-0 text-ink-subtle transition-transform duration-150 ease-out group-open/attempt:rotate-90"
+                            className="size-3.5 shrink-0 text-fg-subtle transition-transform duration-150 ease-out group-open/attempt:rotate-90"
                         />
-                        <span className="font-semibold text-ink">Attempt {attempt.number}</span>
+                        <span className="font-semibold text-fg">Attempt {attempt.number}</span>
                         <Chip tone={tone} dot={false} className="shrink-0 font-mono font-medium">
                             {attempt.status_code !== null ? `HTTP ${attempt.status_code}` : 'No response'}
                         </Chip>
                     </span>
                     <span
-                        className="shrink-0 text-ink-subtle tabular-nums max-sm:basis-full max-sm:pl-[1.375rem]"
+                        className="shrink-0 text-fg-subtle tabular-nums max-sm:basis-full max-sm:pl-[1.375rem]"
                         title={dateTime(attempt.created_at)}
                     >
                         {code === null ? '' : `${attempt.duration_ms} ms · `}
@@ -377,17 +386,17 @@ function Attempt({ attempt }: { attempt: DeliveryAttempt }) {
                     </span>
                 </summary>
                 <div className="space-y-2 px-4 pt-1 pb-3 pl-[2.375rem]">
-                    <div className="truncate font-mono text-ink-subtle" title={attempt.url}>
+                    <div className="truncate font-mono text-fg-subtle" title={attempt.url}>
                         {attempt.url}
                     </div>
                     {attempt.error && (
-                        <div className="rounded-control bg-red-600/8 px-3 py-2 font-mono break-words text-red-800">
+                        <div className="rounded-control bg-danger/8 px-3 py-2 font-mono break-words text-danger">
                             {attempt.error}
                         </div>
                     )}
                     <LocalhostAttemptHint attempt={attempt} />
                     {attempt.response_body && (
-                        <pre className="max-h-48 overflow-auto rounded-control bg-paper px-3 py-2 font-mono whitespace-pre-wrap text-ink-muted">
+                        <pre className="max-h-48 overflow-auto rounded-control bg-wash px-3 py-2 font-mono whitespace-pre-wrap text-fg-muted">
                             {attempt.response_body}
                         </pre>
                     )}
@@ -411,7 +420,7 @@ function highlight(json: string): ReactNode[] {
 
         if (string && colon) {
             parts.push(
-                <span key={match.index} className="text-[#8cc8ff]">
+                <span key={match.index} className="text-code-key">
                     {string}
                 </span>,
                 colon,
@@ -420,7 +429,7 @@ function highlight(json: string): ReactNode[] {
             parts.push(
                 <span
                     key={match.index}
-                    className={string ? 'text-paper' : literal ? 'text-[#c9b8ff]' : 'text-[#ffb469]'}
+                    className={string ? 'text-paper' : literal ? 'text-code-literal' : 'text-code-number'}
                 >
                     {text}
                 </span>,

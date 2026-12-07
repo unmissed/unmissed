@@ -29,7 +29,7 @@ export default function Index({ tokens, source, server }: Props) {
                 title="Unmissed in your terminal"
                 description={
                     <>
-                        The <code className="font-mono text-[13px] text-ink">unmissed</code> CLI sends the webhooks a
+                        The <code className="font-mono text-[13px] text-fg">unmissed</code> CLI sends the webhooks a
                         source receives to the app running on your machine, so you can debug with real traffic. Your
                         other destinations still get theirs as usual. It can also find and resend webhooks, and set up
                         sources and destinations.
@@ -37,7 +37,7 @@ export default function Index({ tokens, source, server }: Props) {
                 }
             />
 
-            <div className="mt-8 divide-y divide-ink/10 *:py-8 *:first:pt-0 *:last:pb-0">
+            <div className="mt-8 divide-y divide-line *:py-8 *:first:pt-0 *:last:pb-0">
                 <Section
                     title={<Step number={1}>Install it</Step>}
                     description="On macOS or Linux, with Homebrew or the install script."
@@ -68,7 +68,7 @@ export default function Index({ tokens, source, server }: Props) {
                     description={
                         <>
                             Point it at the URL your app takes webhooks on. Stop it with Ctrl+C. Run{' '}
-                            <code className="font-mono text-[13px] text-ink">unmissed --help</code> for everything else.
+                            <code className="font-mono text-[13px] text-fg">unmissed --help</code> for everything else.
                         </>
                     }
                 >
@@ -85,7 +85,7 @@ export default function Index({ tokens, source, server }: Props) {
                         <>
                             Use a token instead of signing in. Make one per script or computer, so you can revoke one
                             without touching the rest. While{' '}
-                            <code className="font-mono text-[13px] text-ink">UNMISSED_TOKEN</code> is set, the CLI uses
+                            <code className="font-mono text-[13px] text-fg">UNMISSED_TOKEN</code> is set, the CLI uses
                             it, not your sign-in.
                         </>
                     }
@@ -94,8 +94,8 @@ export default function Index({ tokens, source, server }: Props) {
                         <Card className="p-6">
                             {typeof token === 'string' && (
                                 <div className="mb-5 animate-rise rounded-lg bg-kingfisher/8 p-4 ring-1 ring-kingfisher/30">
-                                    <div className="text-sm font-semibold text-ink">Your new token</div>
-                                    <p className="mt-1 text-[13px] leading-5 text-ink-subtle">
+                                    <div className="text-sm font-semibold text-fg">Your new token</div>
+                                    <p className="mt-1 text-[13px] leading-5 text-fg-subtle">
                                         It's only shown now, so copy it before you leave.
                                     </p>
                                     <div className="mt-2">
@@ -105,12 +105,12 @@ export default function Index({ tokens, source, server }: Props) {
                             )}
 
                             {tokens.length > 0 && (
-                                <ul className="-mt-2 mb-4 divide-y divide-ink/8 border-b border-ink/10 text-sm">
+                                <ul className="-mt-2 mb-4 divide-y divide-line border-b border-line text-sm">
                                     {tokens.map((existing) => (
                                         <li key={existing.id} className="flex flex-wrap items-center gap-3 py-2.5">
-                                            <span className="min-w-0 flex-1 basis-40 font-medium wrap-anywhere text-ink">
+                                            <span className="min-w-0 flex-1 basis-40 font-medium wrap-anywhere text-fg">
                                                 {existing.name}
-                                                <span className="block text-xs font-normal text-ink-subtle">
+                                                <span className="block text-xs font-normal text-fg-subtle">
                                                     {existing.last_used_at
                                                         ? `last used ${timeAgo(existing.last_used_at)}`
                                                         : 'never used'}
@@ -174,7 +174,7 @@ Index.layout = { title: 'CLI' };
 function Step({ number, children }: { number: number; children: ReactNode }) {
     return (
         <span className="flex items-center gap-2.5">
-            <span className="grid size-6 shrink-0 place-items-center rounded-full bg-ink font-mono text-xs font-medium text-paper">
+            <span className="grid size-6 shrink-0 place-items-center rounded-full bg-inverse font-mono text-xs font-medium text-on-inverse">
                 {number}
             </span>
             {children}
