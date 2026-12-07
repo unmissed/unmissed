@@ -15,6 +15,8 @@ Unmissed is very early, so code, APIs and plans change fast. A few habits keep y
   scripts/check
   ```
 
+  CI runs the same checks on [Blacksmith](https://www.blacksmith.sh) runners.
+
 To set up your machine, follow [Development](README.md#development) in the README.
 
 The `unmissed` CLI lives in its own repo, [unmissed/cli](https://github.com/unmissed/cli). Report its bugs and send its pull requests there.
