@@ -3,7 +3,7 @@ import { useForm } from '@inertiajs/react';
 import { PlusIcon } from '@phosphor-icons/react/dist/ssr/Plus';
 import { PlugsConnectedIcon } from '@phosphor-icons/react/dist/ssr/PlugsConnected';
 import { cn } from 'cn';
-import { type FormEvent, useId, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import {
     type DestinationDraft,
     draftPayload,
@@ -27,6 +27,7 @@ export default function AddDestination({
     first = false,
     autoFocus = false,
     onCancel,
+    onDraft,
 }: {
     source: Source;
     others: DestinationChoice[];
@@ -35,6 +36,8 @@ export default function AddDestination({
     /** Opened by a button, so the keyboard should land in the form. */
     autoFocus?: boolean;
     onCancel?: () => void;
+    /** Told whether a URL is typed, so the page can keep this form in place meanwhile. */
+    onDraft?: (drafting: boolean) => void;
 }) {
     const form = useForm<DestinationDraft>(emptyDraft(source.signature_scheme));
     const set = <K extends keyof DestinationDraft>(key: K, value: DestinationDraft[K]) =>
@@ -49,8 +52,19 @@ export default function AddDestination({
     const input = useRef<HTMLInputElement>(null);
     const id = useId();
     const url = form.data.url.trim();
+    // Two destinations can share an address, so the one picked wins over the first with that URL.
+    const [picked, setPicked] = useState<DestinationChoice['id']>();
     // Typing or picking the address of one you already have uses that one, rather than a copy with its own limit.
-    const existing = url ? others.find((other) => other.url === url) : undefined;
+    const existing = url
+        ? (others.find((other) => other.id === picked && other.url === url) ??
+          others.find((other) => other.url === url))
+        : undefined;
+    const drafting = url !== '';
+
+    useEffect(() => {
+        onDraft?.(drafting);
+    }, [onDraft, drafting]);
+    useEffect(() => () => onDraft?.(false), [onDraft]);
     const errors = form.errors as Partial<Record<string, string>>;
     const urlError = errors.url ?? errors.destination_id;
 
@@ -123,6 +137,7 @@ export default function AddDestination({
                                                 <Autocomplete.Item
                                                     key={other.id}
                                                     value={other}
+                                                    onClick={() => setPicked(other.id)}
                                                     className="flex cursor-default flex-col gap-0.5 px-3 py-2 outline-hidden select-none data-highlighted:bg-paper pointer-coarse:min-h-11"
                                                 >
                                                     <span className="truncate font-mono text-[13px] text-ink">

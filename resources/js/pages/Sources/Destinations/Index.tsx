@@ -227,7 +227,7 @@ export default function Index({ source, receiving_url, destinations, others }: P
                 </h2>
                 <p className="mt-1 max-w-2xl text-sm text-pretty text-ink-muted">
                     {none
-                        ? 'New webhooks are kept until there’s somewhere to send them.'
+                        ? 'New webhooks are kept but not sent anywhere. Resend them once there’s a destination.'
                         : 'Each one gets every webhook its filter lets through, and retries on its own.'}
                 </p>
 

@@ -259,6 +259,14 @@ async fn a_destination_is_added_from_its_source_and_lands_back_there(app: Applic
         .await
         .assert_redirect_to(&tab);
 
+    // Typing an address it already sends to doesn't make a second copy that gets every webhook twice.
+    app.post(format!("/sources/{}/destinations", stripe.id))
+        .acting_as(&user)
+        .header("referer", &tab)
+        .form([("url", "https://app.test/stripe")])
+        .await
+        .assert_invalid(&["url"]);
+
     let urls: Vec<String> = stripe
         .destinations()
         .await?

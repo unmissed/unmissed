@@ -89,11 +89,16 @@ function SetupGuide({
     receivingUrl,
     destinations,
     others,
+    arrived,
+    onDraft,
 }: {
     source: Source;
     receivingUrl: string | null;
     destinations: ConnectedDestination[];
     others: DestinationChoice[];
+    /** A webhook came in while a destination was half typed, so the guide stays until it's added. */
+    arrived: boolean;
+    onDraft: (drafting: boolean) => void;
 }) {
     const admin = usePage().props.auth.user?.role === 'admin';
     const connected = destinations.length > 0;
@@ -135,20 +140,19 @@ function SetupGuide({
                     <>
                         <p>Your app, or any URL that should get these webhooks. You can add more than one.</p>
                         <Card className="mt-4 p-4 sm:p-5">
-                            <AddDestination source={source} others={others} first />
+                            <AddDestination source={source} others={others} first onDraft={onDraft} />
                         </Card>
                     </>
                 ) : (
-                    <p>
-                        Webhooks that arrive are kept until there's somewhere to send them. Ask an admin to add a
-                        destination.
-                    </p>
+                    <p>New webhooks are kept but not sent anywhere. Ask an admin to add a destination.</p>
                 )}
             </Step>
             <Step number={3} last title="Send a test webhook">
                 <p className="flex items-center gap-2.5" role="status">
                     <span aria-hidden className="size-2 shrink-0 animate-arrive rounded-full bg-amber" />
-                    Watching for the first webhook. It shows up here by itself.
+                    {arrived
+                        ? 'Your first webhook arrived. Add the destination above to see it.'
+                        : 'Watching for the first webhook. It shows up here by itself.'}
                 </p>
                 {receivingUrl && (
                     <div className="mt-4">
@@ -443,7 +447,9 @@ export default function Show({
     const [failed, setFailed] = useState(false);
     // Stale from the first keystroke until the newest search has loaded, so nothing acts on results about to change.
     const busy = visits > 0 || (q.trim() || null) !== (filters.q?.trim() || null);
-    const settingUp = events.length === 0 && !filtered && !paged;
+    // Typing a destination holds the guide, so a webhook arriving meanwhile doesn't throw the draft away.
+    const [drafting, setDrafting] = useState(false);
+    const settingUp = !filtered && !paged && (events.length === 0 || drafting);
 
     return (
         <>
@@ -458,7 +464,14 @@ export default function Show({
             {signatures_unchecked && <UncheckedBanner source={source} admin={admin} />}
 
             {settingUp ? (
-                <SetupGuide source={source} receivingUrl={receiving_url} destinations={destinations} others={others} />
+                <SetupGuide
+                    source={source}
+                    receivingUrl={receiving_url}
+                    destinations={destinations}
+                    others={others}
+                    arrived={events.length > 0}
+                    onDraft={setDrafting}
+                />
             ) : (
                 <>
                     {destinations.length === 0 && (
