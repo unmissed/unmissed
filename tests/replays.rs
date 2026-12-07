@@ -1,5 +1,5 @@
 use app::actions::webhooks;
-use app::models::{Delivery, DeliveryStatus, SignatureScheme, Source, User, Webhook, WebhookId};
+use app::models::{AuditEntry, Delivery, DeliveryStatus, SignatureScheme, Source, User, Webhook, WebhookId};
 use laravel::model::update;
 use laravel::testing::prelude::*;
 use serde_json::json;
@@ -303,6 +303,11 @@ async fn webhooks_from_before_the_first_destination_can_be_sent_once_there_is_on
         .assert_redirect_to(&tab);
 
     app.assert_database_count("deliveries", 3).await;
+    let audited = AuditEntry::query()
+        .order_by(AuditEntry::id.desc())
+        .first_or_fail()
+        .await?;
+    assert!(audited.lines()[0].starts_with("Matching status not sent, received before "));
     app.get(&tab)
         .acting_as(&admin)
         .await

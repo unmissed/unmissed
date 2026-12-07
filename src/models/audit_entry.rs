@@ -454,7 +454,12 @@ impl AuditEntry {
         let mut matching = Vec::new();
 
         if let Some(status) = self.details["filters"]["status"].as_str() {
-            matching.push(format!("status {}", status.replace('_', " ")));
+            // Named as the dashboard's status filter names it.
+            let status = match status {
+                "skipped" => "not sent".to_owned(),
+                other => other.replace('_', " "),
+            };
+            matching.push(format!("status {status}"));
         }
         if let Some(q) = self.details["filters"]["q"].as_str() {
             matching.push(format!("search “{q}”"));

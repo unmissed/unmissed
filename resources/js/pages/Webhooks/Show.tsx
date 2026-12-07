@@ -75,8 +75,10 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                     <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
                         {webhook.event_type ? (
                             <span className="min-w-0 font-mono text-xl/[1.625rem] tracking-tight sm:text-[1.375rem]/7">
-                                {webhook.event_type}{' '}
-                                <span className="font-medium break-all text-ink-subtle">{webhook.id}</span>
+                                {webhook.event_type}
+                                <span className="mt-0.5 block text-[13px]/5 font-normal tracking-normal break-all text-ink-subtle">
+                                    {webhook.id}
+                                </span>
                             </span>
                         ) : (
                             <span className="min-w-0 break-all">Webhook {webhook.id}</span>
