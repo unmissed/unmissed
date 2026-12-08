@@ -172,7 +172,7 @@ async fn a_webhook_held_by_a_killed_worker_is_sent_after_its_lease(app: Applicat
 
 #[laravel::test]
 async fn a_worker_whose_lease_was_taken_leaves_the_delivery_to_the_new_one(app: Application) -> laravel::Result<()> {
-    let http = client::fake().with("app.test/*", client::sequence().push(500).push(200));
+    let http = client::fake().with("app.test/*", 200);
     let source = Source::factory()
         .forwarding_to("https://app.test/webhooks")
         .create()
@@ -183,8 +183,9 @@ async fn a_worker_whose_lease_was_taken_leaves_the_delivery_to_the_new_one(app: 
     app.travel(61.seconds());
     let current = deliveries::claim(10).await?.remove(0);
 
-    // The slow worker's send comes back after the other worker took the delivery over.
+    // The slow worker gets to it while the other worker has it out.
     deliveries::deliver(slow).await?;
+    http.assert_nothing_sent();
     let delivery = delivery_for(&webhook).await?;
     assert_eq!(delivery.status, DeliveryStatus::Pending);
     assert_eq!(delivery.attempts_count, 0);
@@ -197,14 +198,14 @@ async fn a_worker_whose_lease_was_taken_leaves_the_delivery_to_the_new_one(app: 
     assert_eq!(delivery.status, DeliveryStatus::Delivered);
     assert_eq!(delivery.attempts_count, 1);
     app.assert_database_count("delivery_attempts", 1).await;
-    http.assert_sent_count(2);
+    http.assert_sent_count(1);
 
     Ok(())
 }
 
 #[laravel::test]
 async fn a_worker_whose_lease_was_taken_cant_undo_a_finished_send(app: Application) -> laravel::Result<()> {
-    let http = client::fake().with("app.test/*", client::sequence().push(200).push(500));
+    let http = client::fake().with("app.test/*", 200);
     let source = Source::factory()
         .forwarding_to("https://app.test/webhooks")
         .create()
@@ -221,6 +222,53 @@ async fn a_worker_whose_lease_was_taken_cant_undo_a_finished_send(app: Applicati
     assert_eq!(delivery.status, DeliveryStatus::Delivered);
     assert_eq!(delivery.attempts_count, 1);
     assert_eq!(delivery.last_status_code, Some(200));
+    app.assert_database_count("delivery_attempts", 1).await;
+    http.assert_sent_count(1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_send_that_fails_to_record_leaves_no_attempt_behind(app: Application) -> laravel::Result<()> {
+    let http = client::fake().with("write-fails.test/*", 200);
+    let source = Source::factory()
+        .forwarding_to("https://write-fails.test/webhooks")
+        .create()
+        .await?;
+    let webhook = receive(&source).await?;
+    // Fails the delivery's update after its attempt is written, for this destination only.
+    laravel::db::query!(
+        "CREATE OR REPLACE FUNCTION fail_delivery_update() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             IF EXISTS (SELECT 1 FROM destinations WHERE id = NEW.destination_id AND url LIKE 'https://write-fails.test/%') THEN
+                 RAISE EXCEPTION 'the delivery failed to update';
+             END IF;
+             RETURN NEW;
+         END $$;
+         CREATE OR REPLACE TRIGGER fail_delivery_update BEFORE UPDATE ON deliveries FOR EACH ROW
+             WHEN (NEW.attempts_count <> OLD.attempts_count) EXECUTE FUNCTION fail_delivery_update();"
+    )
+    .unprepared()
+    .await?;
+
+    let claimed = deliveries::claim(10).await?.remove(0);
+    assert!(deliveries::deliver(claimed).await.is_err());
+    app.assert_database_count("delivery_attempts", 0).await;
+
+    laravel::db::query!("DROP TRIGGER fail_delivery_update ON deliveries; DROP FUNCTION fail_delivery_update();")
+        .unprepared()
+        .await?;
+    app.travel(61.seconds());
+    assert_eq!(deliveries::work(10, 1).await?, 1);
+
+    let delivery = delivery_for(&webhook).await?;
+    assert_eq!(delivery.status, DeliveryStatus::Delivered);
+    assert_eq!(delivery.attempts_count, 1);
+    app.assert_database_has(
+        "delivery_attempts",
+        json!({ "delivery_id": delivery.id.uuid(), "number": 1 }),
+    )
+    .await;
     app.assert_database_count("delivery_attempts", 1).await;
     http.assert_sent_count(2);
 

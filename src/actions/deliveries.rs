@@ -160,6 +160,10 @@ pub async fn claim(limit: i64) -> laravel::Result<Vec<Delivery>> {
 /// Sends a delivery as it was claimed. Its `locked_until` is this worker's lease, and the result is
 /// recorded only while the lease is still this worker's.
 pub async fn deliver(mut delivery: Delivery) -> laravel::Result<()> {
+    // A disconnect may have deleted it since the claim, or another worker taken it over.
+    if still_held(&delivery).await?.is_none() {
+        return Ok(());
+    }
     let Some(webhook) = Webhook::find(delivery.webhook_id).await? else {
         return Ok(());
     };
