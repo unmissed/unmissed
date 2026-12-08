@@ -160,7 +160,7 @@ pub(crate) async fn connected_destinations(me: &Actor, source: &Source) -> larav
             filter_values: filter_values_for(me, &connection, source),
             filter_on: connection.filter_on,
             filter_field: connection.filter_field,
-            destination,
+            destination: crate::actions::destinations::shown(me, destination),
         })
         .collect())
 }

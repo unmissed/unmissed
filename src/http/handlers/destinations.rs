@@ -67,7 +67,8 @@ pub async fn index(me: Actor) -> laravel::Result<Page> {
     Ok(inertia::render("Destinations/Index", props! { destinations => health }))
 }
 
-pub async fn show(destination: Destination, Query(page): Query<DeliveryPage>) -> laravel::Result<Page> {
+pub async fn show(me: Actor, destination: Destination, Query(page): Query<DeliveryPage>) -> laravel::Result<Page> {
+    let destination = destinations::shown(&me, destination);
     let before = page.before.as_deref().and_then(|id| id.parse::<DeliveryId>().ok());
     let limit = DELIVERIES_PER_PAGE + 1;
     let mut deliveries = db::query!(

@@ -18,7 +18,7 @@ const BACKOFF_SECONDS: [i64; 10] = [10, 30, 60, 300, 900, 1800, 3600, 7200, 1440
 const RETRY_WINDOW_HOURS: i64 = 72;
 const LEASE_SECONDS: i64 = 60;
 const CLAIM_LOCK: i64 = 0x756e6d6973736564;
-const MAX_STORED_RESPONSE: usize = 2000;
+pub const MAX_STORED_RESPONSE: usize = 2000;
 /// How long the start of an app's answer may take to arrive, once its status has.
 const PREVIEW_WAIT: Duration = Duration::from_secs(10);
 /// Rows per insert, well under Postgres's limit on bound values.

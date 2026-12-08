@@ -18,6 +18,7 @@ mod auth;
 mod dashboard;
 mod dedupe;
 mod deliveries;
+mod destination_urls;
 mod event_types;
 mod filters;
 mod import;

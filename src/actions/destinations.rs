@@ -10,9 +10,9 @@ use serde_json::json;
 use crate::actions::actor::{self, Actor};
 use crate::actions::audit::{self, Entry};
 use crate::actions::connections::{Filter, refilter};
-use crate::actions::deliveries;
+use crate::actions::{agent_safe, deliveries, links};
 use crate::models::{
-    AuditAction, Connection, Destination, DestinationId, FilterOn, RatePer, Source, SourceId, TeamPolicy,
+    AuditAction, Connection, Destination, DestinationId, FilterOn, RatePer, Role, Source, SourceId, TeamPolicy,
 };
 
 #[laravel::input(fills = Destination)]
@@ -131,6 +131,43 @@ pub enum Deletion {
     InUse,
 }
 
+/// A destination's URL as `actor` may see it. Anyone with a Slack or Discord webhook's full URL
+/// can post to that channel, so viewers see only where one goes, like `https://hooks.slack.com/…`,
+/// as they get no receiving URL.
+pub fn url(actor: &Actor, url: &str) -> String {
+    if actor.role() == Role::Viewer {
+        links::masked(url)
+    } else {
+        url.to_owned()
+    }
+}
+
+/// A destination as `actor` may see it, with its URL from [`url`].
+pub fn shown(actor: &Actor, mut destination: Destination) -> Destination {
+    destination.url = url(actor, &destination.url);
+    destination
+}
+
+/// An error from sending to a destination as `actor` may see it, since one like "error sending
+/// request for url (https://...)" repeats the destination's whole URL.
+pub fn error(actor: &Actor, text: &str) -> String {
+    if actor.role() == Role::Viewer {
+        agent_safe::error(text)
+    } else {
+        text.to_owned()
+    }
+}
+
+/// What a destination at `url` answered, as `actor` may see it, since an app's error page can echo
+/// the URL it was sent to.
+pub fn response(actor: &Actor, text: &str, url: &str) -> String {
+    if actor.role() == Role::Viewer {
+        agent_safe::response(text, url)
+    } else {
+        text.to_owned()
+    }
+}
+
 /// Every destination, by URL.
 pub async fn list(actor: &Actor) -> laravel::Result<Vec<Details>> {
     actor.authorize(TeamPolicy::view, ()).await?;
@@ -140,16 +177,16 @@ pub async fn list(actor: &Actor) -> laravel::Result<Vec<Details>> {
         .order_by(Destination::id)
         .get()
         .await?;
-    details(destinations).await
+    details(actor, destinations).await
 }
 
 pub async fn show(actor: &Actor, destination: Destination) -> laravel::Result<Details> {
     actor.authorize(TeamPolicy::view, ()).await?;
 
-    Ok(details(vec![destination]).await?.remove(0))
+    Ok(details(actor, vec![destination]).await?.remove(0))
 }
 
-async fn details(destinations: Vec<Destination>) -> laravel::Result<Vec<Details>> {
+async fn details(actor: &Actor, destinations: Vec<Destination>) -> laravel::Result<Vec<Details>> {
     let ids: Vec<DestinationId> = destinations.iter().map(|destination| destination.id).collect();
     let connections = Connection::query()
         .filter(Connection::destination_id.is_in(&ids))
@@ -174,7 +211,7 @@ async fn details(destinations: Vec<Destination>) -> laravel::Result<Vec<Details>
                     Some((connection.clone(), source.clone()))
                 })
                 .collect(),
-            destination,
+            destination: shown(actor, destination),
         })
         .collect())
 }

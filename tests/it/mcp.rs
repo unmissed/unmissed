@@ -444,8 +444,11 @@ async fn every_role_can_look(app: Application) -> laravel::Result<()> {
             "{headers}"
         );
         assert_eq!(shown["deliveries"][0]["url"], "https://app.test/…");
+        assert_eq!(shown["destinations"][0]["url"], "https://app.test/…");
+        assert!(!shown.to_string().contains("key=abc"), "{role:?}: {shown}");
 
         let failures = structured(&app, &token, "summarize_failures", json!({})).await;
+        assert!(!failures.to_string().contains("key=abc"), "{role:?}: {failures}");
         assert_eq!(failures["failures"][0]["destination_id"], destination.id.to_string());
         assert_eq!(failures["failures"][0]["url"], "https://app.test/…");
 
@@ -470,8 +473,15 @@ async fn every_role_can_look(app: Application) -> laravel::Result<()> {
             "{role:?}"
         );
 
+        assert!(!sources.to_string().contains("key=abc"), "{role:?}: {sources}");
+        assert!(!shown.to_string().contains("key=abc"), "{role:?}: {shown}");
+
         let destinations = structured(&app, &token, "list_destinations", json!({})).await;
         assert_eq!(destinations["destinations"][0]["url"], "https://app.test/…");
+        assert!(
+            !destinations.to_string().contains("key=abc"),
+            "{role:?}: {destinations}"
+        );
         assert_eq!(
             destinations["destinations"][0]["sources"][0]["id"],
             source.id.to_string()

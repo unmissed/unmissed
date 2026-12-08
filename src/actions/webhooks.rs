@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::actions::actor::Actor;
-use crate::actions::{agent_safe, dedupe, deliveries, filters, metrics, signatures};
+use crate::actions::{agent_safe, dedupe, deliveries, destinations, filters, metrics, signatures};
 use crate::models::{
     Connection, Delivery, DeliveryAttempt, DeliveryStatus, Destination, DestinationId, Role, Source, TeamPolicy,
     Webhook, WebhookId,
@@ -259,19 +259,30 @@ pub async fn show(actor: &Actor, webhook: Webhook) -> laravel::Result<Details> {
 
     let deliveries = deliveries
         .into_iter()
-        .map(|delivery| {
-            let (mine, rest) = attempts
+        .map(|mut delivery| {
+            let (mine, rest): (Vec<DeliveryAttempt>, _) = attempts
                 .drain(..)
                 .partition(|attempt| attempt.delivery_id == delivery.id);
             attempts = rest;
+            delivery.last_error = delivery.last_error.map(|text| destinations::error(actor, &text));
 
             DeliveryWithAttempts {
                 url: addresses
                     .iter()
                     .find(|destination| destination.id == delivery.destination_id)
-                    .map(|destination| destination.url.clone()),
+                    .map(|destination| destinations::url(actor, &destination.url)),
                 delivery,
-                attempts: mine,
+                attempts: mine
+                    .into_iter()
+                    .map(|mut attempt| {
+                        attempt.response_body = attempt
+                            .response_body
+                            .map(|text| destinations::response(actor, &text, &attempt.url));
+                        attempt.url = destinations::url(actor, &attempt.url);
+                        attempt.error = attempt.error.map(|text| destinations::error(actor, &text));
+                        attempt
+                    })
+                    .collect(),
             }
         })
         .collect();
@@ -282,7 +293,7 @@ pub async fn show(actor: &Actor, webhook: Webhook) -> laravel::Result<Details> {
         .into_iter()
         .map(|(connection, destination)| DestinationForWebhook {
             matches: filters::matches(&connection, &event),
-            destination,
+            destination: destinations::shown(actor, destination),
         })
         .collect();
 

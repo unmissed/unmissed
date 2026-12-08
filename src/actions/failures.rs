@@ -7,6 +7,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::actions::actor::Actor;
+use crate::actions::agent_safe;
 use crate::actions::search::{Filters, Moment};
 use crate::models::{DestinationId, Source, SourceId, TeamPolicy, WebhookId};
 
@@ -31,6 +32,9 @@ pub struct FailureGroup {
     /// What the app answered for that one, as Unmissed keeps it: the first 2,000 characters.
     pub sample_response: Option<String>,
     pub last_failed_at: Timestamp,
+    /// Where that one was sent, to cut out of its response.
+    #[serde(skip)]
+    pub sample_url: Option<String>,
 }
 
 /// Deliveries whose latest try failed, for webhooks received in the window: since `since`, or
@@ -83,12 +87,13 @@ pub async fn summary(actor: &Actor, filters: &Filters) -> laravel::Result<Vec<Fa
              LIMIT {MAX_GROUPS}
          )
          SELECT g.destination_id, dst.url, g.status_code, g.error, g.count, g.retrying, g.gave_up,
-                sample.webhook_id AS sample_webhook_id, attempt.response_body AS sample_response, g.last_failed_at
+                sample.webhook_id AS sample_webhook_id, attempt.response_body AS sample_response, g.last_failed_at,
+                attempt.url AS sample_url
          FROM groups g
          JOIN destinations dst ON dst.id = g.destination_id
          JOIN deliveries sample ON sample.id = g.sample_delivery_id
          LEFT JOIN LATERAL (
-             SELECT response_body FROM delivery_attempts
+             SELECT response_body, url FROM delivery_attempts
              WHERE delivery_id = g.sample_delivery_id
              ORDER BY id DESC
              LIMIT 1
@@ -98,5 +103,14 @@ pub async fn summary(actor: &Actor, filters: &Filters) -> laravel::Result<Vec<Fa
     .select_as::<FailureGroup>()
     .await?;
 
-    Ok(groups)
+    // Only API clients and agents see a summary, and they get only a destination's host.
+    Ok(groups
+        .into_iter()
+        .map(|mut group| {
+            if let (Some(text), Some(url)) = (&group.sample_response, &group.sample_url) {
+                group.sample_response = Some(agent_safe::response(text, url));
+            }
+            group
+        })
+        .collect())
 }

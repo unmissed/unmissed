@@ -138,7 +138,18 @@ function Editor({
     );
 }
 
-function Row({ source, destination, admin }: { source: Source; destination: ConnectedDestination; admin: boolean }) {
+/** `repeated` when another destination shows the same address, as two on one host do for a viewer. */
+function Row({
+    source,
+    destination,
+    admin,
+    repeated,
+}: {
+    source: Source;
+    destination: ConnectedDestination;
+    admin: boolean;
+    repeated: boolean;
+}) {
     const [editing, setEditing] = useState(false);
     const editButton = useRef<HTMLButtonElement>(null);
     const close = () => {
@@ -157,6 +168,7 @@ function Row({ source, destination, admin }: { source: Source; destination: Conn
                         title={destination.url}
                     >
                         {destination.url}
+                        {repeated && <span className="ml-2 font-normal text-fg-subtle">{destination.id}</span>}
                     </Link>
                     <ul className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-fg-subtle">
                         <li>{filterSummary(destination)}</li>
@@ -243,6 +255,9 @@ export default function Index({ source, receiving_url, destinations, others, bac
                                     source={source}
                                     destination={destination}
                                     admin={admin}
+                                    repeated={destinations.some(
+                                        (other) => other.id !== destination.id && other.url === destination.url,
+                                    )}
                                 />
                             ))}
                         </ul>
