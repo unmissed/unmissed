@@ -192,17 +192,8 @@ pub async fn create(actor: &Actor, input: DestinationInput, to: Option<&Source>)
     db::transaction(async |_| {
         if let Some(source) = to {
             // Locked so a double submit waits here and then finds the first one's copy.
-            db::query!("SELECT id FROM sources WHERE id = {source.id} FOR NO KEY UPDATE")
-                .statement()
-                .await?;
-            let sends_there = db::query!(
-                "SELECT d.id FROM destinations d JOIN connections c ON c.destination_id = d.id
-                 WHERE c.source_id = {source.id} AND d.url = {input.url}"
-            )
-            .scalar::<DestinationId>()
-            .await?
-            .is_some();
-            if sends_there {
+            lock_source(source).await?;
+            if sends_to(source, &input.url).await? {
                 invalid!(url => "This source already sends there.");
             }
         }
@@ -267,6 +258,12 @@ pub async fn update(
         };
         let input = input.over(&destination);
         let moved = input.url != destination.url;
+        if moved && let Some(clash) = sending_elsewhere_to(&destination, &input.url, through).await? {
+            match through {
+                Some(source) if source.id == clash.id => invalid!(url => "This source already sends there."),
+                _ => invalid!(url => format!("{} already sends there.", clash.name)),
+            }
+        }
         let before = destination.clone();
         let filtered_before = connection.clone();
 
@@ -347,6 +344,63 @@ pub(crate) async fn locked(destination: &Destination) -> laravel::Result<Destina
     match Destination::find(destination.id).await? {
         Some(destination) => Ok(destination),
         None => laravel::abort!(404),
+    }
+}
+
+/// Locks the source until the transaction ends, so two changes that could each give it a second
+/// destination at one address take turns, and the second finds the first's.
+pub(crate) async fn lock_source(source: &Source) -> laravel::Result<()> {
+    db::query!("SELECT id FROM sources WHERE id = {source.id} FOR NO KEY UPDATE")
+        .statement()
+        .await?;
+
+    Ok(())
+}
+
+/// Whether the source already sends to this address, through any destination. Sending to one
+/// address twice would deliver every webhook twice.
+pub(crate) async fn sends_to(source: &Source, url: &str) -> laravel::Result<bool> {
+    let destination = db::query!(
+        "SELECT d.id FROM destinations d JOIN connections c ON c.destination_id = d.id
+         WHERE c.source_id = {source.id} AND d.url = {url}"
+    )
+    .scalar::<DestinationId>()
+    .await?;
+
+    Ok(destination.is_some())
+}
+
+/// A source sending to this destination that would send to `url` twice if the destination moved
+/// there, preferring the one it's being saved through. Locks every source sending there.
+async fn sending_elsewhere_to(
+    destination: &Destination,
+    url: &str,
+    through: Option<&Source>,
+) -> laravel::Result<Option<Source>> {
+    db::query!(
+        "SELECT s.id FROM sources s JOIN connections c ON c.source_id = s.id
+         WHERE c.destination_id = {destination.id}
+         ORDER BY s.id
+         FOR NO KEY UPDATE OF s"
+    )
+    .statement()
+    .await?;
+
+    let through = through.map(|source| source.id);
+    let clash = db::query!(
+        "SELECT c.source_id FROM connections c
+         JOIN connections other ON other.source_id = c.source_id AND other.destination_id <> c.destination_id
+         JOIN destinations d ON d.id = other.destination_id
+         WHERE c.destination_id = {destination.id} AND d.url = {url}
+         ORDER BY c.source_id IS NOT DISTINCT FROM {through}::uuid DESC, c.source_id
+         LIMIT 1"
+    )
+    .scalar::<SourceId>()
+    .await?;
+
+    match clash {
+        Some(id) => Source::find(id).await,
+        None => Ok(None),
     }
 }
 

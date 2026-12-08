@@ -1061,6 +1061,26 @@ async fn admins_set_up_sources_and_destinations_and_secrets_stay_hidden(app: App
     .await;
     assert_eq!(refiltered["filter_values"], Value::Null);
 
+    // GitHub already sends to its first address, so neither path gives it that address twice.
+    let first = "https://user:pass@app.test/github?key=abc";
+    let message = refused(
+        &app,
+        &token,
+        "update_destination",
+        json!({ "destination": second, "url": first }),
+    )
+    .await;
+    assert_eq!(message, "url: GitHub already sends there.");
+    let twin = structured(&app, &token, "create_destination", json!({ "url": first })).await;
+    let message = refused(
+        &app,
+        &token,
+        "connect_destination",
+        json!({ "source": source.id, "destination": twin["id"] }),
+    )
+    .await;
+    assert_eq!(message, "destination_id: This source already sends there.");
+
     let moved = structured(
         &app,
         &token,
@@ -1099,7 +1119,7 @@ async fn admins_set_up_sources_and_destinations_and_secrets_stay_hidden(app: App
     assert!(!Connection::query().exists().await?);
 
     let entries = AuditEntry::query().get().await?;
-    assert_eq!(entries.len(), 9);
+    assert_eq!(entries.len(), 10);
     assert!(entries.iter().all(|entry| entry.over_mcp));
     assert!(entries.iter().all(|entry| {
         !serde_json::to_string(entry)

@@ -9,7 +9,7 @@ use serde_json::json;
 
 use crate::actions::actor::{self, Actor};
 use crate::actions::audit::{self, Entry};
-use crate::actions::destinations::{connection, locked};
+use crate::actions::destinations::{self, connection, locked};
 use crate::actions::{agent_safe, filters, webhooks};
 use crate::models::{AuditAction, Connection, Destination, DestinationId, FilterOn, Role, Source, TeamPolicy};
 
@@ -151,12 +151,9 @@ pub async fn connect(actor: &Actor, source: &Source, input: ConnectionInput) -> 
             invalid!(destination_id => "That destination was removed. Choose another.");
         };
 
-        let connected = Connection::query()
-            .filter(Connection::source_id.eq(source.id))
-            .filter(Connection::destination_id.eq(destination_id))
-            .exists()
-            .await?;
-        if connected {
+        // Covers this destination itself, and any other at the same address.
+        destinations::lock_source(source).await?;
+        if destinations::sends_to(source, &destination.url).await? {
             invalid!(destination_id => "This source already sends there.");
         }
 

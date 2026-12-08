@@ -252,8 +252,9 @@ pub async fn list(
 }
 
 /// Which webhooks a search is for: looking at them, or sending them again. A bulk resend leaves out
-/// rejected and duplicate webhooks unless that status is picked on purpose, rejected ones unless an
-/// admin is resending, and, with a destination picked, those whose source no longer sends there.
+/// rejected and duplicate webhooks unless that status is picked on purpose, even once one was sent
+/// on by hand, rejected ones unless an admin is resending, and, with a destination picked, those
+/// whose source no longer sends there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Picking {
     Looking,
@@ -330,8 +331,8 @@ pub async fn matching(
                                    AND lower(header.pair->>0) IS DISTINCT FROM lower(s.signature_header)))))
          ) events
          WHERE ({status}::text IS NULL OR outcome = {status})
-           AND (NOT {replaying} OR {status}::text IS NOT NULL OR outcome NOT IN ('rejected', 'duplicate'))
-           AND (NOT {replaying} OR {admin} OR rejection IS NULL)
+           AND (NOT {replaying} OR rejection IS NULL OR ({admin} AND {status}::text = 'rejected'))
+           AND (NOT {replaying} OR duplicate_of IS NULL OR {status}::text = 'duplicate')
            AND (NOT {replaying} OR {destination_id}::uuid IS NULL
                 OR EXISTS (SELECT 1 FROM connections c WHERE c.source_id = events.source_id AND c.destination_id = {destination_id}))
          ORDER BY id DESC
