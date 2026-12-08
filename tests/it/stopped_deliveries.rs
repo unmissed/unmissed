@@ -72,10 +72,10 @@ async fn a_send_replaced_by_a_newer_resend_says_so(app: Application) -> laravel:
     let _http = client::fake().with("app.test/*", 500);
     let member = User::factory().member().create().await?;
     let (_, webhook, mut delivery) = retrying().await?;
-    // As the migration that kept one unfinished send per destination left older ones.
+    // Word for word as the migration that kept one unfinished send per destination left older ones.
     update!(delivery {
         status: DeliveryStatus::Failed,
-        last_error: Some(StopReason::Replaced.message().to_owned()),
+        last_error: Some("Replaced by a newer resend to this destination.".to_owned()),
     })
     .await?;
 
@@ -90,7 +90,10 @@ async fn a_send_replaced_by_a_newer_resend_says_so(app: Application) -> laravel:
         .token(&token)
         .await
         .assert_ok()
-        .assert_json_path("deliveries.0.last_error", StopReason::Replaced.message());
+        .assert_json_path(
+            "deliveries.0.last_error",
+            "Replaced by a newer resend to this destination.",
+        );
 
     Ok(())
 }

@@ -70,7 +70,8 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
     const canSend = !viewer && (admin || !webhook.rejection);
     const pretty = body && webhook.content_type?.includes('json') ? prettyBody(body, webhook.content_type) : null;
 
-    usePoll(3000, { only: ['deliveries'] });
+    // Destinations too, so a disconnect or reconnect in another tab changes what the cards offer.
+    usePoll(3000, { only: ['deliveries', 'destinations'] });
 
     return (
         <>
@@ -365,7 +366,7 @@ function DeliverySummary({
                   ? 'Connect it again to resend it.'
                   : 'Ask an admin to connect it again to resend it.'
         }`,
-        replaced: 'Replaced by a newer resend to this destination, shown above.',
+        replaced: 'Replaced by a newer resend to this destination.',
     };
 
     const text = {
