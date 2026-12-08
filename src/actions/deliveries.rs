@@ -381,17 +381,22 @@ async fn send(webhook: &Webhook, secret_header: Option<&(String, String)>, url: 
     let secrets = echoed_secrets(secret_header, &forwarded);
     // Enough bytes for the stored characters, and for a secret that starts among them to be hidden whole.
     let limit = MAX_STORED_RESPONSE * 4 + secrets.iter().map(|secret| secret.len()).max().unwrap_or(0);
-    let body = preview(response, limit).await;
+    let (mut body, ended) = preview(response, limit).await;
+    if !ended {
+        drop_cut_secret(&mut body, &secrets);
+    }
+    // Postgres can't store a NUL in text, and the attempt has to be recorded.
+    let text = String::from_utf8_lossy(&body).replace('\0', "\u{FFFD}");
+    let code = status.as_u16();
 
     Outcome {
-        status_code: Some(i32::from(status.as_u16())),
-        error: status.is_redirection().then(|| redirected(status.as_u16())),
-        response_body: Some(
-            hide_echoed(String::from_utf8_lossy(&body).into_owned(), &secrets)
-                .chars()
-                .take(MAX_STORED_RESPONSE)
-                .collect(),
-        ),
+        status_code: Some(i32::from(code)),
+        error: is_redirect(code).then(|| {
+            format!(
+                "It answered {code} and redirected to another address. Update the destination's URL to the final address."
+            )
+        }),
+        response_body: Some(hide_echoed(text, &secrets).chars().take(MAX_STORED_RESPONSE).collect()),
         duration_ms: elapsed_ms(started),
     }
 }
@@ -400,27 +405,53 @@ fn elapsed_ms(started: Instant) -> i32 {
     started.elapsed().as_millis().min(i32::MAX as u128) as i32
 }
 
-fn redirected(code: u16) -> String {
-    format!("It answered {code} and redirected to another address. Update the destination's URL to the final address.")
+/// Statuses that point somewhere else. A `304` or `305` doesn't, so it gets no advice to change the URL.
+pub fn is_redirect(code: u16) -> bool {
+    matches!(code, 301 | 302 | 303 | 307 | 308)
 }
 
 /// The start of the body, so an app answering with a huge or endless one can't fill the worker's
-/// memory or hold it. What arrived before a read fails or runs out of time is kept.
-async fn preview(response: client::StreamedResponse, limit: usize) -> Vec<u8> {
+/// memory or hold it. What arrived before a read fails or runs out of time is kept, and the flag
+/// says whether the body ended there on its own.
+async fn preview(response: client::StreamedResponse, limit: usize) -> (Vec<u8>, bool) {
     let mut body = Vec::new();
+    let mut ended = false;
     let mut chunks = response.chunks();
     let read = async {
-        while let Some(Ok(chunk)) = chunks.next().await {
-            let room = limit - body.len();
-            body.extend_from_slice(&chunk[..chunk.len().min(room)]);
-            if body.len() >= limit {
-                break;
+        loop {
+            match chunks.next().await {
+                Some(Ok(chunk)) => {
+                    let room = limit - body.len();
+                    body.extend_from_slice(&chunk[..chunk.len().min(room)]);
+                    if body.len() >= limit {
+                        return;
+                    }
+                }
+                Some(Err(_)) => return,
+                None => {
+                    ended = true;
+                    return;
+                }
             }
         }
     };
     let _ = tokio::time::timeout(PREVIEW_WAIT, read).await;
 
-    body
+    (body, ended)
+}
+
+/// A body cut short can end partway through an echoed secret, which hiding whole ones would miss.
+fn drop_cut_secret(body: &mut Vec<u8>, secrets: &[&str]) {
+    let cut = secrets
+        .iter()
+        .filter_map(|secret| {
+            (1..=secret.len().min(body.len()))
+                .rev()
+                .find(|&length| body.ends_with(&secret.as_bytes()[..length]))
+        })
+        .max()
+        .unwrap_or(0);
+    body.truncate(body.len() - cut);
 }
 
 /// What an app that echoes its request back would otherwise show the team, and agents: the

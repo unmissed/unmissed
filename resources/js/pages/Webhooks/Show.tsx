@@ -336,7 +336,7 @@ function DeliverySummary({ delivery, canSend }: { delivery: Delivery; canSend: b
         ? "Your app didn't accept it."
         : last.status_code === null
           ? 'No response from this destination.'
-          : last.status_code >= 300 && last.status_code < 400
+          : [301, 302, 303, 307, 308].includes(last.status_code)
             ? `This destination returned HTTP ${last.status_code} and redirected to another address. Update its URL to the final address.`
             : `This destination returned HTTP ${last.status_code}.`;
 

@@ -10,8 +10,13 @@ use laravel::testing::prelude::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-/// Answers `/redirect/{status}` with that redirect to `/elsewhere`, `/endless` with a body that
-/// never ends, and anything else with `200`. Returns its address and every path it was asked for.
+/// What a sender put in its `Authorization` header, which the receiver echoes back.
+const CREDENTIAL: &str = "Bearer sk_live_0123456789abcdefghijkl";
+
+/// Answers `/redirect/{status}` with that status pointing to `/elsewhere`, `/endless` with a body
+/// that never ends, `/echo-cut` with the start of [`CREDENTIAL`] before hanging up, `/echo-endless`
+/// with [`CREDENTIAL`] over and over, `/nul` with a NUL byte, and anything else with `200`.
+/// Returns its address and every path it was asked for.
 async fn receiver() -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
@@ -45,6 +50,21 @@ async fn answer(mut stream: TcpStream, seen: Arc<Mutex<Vec<String>>>, elsewhere:
             .await;
         let chunk = vec![b'a'; 64 * 1024];
         while stream.write_all(&chunk).await.is_ok() {}
+    } else if path == "/echo-cut" {
+        let half = &CREDENTIAL[..CREDENTIAL.len() / 2];
+        let _ = stream
+            .write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\ntoken={half}").as_bytes())
+            .await;
+    } else if path == "/echo-endless" {
+        let _ = stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n")
+            .await;
+        let chunk = CREDENTIAL.repeat(1000);
+        while stream.write_all(chunk.as_bytes()).await.is_ok() {}
+    } else if path == "/nul" {
+        let _ = stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\na\0b")
+            .await;
     } else {
         let _ = stream
             .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
@@ -87,7 +107,10 @@ async fn deliver_to(url: &str) -> laravel::Result<(Delivery, DeliveryAttempt)> {
     let webhook = webhooks::receive(
         &source,
         "POST",
-        vec![("content-type".into(), "application/json".into())],
+        vec![
+            ("content-type".into(), "application/json".into()),
+            ("authorization".into(), CREDENTIAL.into()),
+        ],
         br#"{"type":"invoice.paid"}"#.to_vec(),
     )
     .await?;
@@ -110,7 +133,7 @@ async fn deliver_to(url: &str) -> laravel::Result<(Delivery, DeliveryAttempt)> {
 async fn a_destination_that_redirects_is_not_followed(_app: Application) -> laravel::Result<()> {
     let (address, paths) = receiver().await;
 
-    for status in [301, 302, 307, 308] {
+    for status in [301, 302, 303, 307, 308] {
         let (delivery, attempt) = deliver_to(&format!("{address}/redirect/{status}")).await?;
 
         assert_eq!(delivery.status, DeliveryStatus::Retrying);
@@ -128,6 +151,56 @@ async fn a_destination_that_redirects_is_not_followed(_app: Application) -> lara
     }
 
     assert!(!paths.lock().unwrap().iter().any(|path| path == "/elsewhere"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_not_modified_answer_fails_without_advice_to_change_the_url(_app: Application) -> laravel::Result<()> {
+    let (address, _) = receiver().await;
+
+    let (delivery, attempt) = deliver_to(&format!("{address}/redirect/304")).await?;
+
+    assert_eq!(delivery.status, DeliveryStatus::Retrying);
+    assert_eq!(attempt.status_code, Some(304));
+    assert_eq!(attempt.error, None);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_answer_cut_short_never_shows_part_of_a_credential(_app: Application) -> laravel::Result<()> {
+    let (address, _) = receiver().await;
+
+    let (delivery, attempt) = deliver_to(&format!("{address}/echo-cut")).await?;
+
+    assert_eq!(delivery.status, DeliveryStatus::Delivered);
+    assert_eq!(attempt.status_code, Some(200));
+    assert_eq!(attempt.response_body.as_deref(), Some("token="));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_credential_at_the_read_limit_is_left_out(_app: Application) -> laravel::Result<()> {
+    let (address, _) = receiver().await;
+
+    let (_, attempt) = deliver_to(&format!("{address}/echo-endless")).await?;
+
+    // The read stops 8 bytes into the 218th copy, which is dropped rather than shown in part.
+    assert_eq!(attempt.response_body, Some("hidden".repeat(217)));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_answer_with_a_nul_byte_is_still_recorded(_app: Application) -> laravel::Result<()> {
+    let (address, _) = receiver().await;
+
+    let (delivery, attempt) = deliver_to(&format!("{address}/nul")).await?;
+
+    assert_eq!(delivery.status, DeliveryStatus::Delivered);
+    assert_eq!(attempt.response_body.as_deref(), Some("a\u{FFFD}b"));
 
     Ok(())
 }
