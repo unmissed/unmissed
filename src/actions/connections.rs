@@ -11,7 +11,7 @@ use crate::actions::actor::{self, Actor};
 use crate::actions::audit::{self, Entry};
 use crate::actions::destinations::{connection, locked};
 use crate::actions::{agent_safe, filters, webhooks};
-use crate::models::{AuditAction, Connection, Destination, DestinationId, FilterOn, Source, TeamPolicy};
+use crate::models::{AuditAction, Connection, Destination, DestinationId, FilterOn, Role, Source, TeamPolicy};
 
 #[laravel::input]
 pub struct ConnectionInput {
@@ -237,6 +237,16 @@ pub async fn update(
         Ok(connection)
     })
     .await
+}
+
+/// A filter's values as the app shows them to `actor`. Only admins, who edit filters, see the
+/// values of one on a credential. Everyone else sees them hidden, as the API shows them.
+pub fn filter_values_for(actor: &Actor, connection: &Connection, source: &Source) -> Option<String> {
+    if actor.role() == Role::Admin {
+        connection.filter_values.clone()
+    } else {
+        agent_safe::filter_values(connection, source)
+    }
 }
 
 pub(crate) async fn refilter(connection: &mut Connection, filter: &Filter) -> laravel::Result<()> {

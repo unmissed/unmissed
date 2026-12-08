@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use app::actions::webhooks;
 use app::models::{
-    Alert, AlertKind, ApiToken, Delivery, DeliveryStatus, Destination, Invite, Role, SignatureScheme, Source, User,
-    Webhook,
+    Alert, AlertKind, ApiToken, Connection, Delivery, DeliveryStatus, Destination, FilterOn, Invite, Role,
+    SignatureScheme, Source, User, Webhook,
 };
 use laravel::model::{create, update};
 use laravel::testing::TestResponse;
@@ -603,6 +603,151 @@ async fn viewers_see_sources_webhooks_and_attempts(app: Application) -> laravel:
         .satisfies("receiving_url", |url: String| {
             url.ends_with(&format!("/in/{}", source.token))
         });
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_admins_see_a_filter_on_a_credential(app: Application) -> laravel::Result<()> {
+    let (source, destination) = source().await?;
+    let mut connection = Connection::query()
+        .filter(Connection::source_id.eq(source.id))
+        .first_or_fail()
+        .await?;
+    update!(connection {
+        filter_on: Some(FilterOn::Header),
+        filter_field: Some("X-Api-Key".to_owned()),
+        filter_values: Some("sk_live_123".to_owned()),
+    })
+    .await?;
+    let other = Source::factory().create().await?;
+    let mut plain = other.connect(&destination).await?;
+    update!(plain {
+        filter_on: Some(FilterOn::Body),
+        filter_field: Some("type".to_owned()),
+        filter_values: Some("push".to_owned()),
+    })
+    .await?;
+
+    let admin = User::factory().create().await?;
+    let member = User::factory().member().create().await?;
+    let viewer = User::factory().viewer().create().await?;
+    for (user, shown) in [(&admin, "sk_live_123"), (&member, "hidden"), (&viewer, "hidden")] {
+        for page in [
+            format!("/sources/{}", source.id),
+            format!("/sources/{}/destinations", source.id),
+        ] {
+            let response = app.get(&page).acting_as(user).await;
+            if shown == "hidden" {
+                assert!(!response.text().contains("sk_live_123"), "{page}: {}", response.text());
+            }
+            response
+                .assert_inertia()
+                .equals("destinations.0.filter_field", "X-Api-Key")
+                .equals("destinations.0.filter_values", shown);
+        }
+        app.get(format!("/sources/{}/destinations", other.id))
+            .acting_as(user)
+            .await
+            .assert_inertia()
+            .equals("destinations.0.filter_values", "push");
+    }
+    app.get(format!("/sources/{}/edit", source.id))
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("destinations.0.filter_values", "sk_live_123");
+
+    // An admin saves the values the page showed them, and can change them.
+    for values in ["sk_live_123", "sk_live_456"] {
+        app.put(format!("/sources/{}/destinations/{}", source.id, destination.id))
+            .acting_as(&admin)
+            .form([
+                ("url", "https://app.test/webhooks"),
+                ("filter_on", "header"),
+                ("filter_field", "X-Api-Key"),
+                ("filter_values", values),
+            ])
+            .await
+            .assert_redirect();
+        assert_eq!(
+            Connection::find_or_fail(connection.id).await?.filter_values.as_deref(),
+            Some(values)
+        );
+    }
+
+    // Members and viewers can't change a filter, so they never send the hidden values back.
+    for user in [&member, &viewer] {
+        app.put(format!("/sources/{}/destinations/{}", source.id, destination.id))
+            .acting_as(user)
+            .form([
+                ("url", "https://app.test/webhooks"),
+                ("filter_on", "header"),
+                ("filter_field", "X-Api-Key"),
+                ("filter_values", "hidden"),
+            ])
+            .await
+            .assert_forbidden();
+    }
+    assert_eq!(
+        Connection::find_or_fail(connection.id).await?.filter_values.as_deref(),
+        Some("sk_live_456")
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_filter_on_a_renamed_secret_header_stays_hidden(app: Application) -> laravel::Result<()> {
+    let (mut source, _) = source().await?;
+    update!(source {
+        signature_scheme: Some(SignatureScheme::Supabase),
+        signing_secret: Some(Source::seal("a-long-random-value")?),
+        signature_header: Some("X-Inbound".to_owned()),
+    })
+    .await?;
+    let mut connection = Connection::query()
+        .filter(Connection::source_id.eq(source.id))
+        .first_or_fail()
+        .await?;
+    update!(connection {
+        filter_on: Some(FilterOn::Header),
+        filter_field: Some("X-Inbound".to_owned()),
+        filter_values: Some("a-long-random-value".to_owned()),
+    })
+    .await?;
+    update!(source {
+        signature_header: Some("X-Other".to_owned())
+    })
+    .await?;
+
+    let admin = User::factory().create().await?;
+    let member = User::factory().member().create().await?;
+    let viewer = User::factory().viewer().create().await?;
+    for (user, shown) in [
+        (&admin, "a-long-random-value"),
+        (&member, "hidden"),
+        (&viewer, "hidden"),
+    ] {
+        app.get(format!("/sources/{}/destinations", source.id))
+            .acting_as(user)
+            .await
+            .assert_inertia()
+            .equals("destinations.0.filter_values", shown);
+    }
+
+    let token = ApiToken::new_token();
+    create!(ApiToken {
+        user_id: admin.id,
+        name: "Claude",
+        token_hash: ApiToken::hash(&token),
+    })
+    .await?;
+    app.get(format!("/api/v1/sources/{}", source.id))
+        .token(&token)
+        .await
+        .assert_ok()
+        .assert_json_path("destinations.0.filter_values", "hidden");
 
     Ok(())
 }

@@ -6,8 +6,8 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::Serialize;
 
-use crate::actions::links;
 use crate::actions::webhooks::HIDDEN;
+use crate::actions::{filters, links, signatures};
 use crate::models::{Connection, FilterOn, Source};
 
 /// How much of a body comes back unless the full body is asked for.
@@ -114,7 +114,23 @@ pub fn filters_on_secret(connection: &Connection, source: &Source) -> bool {
             || source
                 .signature_header
                 .as_deref()
-                .is_some_and(|header| header.eq_ignore_ascii_case(field)))
+                .is_some_and(|header| header.eq_ignore_ascii_case(field))
+            || matches_secret(connection, source))
+}
+
+/// Whether a filter matches the secret a source sends in a header, like one left on the header's
+/// old name after it was renamed.
+fn matches_secret(connection: &Connection, source: &Source) -> bool {
+    let (Some(_), Some(values)) = (source.secret_header(), connection.filter_values.as_deref()) else {
+        return false;
+    };
+    let Some(secret) = source.secret().readable().filter(|secret| !secret.is_empty()) else {
+        return false;
+    };
+
+    filters::patterns(values)
+        .into_iter()
+        .any(|pattern| signatures::same_secret(&secret, pattern.trim_start_matches('!')))
 }
 
 /// A connection's filter values as the API shows them: [`HIDDEN`] when they're a credential.

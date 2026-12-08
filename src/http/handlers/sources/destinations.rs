@@ -13,7 +13,7 @@ pub async fn index(me: Actor, source: Source) -> laravel::Result<Page> {
     me.authorize(TeamPolicy::view, ()).await?;
 
     let receiving_url = crate::actions::sources::receiving_url(&me, &source)?;
-    let destinations = sources::connected_destinations(&source).await?;
+    let destinations = sources::connected_destinations(&me, &source).await?;
     // Only admins can connect one, so only they need the choices.
     let others = if me.role() == Role::Admin {
         sources::destination_choices(&source).await?
