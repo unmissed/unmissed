@@ -2,12 +2,9 @@ import { Dialog } from '@base-ui/react/dialog';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import type { Icon } from '@phosphor-icons/react';
 import { BellIcon } from '@phosphor-icons/react/dist/ssr/Bell';
-import { ClockCounterClockwiseIcon } from '@phosphor-icons/react/dist/ssr/ClockCounterClockwise';
 import { ListIcon } from '@phosphor-icons/react/dist/ssr/List';
 import { PaperPlaneTiltIcon } from '@phosphor-icons/react/dist/ssr/PaperPlaneTilt';
-import { TerminalWindowIcon } from '@phosphor-icons/react/dist/ssr/TerminalWindow';
 import { TrayIcon } from '@phosphor-icons/react/dist/ssr/Tray';
-import { UsersThreeIcon } from '@phosphor-icons/react/dist/ssr/UsersThree';
 import { XIcon } from '@phosphor-icons/react/dist/ssr/X';
 import { cn } from 'cn';
 import { type ReactNode, useEffect, useState } from 'react';
@@ -25,57 +22,41 @@ interface NavItem {
     shown?: (role: Role) => boolean;
 }
 
-// The flow first (where webhooks come in, where they go), then the tools around it.
-const flow: NavItem[] = [
+// Where webhooks come in, where they go, and who hears when that breaks. Team, CLI and the
+// audit log are set up once and live in the account menu.
+const items: NavItem[] = [
     { href: '/sources', label: 'Sources', icon: TrayIcon, also: ['/webhooks'] },
     { href: '/destinations', label: 'Destinations', icon: PaperPlaneTiltIcon },
-];
-
-const tools: NavItem[] = [
     { href: '/alerts', label: 'Alerts', icon: BellIcon, shown: (role) => role === 'admin' },
-    { href: '/tokens', label: 'CLI', icon: TerminalWindowIcon },
-    { href: '/team', label: 'Team', icon: UsersThreeIcon },
-    { href: '/audit-log', label: 'Audit log', icon: ClockCounterClockwiseIcon, shown: (role) => role === 'admin' },
 ];
 
 const navLinkClass =
-    'group/nav relative flex min-h-9 items-center gap-3 rounded-control px-3 text-[14px] font-medium text-fg-muted transition-colors duration-150 ease-out hover:bg-sidebar-hover hover:text-fg aria-[current=page]:bg-sidebar-current aria-[current=page]:text-fg aria-[current=page]:ring-1 aria-[current=page]:ring-sidebar-line pointer-coarse:min-h-11';
+    'group/nav flex min-h-10 items-center gap-3 rounded-control px-3 text-[15px] font-medium text-fg transition-colors duration-150 ease-out hover:bg-sidebar-hover aria-[current=page]:bg-sidebar-current pointer-coarse:min-h-11';
 
-function NavList({ items, path, role }: { items: NavItem[]; path: string; role: Role }) {
+function Navigation({ path, role }: { path: string; role: Role }) {
     const current = (item: NavItem) =>
         [item.href, ...(item.also ?? [])].some((root) => path === root || path.startsWith(`${root}/`))
             ? 'page'
             : undefined;
 
     return (
-        <ul className="space-y-0.5">
-            {items
-                .filter((item) => item.shown?.(role) ?? true)
-                .map((item) => (
-                    <li key={item.href}>
-                        <Link href={item.href} aria-current={current(item)} className={navLinkClass}>
-                            <span
-                                aria-hidden
-                                className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-accent opacity-0 transition-opacity duration-150 group-aria-[current=page]/nav:opacity-100"
-                            />
-                            <item.icon
-                                aria-hidden
-                                weight="bold"
-                                className="size-4.5 shrink-0 text-fg-subtle group-hover/nav:text-fg-muted group-aria-[current=page]/nav:text-accent"
-                            />
-                            {item.label}
-                        </Link>
-                    </li>
-                ))}
-        </ul>
-    );
-}
-
-function Navigation({ path, role }: { path: string; role: Role }) {
-    return (
-        <nav aria-label="Main" className="flex flex-col gap-6">
-            <NavList items={flow} path={path} role={role} />
-            <NavList items={tools} path={path} role={role} />
+        <nav aria-label="Main">
+            <ul className="space-y-0.5">
+                {items
+                    .filter((item) => item.shown?.(role) ?? true)
+                    .map((item) => (
+                        <li key={item.href}>
+                            <Link href={item.href} aria-current={current(item)} className={navLinkClass}>
+                                <item.icon
+                                    aria-hidden
+                                    weight="fill"
+                                    className="size-5 shrink-0 text-fg-faint transition-colors duration-150 group-hover/nav:text-fg-subtle group-aria-[current=page]/nav:text-accent"
+                                />
+                                {item.label}
+                            </Link>
+                        </li>
+                    ))}
+            </ul>
         </nav>
     );
 }
@@ -144,30 +125,31 @@ export default function AppLayout({ title, children }: { title?: string; childre
     const role = user?.role ?? 'viewer';
 
     return (
-        <div className="min-h-dvh lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:bg-[linear-gradient(to_right,var(--color-sidebar)_15rem,transparent_15rem)]">
+        <div className="min-h-dvh lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:bg-sidebar">
             <Head title={title ? `${title} · Unmissed` : 'Unmissed'} />
 
             <header className="sticky top-0 z-40 flex h-14 items-center justify-between border-b border-sidebar-line bg-sidebar px-4 lg:hidden">
                 <Home className="h-6 w-auto" />
                 <div className="flex items-center gap-1">
-                    {user && <UserMenu email={user.email} url={url} compact />}
+                    {user && <UserMenu email={user.email} role={role} url={url} compact />}
                     <PhoneMenu path={path} role={role} />
                 </div>
             </header>
 
-            <aside className="sticky top-0 hidden h-dvh flex-col border-r border-sidebar-line bg-sidebar px-3 pt-6 pb-3 lg:flex">
-                <div className="mb-8 pl-3">
+            <aside className="sticky top-0 hidden h-dvh flex-col px-3 pt-6 pb-3 lg:flex">
+                <div className="mb-7 pl-3">
                     <Home className="h-7 w-auto" />
                 </div>
                 <Navigation path={path} role={role} />
                 {user && (
-                    <div className="mt-auto border-t border-sidebar-line pt-3">
-                        <UserMenu email={user.email} url={url} />
+                    <div className="mt-auto">
+                        <UserMenu email={user.email} role={role} url={url} />
                     </div>
                 )}
             </aside>
 
-            <main className="min-w-0 px-4 pt-7 pb-16 sm:px-8 lg:px-12 lg:pt-12">
+            {/* From lg up the page is a sheet resting on the sidebar's colour. */}
+            <main className="min-w-0 px-4 pt-7 pb-16 sm:px-8 lg:my-2 lg:mr-2 lg:min-h-[calc(100dvh-1rem)] lg:rounded-panel lg:bg-canvas lg:px-12 lg:pt-12 lg:ring-1 lg:ring-sidebar-line">
                 <div className="mx-auto max-w-5xl">{children}</div>
             </main>
         </div>

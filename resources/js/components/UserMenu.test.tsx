@@ -3,6 +3,7 @@ import { router } from '@inertiajs/react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import type { Role } from '@/types';
 import UserMenu from './UserMenu';
 
 const visit = vi.spyOn(router, 'visit').mockImplementation(() => {});
@@ -28,8 +29,8 @@ afterEach(async () => {
 
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 
-async function render(url = '/sources', compact = false) {
-    await act(async () => root.render(<UserMenu email="sam@example.com" url={url} compact={compact} />));
+async function render(url = '/sources', compact = false, role: Role = 'admin') {
+    await act(async () => root.render(<UserMenu email="sam@example.com" role={role} url={url} compact={compact} />));
 }
 
 const trigger = () => container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
@@ -37,9 +38,13 @@ const menu = () => document.querySelector('[role="menu"]');
 const items = () => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'));
 const themes = () => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'));
 const checkedTheme = () => themes().find((item) => item.getAttribute('aria-checked') === 'true')?.textContent;
+const emailHidden = () =>
+    Array.from(menu()!.querySelectorAll('*'))
+        .find((element) => element.textContent === 'sam@example.com')!
+        .classList.contains('sr-only');
 
-async function open(url?: string, compact?: boolean) {
-    await render(url, compact);
+async function open(url?: string, compact?: boolean, role?: Role) {
+    await render(url, compact, role);
     await act(async () => trigger().click());
     await settle();
 }
@@ -53,12 +58,12 @@ async function press(key: string) {
 }
 
 describe('UserMenu', () => {
-    it('shows the avatar and email until opened', async () => {
+    it('shows the avatar, email and role until opened', async () => {
         await render();
 
         expect(trigger().getAttribute('aria-label')).toBe('Account menu');
         expect(trigger().getAttribute('aria-expanded')).toBe('false');
-        expect(trigger().textContent).toBe('Ssam@example.com');
+        expect(trigger().textContent).toBe('Ssam@example.comAdmin');
         expect(menu()).toBeNull();
     });
 
@@ -68,19 +73,43 @@ describe('UserMenu', () => {
         expect(trigger().textContent).toBe('S');
     });
 
-    it('opens with the email, Account and Log out', async () => {
+    it('opens with the pages set up once, then Log out', async () => {
         await open();
 
         expect(trigger().getAttribute('aria-expanded')).toBe('true');
-        expect(menu()!.textContent).toContain('sam@example.com');
-        expect(items().map((item) => item.textContent)).toEqual(['Account', 'Log out']);
-        expect(items().map((item) => item.tagName)).toEqual(['A', 'BUTTON']);
-        expect(items().map((item) => item.getAttribute('href'))).toEqual(['/password/edit', null]);
+        expect(items().map((item) => item.textContent)).toEqual(['Team', 'CLI', 'Audit log', 'Account', 'Log out']);
+        expect(items().map((item) => item.getAttribute('href'))).toEqual([
+            '/team',
+            '/tokens',
+            '/audit-log',
+            '/password/edit',
+            null,
+        ]);
+        expect(items().at(-1)!.tagName).toBe('BUTTON');
+    });
+
+    it('leaves the audit log out for anyone but an admin', async () => {
+        await open('/sources', false, 'member');
+
+        expect(items().map((item) => item.textContent)).toEqual(['Team', 'CLI', 'Account', 'Log out']);
+        expect(trigger().textContent).toBe('Ssam@example.comMember');
+    });
+
+    it('names the email only for screen readers beside the sidebar button, which already shows it', async () => {
+        await open();
+
+        expect(emailHidden()).toBe(true);
+    });
+
+    it('shows the email at the top on the phone, where the button shows only the initial', async () => {
+        await open('/sources', true);
+
+        expect(emailHidden()).toBe(false);
     });
 
     it('logs out with DELETE', async () => {
         await open();
-        await act(async () => items()[1].click());
+        await act(async () => items().at(-1)!.click());
 
         expect(visit).toHaveBeenCalledWith('/logout', expect.objectContaining({ method: 'delete' }));
     });
@@ -88,8 +117,7 @@ describe('UserMenu', () => {
     it('marks the page you are on', async () => {
         await open('/password/edit?saved=1');
 
-        expect(items()[0].getAttribute('aria-current')).toBe('page');
-        expect(items()[1].hasAttribute('aria-current')).toBe(false);
+        expect(items().map((item) => item.getAttribute('aria-current'))).toEqual([null, null, null, 'page', null]);
     });
 
     it('closes on Escape and gives focus back to the button', async () => {

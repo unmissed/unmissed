@@ -120,8 +120,11 @@
 .on-ink {
     /* The page. */
     --canvas: light-dark(#f5f1e8, #131a30);
-    /* The sidebar and phone top bar: deeper Paper on the light theme, Ink on the dark one. */
-    --sidebar: light-dark(#ede8dc, #0e1428);
+    /*
+     * The sidebar and phone top bar: deeper Paper on the light theme, Ink on the dark one. From lg up
+     * it frames the page too, so it's dark enough for the page's edge to show against it.
+     */
+    --sidebar: light-dark(#e7e1d3, #0e1428);
     --sidebar-hover: light-dark(rgb(14 20 40 / 0.06), #19213d);
     --sidebar-current: light-dark(#fcfbf7, #19213d);
     --sidebar-line: light-dark(rgb(14 20 40 / 0.1), #2b3456);
@@ -197,6 +200,11 @@
     html {
         scrollbar-gutter: stable;
         background: var(--color-canvas);
+
+        /* The frame around the page sheet, so the scrollbar's gutter and an overscroll match it. */
+        @media (width >= 64rem) {
+            background: var(--color-sidebar);
+        }
     }
 
     body {
