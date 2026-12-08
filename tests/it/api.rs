@@ -56,22 +56,24 @@ fn fake_apps() -> client::HttpFake {
 }
 
 #[laravel::test]
-async fn the_api_moved_to_v1_and_the_cli_paths_still_work(app: Application) -> laravel::Result<()> {
+async fn the_api_is_at_v1_and_the_old_paths_are_gone(app: Application) -> laravel::Result<()> {
     let user = User::factory().member().create().await?;
     let token = token_for(&user).await?;
-    Source::factory().create().await?;
+    let source = Source::factory().create().await?;
 
     app.get("/api/v1/sources")
         .token(&token)
         .await
         .assert_ok()
         .assert_json_count(1);
-    app.get("/api/sources")
-        .token(&token)
-        .await
-        .assert_ok()
-        .assert_json_count(1);
     app.get("/api/v1/webhooks").await.assert_status(401);
+    for path in ["/api/sources".to_owned(), format!("/api/sources/{}/stream", source.id)] {
+        app.get(path)
+            .token(&token)
+            .header("unmissed-ids", "prefixed")
+            .await
+            .assert_not_found();
+    }
 
     Ok(())
 }
@@ -652,10 +654,60 @@ async fn the_api_is_rate_limited_per_person(app: Application) -> laravel::Result
         app.get("/api/v1/sources").token(&token).await.assert_ok();
     }
     app.get("/api/v1/sources").token(&token).await.assert_status(429);
-    app.get("/api/sources").token(&token).await.assert_status(429);
     app.get("/api/v1/sources").token(&other_token).await.assert_ok();
 
     Ok(())
+}
+
+fn custom_limits() -> Application {
+    app::testing::configure()
+        .with_env("API_REQUESTS_PER_MINUTE", "5")
+        .with_env("BULK_RESENDS_PER_MINUTE", "2")
+        .create()
+}
+
+#[laravel::test(app = custom_limits)]
+async fn the_server_can_change_the_api_limits(app: Application) -> laravel::Result<()> {
+    let user = User::factory().member().create().await?;
+    let token = token_for(&user).await?;
+    app.freeze_time();
+
+    for _ in 0..2 {
+        app.post("/api/v1/resends?status=failed&dry_run=true")
+            .token(&token)
+            .await
+            .assert_ok();
+    }
+    app.post("/api/v1/resends?status=failed&dry_run=true")
+        .token(&token)
+        .await
+        .assert_status(429);
+
+    app.get("/api/v1/sources").token(&token).await.assert_ok();
+    app.get("/api/v1/sources").token(&token).await.assert_ok();
+    app.get("/api/v1/sources").token(&token).await.assert_status(429);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_limit_that_isnt_a_whole_number_above_zero_stops_startup() {
+    for variable in ["API_REQUESTS_PER_MINUTE", "BULK_RESENDS_PER_MINUTE"] {
+        for value in ["0", "-5", "ten", "1.5"] {
+            let error = app::testing::configure()
+                .with_env(variable, value)
+                .try_create()
+                .err()
+                .unwrap_or_else(|| panic!("{variable}={value} starts"));
+
+            assert!(
+                error.to_string().contains(&format!(
+                    "`{variable}` is set to `{value}`, which is invalid: set it to a whole number of 1 or more, or leave it out for the default"
+                )),
+                "{error}"
+            );
+        }
+    }
 }
 
 #[laravel::test]
@@ -716,7 +768,7 @@ async fn a_cli_from_before_prefixed_ids_is_told_to_update(app: Application) -> l
     let token = token_for(&user).await?;
     let update = "Update the Unmissed CLI to use this server: run brew upgrade unmissed, or get the latest release at https://github.com/unmissed/cli/releases.";
 
-    for path in ["/api/v1/sources", "/api/sources", "/api/v1/me"] {
+    for path in ["/api/v1/sources", "/api/v1/me"] {
         app.get(path)
             .token(&token)
             .header("user-agent", "unmissed-cli/0.2.0")

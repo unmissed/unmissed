@@ -483,28 +483,6 @@ async fn a_destination_is_deleted_only_once_no_source_sends_there(app: Applicati
 }
 
 #[laravel::test]
-async fn the_cli_list_keeps_its_shape(app: Application) -> laravel::Result<()> {
-    let member = User::factory().member().create().await?;
-    let viewer = User::factory().viewer().create().await?;
-    let source = Source::factory()
-        .forwarding_to("https://app.test/webhooks")
-        .create()
-        .await?;
-
-    app.get("/api/sources")
-        .token(token_for(&member).await?)
-        .await
-        .assert_ok()
-        .assert_exact_json(json!([{ "id": source.id, "name": source.name }]));
-    app.get("/api/sources")
-        .token(token_for(&viewer).await?)
-        .await
-        .assert_forbidden();
-
-    Ok(())
-}
-
-#[laravel::test]
 async fn changes_count_toward_the_api_rate_limit(app: Application) -> laravel::Result<()> {
     let (_, token) = admin_token().await?;
     let source = Source::factory().create().await?;

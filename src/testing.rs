@@ -10,10 +10,12 @@ pub fn configure() -> ApplicationBuilder {
     crate::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_envs([
+            ("API_REQUESTS_PER_MINUTE", ""),
             ("APP_ENV", "testing"),
             ("APP_DEBUG", "true"),
             ("BCRYPT_ROUNDS", "4"),
             ("BROADCAST_CONNECTION", "discard"),
+            ("BULK_RESENDS_PER_MINUTE", ""),
             ("CACHE_STORE", "memory"),
             ("DB_SCHEMA", ""),
             ("FEATURE_STORE", "memory"),

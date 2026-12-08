@@ -2,7 +2,7 @@
 //! destinations that didn't get it, so an app that already has it doesn't get it twice.
 
 use laravel::db;
-use laravel::rate_limit::{self, Limit};
+use laravel::rate_limit;
 use laravel::validation::invalid;
 use serde::Serialize;
 use serde_json::json;
@@ -11,6 +11,7 @@ use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
 use crate::actions::search::{self, EventStatus, Filters, Moment, Picking};
 use crate::actions::{deliveries, filters, webhooks};
+use crate::config::rate_limits::RateLimits;
 use crate::models::{
     AuditAction, Connection, Destination, DestinationId, Role, Source, SourceId, TeamPolicy, Webhook, WebhookId,
 };
@@ -173,7 +174,8 @@ pub async fn bulk(
         actor.authorize(TeamPolicy::resend, ()).await?;
     }
     // Each person's, whether through the API or an agent, so a broad filter can't be repeated quickly...
-    rate_limit::attempt(&format!("bulk-resends:{}", actor.id), Limit::per_minute(10)).await??;
+    let limit = laravel::config().section::<RateLimits>().bulk_resends.limit();
+    rate_limit::attempt(&format!("bulk-resends:{}", actor.id), limit).await??;
     // An agent says what it's resending, so a request missing its filter can't resend everything.
     if actor.is_agent() && filters.status.is_none() {
         invalid!(status => "Choose a status, like failed, before resending webhooks.");

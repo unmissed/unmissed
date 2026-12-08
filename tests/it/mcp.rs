@@ -398,6 +398,25 @@ async fn the_mcp_server_shares_each_persons_api_limit(app: Application) -> larav
     Ok(())
 }
 
+fn custom_api_limit() -> Application {
+    app::testing::configure()
+        .with_env("API_REQUESTS_PER_MINUTE", "3")
+        .create()
+}
+
+#[laravel::test(app = custom_api_limit)]
+async fn the_mcp_server_follows_the_servers_api_limit(app: Application) -> laravel::Result<()> {
+    let (_, token) = token_for(Role::Member).await?;
+    app.freeze_time();
+
+    app.get("/api/v1/sources").token(&token).await.assert_ok();
+    request(&app, &token, "tools/list", json!({})).await.assert_ok();
+    request(&app, &token, "tools/list", json!({})).await.assert_ok();
+    request(&app, &token, "tools/list", json!({})).await.assert_status(429);
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn every_role_can_look(app: Application) -> laravel::Result<()> {
     let (source, destination, webhook) = failing().await?;

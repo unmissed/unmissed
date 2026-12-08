@@ -13,7 +13,7 @@ pub fn routes(route: &mut Router) {
     route
         .middleware(bearer_challenge)
         .middleware(Authenticate::via::<AgentTokens>())
-        .middleware(api::throttle())
+        .middleware(api::throttle)
         // Laravel would parse the JSON-RPC body itself, trimming strings and nulling empty ones...
         .middleware(keep_raw_body)
         .middleware(LimitBody::megabytes(1))

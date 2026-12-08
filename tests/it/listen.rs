@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use app::actions::webhooks;
 use app::http::handlers::api::sources::stream::{Cursor, Snapshot, StreamedWebhook};
-use app::models::{ApiToken, Source, User, Webhook, WebhookId};
+use app::models::{ApiToken, Source, SourceId, User, Webhook, WebhookId};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use laravel::str::Uuid;
@@ -36,16 +36,16 @@ async fn a_token_lets_the_cli_list_sources_until_it_is_revoked(app: Application)
     Source::factory().create().await?;
     let token = token_for(&app, &user).await?;
 
-    app.get("/api/sources")
+    app.get("/api/v1/sources")
         .header("accept", "application/json")
         .await
         .assert_unauthorized();
-    app.get("/api/sources")
+    app.get("/api/v1/sources")
         .token("unm_wrong")
         .header("accept", "application/json")
         .await
         .assert_unauthorized();
-    app.get("/api/sources")
+    app.get("/api/v1/sources")
         .token(&token)
         .await
         .assert_ok()
@@ -59,7 +59,7 @@ async fn a_token_lets_the_cli_list_sources_until_it_is_revoked(app: Application)
         .acting_as(&user)
         .await
         .assert_redirect_to("/tokens");
-    app.get("/api/sources")
+    app.get("/api/v1/sources")
         .token(&token)
         .header("accept", "application/json")
         .await
@@ -93,11 +93,11 @@ async fn the_stream_needs_a_token_and_a_real_source(app: Application) -> laravel
     let user = User::factory().create().await?;
     let token = token_for(&app, &user).await?;
 
-    app.get("/api/sources/1/stream")
+    app.get("/api/v1/sources/1/stream")
         .header("accept", "application/json")
         .await
         .assert_unauthorized();
-    app.get("/api/sources/999/stream")
+    app.get(format!("/api/v1/sources/{}/stream", SourceId::new()))
         .token(&token)
         .header("accept", "application/json")
         .await
@@ -111,7 +111,7 @@ async fn the_stream_takes_the_released_clis_after_and_newer_clis_cursor(app: App
     let user = User::factory().create().await?;
     let source = Source::factory().create().await?;
     let token = token_for(&app, &user).await?;
-    let stream = format!("/api/sources/{}/stream", source.id);
+    let stream = format!("/api/v1/sources/{}/stream", source.id);
     insert(&source, 1001).await?;
     let (sent, _) = Cursor::starting_at(snapshot("1000:1000:"))
         .next(source.id, snapshot("1002:1002:"))
