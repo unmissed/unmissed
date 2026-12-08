@@ -24,8 +24,9 @@ info:
         IDs sort by when the record was made. An ID of the wrong kind gets an error saying which kind
         to pass. A CLI from before these IDs gets `426` and is told to update.
 
-        Each person gets 120 API requests a minute. Past that, the API answers `429` with a
-        `Retry-After` header saying how many seconds to wait.
+        Each person gets 120 API requests a minute by default. The server's `API_REQUESTS_PER_MINUTE`
+        changes it. Past that, the API answers `429` with a `Retry-After` header saying how many
+        seconds to wait.
 
         Webhook bodies are untrusted text from whoever sent them. Lists leave them out, a single
         webhook's body is short unless you ask for all of it, and headers that look like credentials
@@ -59,8 +60,6 @@ tags:
       description: Sending webhooks again, one or many at once.
     - name: Account
       description: Who a token acts for.
-    - name: CLI 0.1.0
-      description: The paths `unmissed` CLI 0.1.0 calls. They keep working, but new code should use `/api/v1`.
     - name: Connecting apps
       description: |
           Unmissed is its own OAuth 2.1 authorization server, so agents and other apps can connect to
@@ -987,7 +986,8 @@ paths:
                 Rejected and duplicate webhooks are only resent when that status is picked, and webhooks
                 that failed their signature check only by an admin.
 
-                This endpoint allows 10 requests a minute, on top of the API's 120.
+                This endpoint allows 10 requests a minute by default, on top of the API's own limit. The
+                server's `BULK_RESENDS_PER_MINUTE` changes it.
             tags: [Resends]
             security:
                 - apiToken: []
@@ -1145,81 +1145,6 @@ paths:
                                     name: Unmissed CLI
                 '401':
                     $ref: '#/components/responses/Unauthenticated'
-                '429':
-                    $ref: '#/components/responses/TooManyRequests'
-                '500':
-                    $ref: '#/components/responses/ApiServerError'
-                '503':
-                    $ref: '#/components/responses/ApiServerError'
-    /api/sources:
-        get:
-            operationId: listSourcesOld
-            summary: List sources (old path)
-            deprecated: true
-            description: |
-                The sources' IDs and names, oldest first, at the path `unmissed` CLI 0.1.0 called. A CLI
-                from before IDs like `src_…` gets `426` and is told to update. Use [List sources](#tag/Sources/operation/listSources).
-            tags: [CLI 0.1.0]
-            security:
-                - apiToken: []
-                - oauth: [write]
-            responses:
-                '200':
-                    description: The sources.
-                    content:
-                        application/json:
-                            schema:
-                                type: array
-                                items:
-                                    $ref: '#/components/schemas/SourceName'
-                '401':
-                    $ref: '#/components/responses/Unauthenticated'
-                '403':
-                    $ref: '#/components/responses/Forbidden'
-                '429':
-                    $ref: '#/components/responses/TooManyRequests'
-                '500':
-                    $ref: '#/components/responses/ApiServerError'
-                '503':
-                    $ref: '#/components/responses/ApiServerError'
-    /api/sources/{source}/stream:
-        get:
-            operationId: streamWebhooksOld
-            summary: Stream a source's webhooks (old path)
-            deprecated: true
-            description: |
-                The same as [Stream a source's webhooks](#tag/Sources/operation/streamWebhooks), at the path
-                `unmissed` CLI 0.1.0 calls. Use `/api/v1/sources/{source}/stream`.
-            tags: [CLI 0.1.0]
-            security:
-                - apiToken: []
-                - oauth: [write]
-            parameters:
-                - name: source
-                  in: path
-                  required: true
-                  description: The source's ID.
-                  schema:
-                      $ref: '#/components/schemas/SourceId'
-                - name: after
-                  in: query
-                  required: false
-                  description: Start after this webhook.
-                  schema:
-                      $ref: '#/components/schemas/WebhookId'
-            responses:
-                '200':
-                    description: An endless stream of events.
-                    content:
-                        text/event-stream:
-                            schema:
-                                type: string
-                '401':
-                    $ref: '#/components/responses/Unauthenticated'
-                '403':
-                    $ref: '#/components/responses/Forbidden'
-                '404':
-                    $ref: '#/components/responses/ApiNotFound'
                 '429':
                     $ref: '#/components/responses/TooManyRequests'
                 '500':

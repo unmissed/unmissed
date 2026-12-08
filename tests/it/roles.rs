@@ -426,14 +426,14 @@ async fn tokens_act_with_their_owners_current_role(app: Application) -> laravel:
     set_role(&admin, Role::Member).await?;
 
     for token in [&member_token, &admin_token] {
-        app.get("/api/sources")
+        app.get("/api/v1/sources")
             .token(token)
             .await
             .assert_ok()
             .assert_json_count(1);
 
         // A refused stream answers at once; an open one waits for webhooks until the CLI leaves.
-        let stream = app.get(format!("/api/sources/{}/stream", source.id)).token(token);
+        let stream = app.get(format!("/api/v1/sources/{}/stream", source.id)).token(token);
         assert!(
             tokio::time::timeout(Duration::from_millis(500), stream).await.is_err(),
             "the stream stays open"
@@ -816,15 +816,11 @@ async fn viewers_cant_use_the_cli(app: Application) -> laravel::Result<()> {
     })
     .await?;
 
-    app.get("/api/sources")
+    app.get(format!("/api/v1/sources/{}/stream", source.id))
         .token(&token)
         .await
         .assert_forbidden()
         .assert_json_path("message", "Viewers can only look. Ask an admin to make you a member.");
-    app.get(format!("/api/sources/{}/stream", source.id))
-        .token(&token)
-        .await
-        .assert_forbidden();
 
     Ok(())
 }
@@ -854,7 +850,7 @@ async fn admins_invite_viewers_and_change_teammates_to_and_from_viewer(app: Appl
         .await;
     // Their tokens go with the role, so making them a member again doesn't wake an old laptop.
     app.assert_database_count("api_tokens", 0).await;
-    app.get("/api/sources").token(&token).await.assert_status(401);
+    app.get("/api/v1/sources").token(&token).await.assert_status(401);
 
     app.patch(format!("/users/{}", sam.id))
         .acting_as(&admin)
@@ -897,7 +893,7 @@ async fn a_listening_cli_stops_when_its_owner_becomes_a_viewer(app: Application)
 
     let stream = tokio::time::timeout(
         Duration::from_secs(5),
-        app.get(format!("/api/sources/{}/stream", source.id)).token(&token),
+        app.get(format!("/api/v1/sources/{}/stream", source.id)).token(&token),
     );
     let demote = async {
         tokio::time::sleep(Duration::from_millis(300)).await;
