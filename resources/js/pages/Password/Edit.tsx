@@ -45,7 +45,7 @@ export default function Edit({ apps }: { apps: ConnectedApp[] }) {
 
                 <Section
                     title="Password"
-                    description="Changing it signs you out on every other device, so anyone using your old password loses access."
+                    description="Changing it signs you out everywhere else, including CLI tokens and connected apps, so anyone using your old password loses access."
                 >
                     <Card className="max-w-md p-5 sm:p-6">
                         <Form

@@ -1,10 +1,10 @@
 use app::actions::{deliveries, webhooks};
 use app::models::{
-    ApiToken, AuditAction, AuditEntry, AuditVia, Connection, Delivery, Destination, DestinationId, Secret,
-    SignatureScheme, Source, User, Webhook,
+    ApiToken, AuditAction, AuditEntry, AuditVia, Connection, Delivery, Destination, DestinationId, FilterOn, Role,
+    Secret, SignatureScheme, Source, User, Webhook,
 };
 use laravel::http::client;
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
@@ -525,6 +525,166 @@ async fn changes_count_toward_the_api_rate_limit(app: Application) -> laravel::R
         .assert_header_present("retry-after");
     app.assert_database_count("destinations", 0).await;
     assert_eq!(Connection::query().count().await?, 0);
+
+    Ok(())
+}
+
+/// A destination that one source sends to filtered on its auth header, and another on its body.
+async fn credential_filter() -> laravel::Result<(Source, Destination)> {
+    let stripe = Source::factory().create().await?;
+    let destination = stripe.add_destination("https://app.test/hooks").await?;
+    let mut connection = Connection::query()
+        .filter(Connection::source_id.eq(stripe.id))
+        .first_or_fail()
+        .await?;
+    update!(connection {
+        filter_on: Some(FilterOn::Header),
+        filter_field: Some("Authorization".to_owned()),
+        filter_values: Some("Bearer sk_live_123".to_owned()),
+    })
+    .await?;
+    let github = Source::factory().create().await?;
+    let mut other = github.connect(&destination).await?;
+    update!(other {
+        filter_on: Some(FilterOn::Body),
+        filter_field: Some("type".to_owned()),
+        filter_values: Some("push".to_owned()),
+    })
+    .await?;
+
+    Ok((stripe, destination))
+}
+
+#[laravel::test]
+async fn a_filter_on_a_credential_comes_back_hidden_for_every_role(app: Application) -> laravel::Result<()> {
+    let (stripe, destination) = credential_filter().await?;
+
+    for role in [Role::Admin, Role::Member, Role::Viewer] {
+        let user = create!(User::factory() { role: role }).await?;
+        let token = token_for(&user).await?;
+
+        let responses = [
+            app.get(format!("/api/v1/sources/{}", stripe.id)).token(&token).await,
+            app.get("/api/v1/sources").token(&token).await,
+            app.get(format!("/api/v1/destinations/{}", destination.id))
+                .token(&token)
+                .await,
+            app.get("/api/v1/destinations").token(&token).await,
+        ];
+        for response in &responses {
+            response.assert_ok();
+            assert!(
+                !response.text().contains("sk_live_123"),
+                "{role:?}: {}",
+                response.text()
+            );
+        }
+        responses[0].assert_json_path("destinations.0.filter_values", "hidden");
+        responses[2]
+            .assert_json_fragment(
+                json!({ "id": stripe.id, "filter_field": "Authorization", "filter_values": "hidden" }),
+            )
+            .assert_json_fragment(json!({ "filter_field": "type", "filter_values": "push" }));
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn sending_a_hidden_filter_back_keeps_it(app: Application) -> laravel::Result<()> {
+    let (_admin, token) = admin_token().await?;
+    let (stripe, destination) = credential_filter().await?;
+    let path = format!("/api/v1/sources/{}/destinations/{}", stripe.id, destination.id);
+    let saved = async || {
+        Connection::query()
+            .filter(Connection::source_id.eq(stripe.id))
+            .first_or_fail()
+            .await
+            .map(|connection| connection.filter_values)
+    };
+
+    app.patch(&path)
+        .token(&token)
+        .json(json!({ "filter_on": "header", "filter_field": "Authorization", "filter_values": "hidden" }))
+        .await
+        .assert_ok()
+        .assert_json_path("filter_values", "hidden");
+    assert_eq!(saved().await?.as_deref(), Some("Bearer sk_live_123"));
+
+    let response = app
+        .patch(&path)
+        .token(&token)
+        .json(json!({ "filter_values": "Bearer sk_live_456" }))
+        .await;
+    response.assert_ok().assert_json_path("filter_values", "hidden");
+    assert!(!response.text().contains("sk_live_456"));
+    assert_eq!(saved().await?.as_deref(), Some("Bearer sk_live_456"));
+
+    let other = Source::factory().create().await?;
+    app.post(format!("/api/v1/sources/{}/destinations", other.id))
+        .token(&token)
+        .json(json!({
+            "destination_id": destination.id,
+            "filter_on": "header",
+            "filter_field": "X-Api-Key",
+            "filter_values": "key_123",
+        }))
+        .await
+        .assert_created()
+        .assert_json_path("filter_values", "hidden");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_hidden_filter_cant_move_to_another_field(app: Application) -> laravel::Result<()> {
+    let (_admin, token) = admin_token().await?;
+    let (stripe, destination) = credential_filter().await?;
+    let path = format!("/api/v1/sources/{}/destinations/{}", stripe.id, destination.id);
+    let saved = async || {
+        Connection::query()
+            .filter(Connection::source_id.eq(stripe.id))
+            .first_or_fail()
+            .await
+    };
+
+    for moved in [
+        json!({ "filter_on": "body", "filter_field": "type" }),
+        json!({ "filter_field": "X-Shop", "filter_values": "hidden" }),
+        json!({ "filter_on": null }),
+    ] {
+        let response = app.patch(&path).token(&token).json(moved.clone()).await;
+        response.assert_status(422).assert_json_path(
+            "errors.filter_values.0",
+            "Enter new values to match. The saved ones are hidden and can't move to another field.",
+        );
+        assert!(!response.text().contains("sk_live_123"), "{moved}");
+    }
+    assert_eq!(saved().await?.filter_field.as_deref(), Some("Authorization"));
+    assert!(
+        AuditEntry::query()
+            .get()
+            .await?
+            .iter()
+            .all(|entry| !entry.sentence().contains("sk_live_123"))
+    );
+
+    app.patch(&path)
+        .token(&token)
+        .json(json!({ "filter_field": "authorization" }))
+        .await
+        .assert_ok()
+        .assert_json_path("filter_values", "hidden");
+    let renamed = saved().await?;
+    assert_eq!(renamed.filter_field.as_deref(), Some("authorization"));
+    assert_eq!(renamed.filter_values.as_deref(), Some("Bearer sk_live_123"));
+
+    app.patch(&path)
+        .token(&token)
+        .json(json!({ "filter_on": "body", "filter_field": "type", "filter_values": "invoice.*" }))
+        .await
+        .assert_ok()
+        .assert_json_path("filter_values", "invoice.*");
 
     Ok(())
 }

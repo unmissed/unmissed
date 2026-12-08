@@ -8,8 +8,8 @@ use laravel::str::Uuid;
 use serde_json::{Value, json};
 
 use crate::actions::actor::Actor;
-use crate::actions::links;
 use crate::actions::retention::Pruned;
+use crate::actions::{agent_safe, links};
 use crate::models::{
     AuditAction, AuditEntry, AuditVia, Change, Connection, DedupeBy, Destination, FilterOn, Id, RatePer, Role, Secret,
     SignatureScheme, Source,
@@ -324,19 +324,6 @@ fn rate(destination: &Destination) -> String {
     }
 }
 
-/// Words in a header's name that say its value is a credential, so a filter on it keeps the value
-/// out of the log. Broad on purpose: a hidden value costs little, a logged secret a lot.
-const SECRET_WORDS: [&str; 8] = [
-    "auth",
-    "cookie",
-    "key",
-    "password",
-    "secret",
-    "session",
-    "signature",
-    "token",
-];
-
 fn filter(connection: &Connection, source: &Source) -> String {
     let Some(values) = &connection.filter_values else {
         return "every webhook".to_owned();
@@ -345,12 +332,11 @@ fn filter(connection: &Connection, source: &Source) -> String {
 
     match connection.filter_on {
         Some(FilterOn::Header) => {
-            let name = field.to_lowercase();
-            let secret = SECRET_WORDS.iter().any(|word| name.contains(word))
-                || source
-                    .secret_header()
-                    .is_some_and(|header| header.eq_ignore_ascii_case(field));
-            let values = if secret { "a hidden value" } else { values };
+            let values = if agent_safe::filters_on_secret(connection, source) {
+                "a hidden value"
+            } else {
+                values
+            };
             format!("the {field} header matching {values}")
         }
         _ => format!("the body's {field} matching {values}"),

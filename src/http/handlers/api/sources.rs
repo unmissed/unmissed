@@ -40,17 +40,18 @@ pub struct ConnectedDestination {
     pub url: String,
     pub filter_on: Option<FilterOn>,
     pub filter_field: Option<String>,
+    /// `hidden` when the filter is on a header that holds a credential.
     pub filter_values: Option<String>,
 }
 
 impl ConnectedDestination {
-    pub fn new(connection: &Connection, destination: &Destination) -> Self {
+    pub fn new(connection: &Connection, destination: &Destination, source: &Source) -> Self {
         Self {
             id: destination.id,
             url: agent_safe::url(&destination.url),
             filter_on: connection.filter_on,
             filter_field: connection.filter_field.clone(),
-            filter_values: connection.filter_values.clone(),
+            filter_values: agent_safe::filter_values(connection, source),
         }
     }
 }
@@ -72,7 +73,7 @@ impl From<Details> for SourceView {
             signatures_unchecked: source.signatures_unchecked(),
             destinations: destinations
                 .iter()
-                .map(|(connection, destination)| ConnectedDestination::new(connection, destination))
+                .map(|(connection, destination)| ConnectedDestination::new(connection, destination, &source))
                 .collect(),
             name: source.name,
             signature_scheme: source.signature_scheme,

@@ -9,7 +9,7 @@ use serde_json::json;
 
 use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
-use crate::actions::{self, links};
+use crate::actions::{self, links, passwords};
 use crate::http::handlers::{password, sources};
 use crate::models::{AuditAction, User};
 
@@ -106,14 +106,18 @@ pub async fn update(
     Valid(form): Valid<NewPassword>,
 ) -> laravel::Result<Redirect> {
     let user = db::transaction(async |_| {
+        // Before the reset locks the user's row, the order role changes take.
+        User::lock_team().await?;
         let user = match passwords.reset(&link.email, &link.token, &form.password).await {
             Err(error) if error.is::<InvalidInput>() => {
                 invalid!(email => "This reset link no longer works. Ask for a new one.")
             }
             user => user?,
         };
+        let actor = Actor::session(user.clone());
+        passwords::sign_out_everywhere(Some(&actor), &user).await?;
         audit::record(
-            Some(&Actor::session(user.clone())),
+            Some(&actor),
             Entry::new(AuditAction::PasswordChanged)
                 .on(user.id, &user.email)
                 .details(json!({ "with": "reset_link" })),
@@ -124,7 +128,10 @@ pub async fn update(
     })
     .await?;
     auth.login(&user).await?;
-    inertia::flash("toast", "Password changed. You're signed in.")?;
+    inertia::flash(
+        "toast",
+        "Password changed. You're signed in here and signed out everywhere else.",
+    )?;
 
     Ok(redirect!(sources::index))
 }

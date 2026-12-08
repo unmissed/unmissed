@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 use super::Resource;
 use crate::actions::actor::{Actor, Via};
 use crate::actions::audit::{self, Entry};
-use crate::models::{AuditAction, OauthCode, OauthGrant, OauthToken, TokenKind, User};
+use crate::models::{AuditAction, OauthCode, OauthGrant, OauthGrantId, OauthToken, TokenKind, User};
 
 pub const ACCESS_MINUTES: i64 = 60;
 
@@ -165,6 +165,9 @@ async fn from_code(params: &TokenParams) -> laravel::Result<Result<Tokens, Token
     }
 
     db::transaction(async |_| {
+        if !lock(&grant).await? {
+            return refused("invalid_grant", "This code doesn't work. Connect again.");
+        }
         let claimed = update!(
             OauthCode::query()
                 .filter(OauthCode::id.eq(code.id))
@@ -174,6 +177,10 @@ async fn from_code(params: &TokenParams) -> laravel::Result<Result<Tokens, Token
         )
         .await?;
         if claimed == 0 {
+            // Pruned while waiting for the grant, so it expired rather than came back.
+            if OauthCode::find(code.id).await?.is_none() {
+                return refused("invalid_grant", "This code expired. Connect again.");
+            }
             revoke_reused(&grant).await?;
             return refused("invalid_grant", "This code was already used. Connect again.");
         }
@@ -216,6 +223,9 @@ async fn refresh(params: &TokenParams) -> laravel::Result<Result<Tokens, TokenEr
     }
 
     db::transaction(async |_| {
+        if !lock(&grant).await? {
+            return refused("invalid_grant", "This app was disconnected. Connect again.");
+        }
         let rotated = update!(
             OauthToken::query()
                 .filter(OauthToken::id.eq(refresh.id))
@@ -225,6 +235,9 @@ async fn refresh(params: &TokenParams) -> laravel::Result<Result<Tokens, TokenEr
         )
         .await?;
         if rotated == 0 {
+            if OauthToken::find(refresh.id).await?.is_none() {
+                return refused("invalid_grant", "This app went unused too long. Connect again.");
+            }
             revoke_reused(&grant).await?;
             return refused(
                 "invalid_grant",
@@ -235,6 +248,16 @@ async fn refresh(params: &TokenParams) -> laravel::Result<Result<Tokens, TokenEr
         tokens(&grant).await.map(Ok)
     })
     .await
+}
+
+/// Locks the grant before its codes and tokens, the order disconnecting it takes, so the two can't
+/// deadlock. False when it was disconnected meanwhile, such as by a password change.
+async fn lock(grant: &OauthGrant) -> laravel::Result<bool> {
+    let locked = db::query!("SELECT id FROM oauth_grants WHERE id = {grant.id} FOR UPDATE")
+        .scalar::<OauthGrantId>()
+        .await?;
+
+    Ok(locked.is_some())
 }
 
 /// A used code or rotated-out refresh token came back, so someone may have copied it.

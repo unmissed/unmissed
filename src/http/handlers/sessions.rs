@@ -7,6 +7,7 @@ use laravel::validation::{ValidRequest, invalid};
 
 use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
+use crate::actions::passwords;
 use crate::http::handlers::{setup, sources};
 use crate::models::{AuditAction, User};
 
@@ -40,7 +41,7 @@ pub async fn store(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Res
 
     rate_limit::check(&key, limit).await??;
 
-    let Some(user) = auth.validate(&login.email, &login.password).await? else {
+    let Some(user) = passwords::verify(&login.email, &login.password).await? else {
         rate_limit::hit(&key, limit).await?;
         invalid!(email => "Wrong email or password.");
     };

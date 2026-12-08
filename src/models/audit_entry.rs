@@ -268,6 +268,10 @@ impl AuditEntry {
             }
             AuditAction::PasswordChanged => format!("{who} changed their password."),
             AuditAction::TokenCreated => format!("{who} created the CLI token {name}."),
+            AuditAction::TokenRevoked if self.detail("reason") == Some("password") => format!(
+                "{who} revoked {}'s CLI token {name}, since the password changed.",
+                self.detail("owner").unwrap_or("someone")
+            ),
             AuditAction::TokenRevoked => match self.detail("owner") {
                 Some(owner) => format!("{who} revoked {owner}'s CLI token {name}, since viewers can't use the CLI."),
                 None => format!("{who} revoked the CLI token {name}."),
@@ -279,6 +283,10 @@ impl AuditEntry {
             ),
             AuditAction::AppDisconnected if self.detail("reason") == Some("reused") => format!(
                 "Unmissed disconnected {}'s app {name}, since one of its old sign-ins was used again, which can mean someone copied it.",
+                self.detail("owner").unwrap_or("someone")
+            ),
+            AuditAction::AppDisconnected if self.detail("reason") == Some("password") => format!(
+                "{who} disconnected {}'s app {name}, since the password changed.",
                 self.detail("owner").unwrap_or("someone")
             ),
             AuditAction::AppDisconnected

@@ -32,6 +32,7 @@ pub struct SendingSource {
     pub name: String,
     pub filter_on: Option<FilterOn>,
     pub filter_field: Option<String>,
+    /// `hidden` when the filter is on a header that holds a credential.
     pub filter_values: Option<String>,
 }
 
@@ -49,11 +50,11 @@ impl From<Details> for DestinationView {
             sources: sources
                 .into_iter()
                 .map(|(connection, source)| SendingSource {
+                    filter_values: agent_safe::filter_values(&connection, &source),
                     id: source.id,
                     name: source.name,
                     filter_on: connection.filter_on,
                     filter_field: connection.filter_field,
-                    filter_values: connection.filter_values,
                 })
                 .collect(),
             created_at: destination.created_at,

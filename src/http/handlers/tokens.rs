@@ -5,6 +5,7 @@ use laravel::prelude::*;
 
 use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
+use crate::actions::passwords;
 use crate::models::{ApiToken, AuditAction, Source, TeamPolicy, User};
 
 #[laravel::input]
@@ -31,10 +32,7 @@ pub async fn store(me: Actor, Valid(form): Valid<TokenForm>) -> laravel::Result<
         // Takes turns with role changes, so a token made while its owner becomes a viewer can't
         // outlive the change that revokes viewers' tokens.
         User::lock_team().await?;
-        User::find_or_fail(me.id)
-            .await?
-            .authorize(TeamPolicy::resend, ())
-            .await?;
+        passwords::current(&me).await?.authorize(TeamPolicy::resend, ()).await?;
 
         let api_token = create!(ApiToken {
             user_id: me.id,
