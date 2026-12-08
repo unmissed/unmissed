@@ -1,7 +1,8 @@
 // Runs benchmark scenarios against a release build of Unmissed on a stack of its own. See README.md.
 
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { type Scenario, scenarios } from './scenarios';
@@ -96,12 +97,8 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     process.on(signal, () => void stop(signal));
 }
 
-if (options.build && !process.env.BENCH_IMAGE) {
-    console.log(`Building ${image} from this checkout...`);
-    await run(['docker', 'build', '-t', image, root], { quiet: true, timeout: 3600 });
-}
-// Pinned to the image as it is now, so another checkout rebuilding the tag mid-run doesn't swap it.
-const imageId = await resolveImage();
+// Pinned to one image ID for the whole run, so another checkout rebuilding the tag can't swap it.
+const imageId = options.build && !process.env.BENCH_IMAGE ? await build() : await resolveImage();
 
 const out = join(
     bench,
@@ -265,7 +262,7 @@ async function runScenario(name: string, scenario: Scenario): Promise<Result> {
         result.burst = await step('burst', 64, options.burst);
         result.drain = await drain(sampler, result.burst.lastArrival, env);
         console.log(
-            `  drain                    ${result.drain.sendsPerSecond.toFixed(0)} sends/s over ${result.drain.seconds.toFixed(0)} s` +
+            `  drain                    ${result.drain.sendsPerSecond.toFixed(0)} sends/s over ${result.drain.seconds.toFixed(1)} s` +
                 `${result.drain.finished ? ', cleared' : ', not cleared'}`,
         );
     } catch (error) {
@@ -426,17 +423,22 @@ function judge(
  */
 async function drain(sampler: Sampler, from: number, env: Record<string, string>): Promise<Drain> {
     const limit = from + 60;
-    // Both times come from the samples, on the database's clock, so how long the runner took to
-    // ask doesn't count.
-    const cleared = () => sampler.backlog.find((sample) => sample.at >= from && sample.at <= limit && sample.due === 0);
+    // Both ends are on the database's clock, so how long the runner took to ask doesn't count. The
+    // clearing sample must see the burst's last webhook, or it may have missed its deliveries.
+    const clearing = () =>
+        sampler.backlog.find(
+            (sample) => sample.at >= from && sample.at <= limit && sample.newest >= from && sample.due === 0,
+        );
     const deadline = Date.now() + 90_000;
-    while (!cleared() && (sampler.backlog.at(-1)?.at ?? 0) < limit && Date.now() < deadline) {
+    while (!clearing() && (sampler.backlog.at(-1)?.at ?? 0) < limit && Date.now() < deadline) {
         await Bun.sleep(500);
     }
-    const until = cleared()?.at ?? limit;
+    const cleared = clearing();
+    const until = cleared?.at ?? limit;
+    const seconds = until - from;
     const sends = await attempts(from, until, env);
 
-    return { sendsPerSecond: sends.total / Math.max(until - from, 1), seconds: until - from, finished: !!cleared() };
+    return { sendsPerSecond: seconds > 0 ? sends.total / seconds : 0, seconds, finished: cleared !== undefined };
 }
 
 /**
@@ -485,7 +487,7 @@ async function psql(sql: string, env: Record<string, string>): Promise<string> {
 
 /** Samples the backlog and Postgres connections, and each container's CPU and memory, about once a second. */
 class Sampler {
-    backlog: { at: number; due: number; waiting: number; connections: number; active: number }[] = [];
+    backlog: { at: number; due: number; waiting: number; connections: number; active: number; newest: number }[] = [];
     stats: { at: number; name: string; cpu: number; memory: number }[] = [];
     private processes: Child[] = [];
     private timer?: ReturnType<typeof setInterval>;
@@ -517,11 +519,14 @@ class Sampler {
             { stdin: 'pipe', stdout: 'pipe', stderr: 'ignore' },
         );
         // Due: waiting to be sent now, including the ones being sent. Waiting: retries not yet due.
-        const query = `SELECT extract(epoch FROM clock_timestamp()),
+        // Timed at the statement's start, when its snapshot is taken, with the newest webhook that
+        // snapshot sees, so a sample is never read as later than what it counted.
+        const query = `SELECT extract(epoch FROM statement_timestamp()),
             count(*) FILTER (WHERE next_attempt_at <= now()),
             count(*) FILTER (WHERE next_attempt_at > now()),
             (SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()),
-            (SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state <> 'idle')
+            (SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state <> 'idle'),
+            (SELECT coalesce(extract(epoch FROM max(created_at)), 0) FROM webhooks)
             FROM deliveries WHERE status IN ('pending', 'retrying');\n`;
         this.timer = setInterval(() => {
             try {
@@ -532,9 +537,9 @@ class Sampler {
             }
         }, 1000);
         void lines(psql.stdout, (line) => {
-            const [at, due, waiting, connections, active] = line.split(',').map(Number);
+            const [at, due, waiting, connections, active, newest] = line.split(',').map(Number);
             if (Number.isFinite(at)) {
-                this.backlog.push({ at, due, waiting, connections, active });
+                this.backlog.push({ at, due, waiting, connections, active, newest });
             }
         });
 
@@ -601,8 +606,8 @@ class Sampler {
 
     stop() {
         this.disconnect();
-        const rows = this.backlog.map((s) => `${s.at},${s.due},${s.waiting},${s.connections},${s.active}`);
-        writeFileSync(this.csv, ['at,due,waiting,connections,active', ...rows].join('\n') + '\n');
+        const rows = this.backlog.map((s) => `${s.at},${s.due},${s.waiting},${s.connections},${s.active},${s.newest}`);
+        writeFileSync(this.csv, ['at,due,waiting,connections,active,newest_webhook', ...rows].join('\n') + '\n');
     }
 }
 
@@ -861,6 +866,8 @@ async function run(
         env: { ...process.env, ...env },
         stdout: capture || quiet ? 'pipe' : 'inherit',
         stderr: 'pipe',
+        // In a process group of its own, Ctrl-C at the terminal can't interrupt the teardown.
+        detached: always,
     });
     // Teardown isn't tracked, so stopping never cancels it.
     if (!always) {
@@ -889,6 +896,17 @@ async function run(
     }
 
     return stdout + stderr;
+}
+
+/** Builds the image from this checkout and returns the ID of that build, not of whatever the tag names now. */
+async function build(): Promise<string> {
+    console.log(`Building ${image} from this checkout...`);
+    const idFile = join(tmpdir(), `${project}.iid`);
+    await run(['docker', 'build', '--iidfile', idFile, '-t', image, root], { quiet: true, timeout: 3600 });
+    const id = readFileSync(idFile, 'utf8').trim();
+    rmSync(idFile, { force: true });
+
+    return id;
 }
 
 async function resolveImage(): Promise<string> {
