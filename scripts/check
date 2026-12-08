@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
 # Runs every check: scripts/check [--all]
 #
-# The checks run at once, the cheap ones alongside Clippy and the Rust tests. When only docs, copy
-# or images changed since origin/main, the Rust build and tests are skipped; --all runs them anyway.
-# CI runs everything. Prints a line per check and the test counts, and keeps the full output in
-# target/check.log.
+# First formats Rust files in place with cargo fmt and lists what changed; with CI set, only checks.
+# Then the checks run at once, the cheap ones alongside Clippy and the Rust tests. When only docs,
+# copy or images changed since origin/main, the Rust build and tests are skipped; --all runs them
+# anyway. CI runs everything. Prints a line per check and the test counts, and keeps the full output
+# in target/check.log.
 
 set -uo pipefail
-cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
 
 all=false
 for arg in "$@"; do
     case $arg in
         --all) all=true ;;
         -h | --help)
-            sed -n '2,7p' "$0" | cut -c3-
+            sed -n '2,8p' "${BASH_SOURCE[0]}" | cut -c3-
             exit 0
             ;;
         *)
@@ -23,6 +23,8 @@ for arg in "$@"; do
             ;;
     esac
 done
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
 
 # The toolchain on PATH may not find the macOS SDK by itself.
 if [[ $(uname) == Darwin && -z ${SDKROOT:-} ]]; then
@@ -65,6 +67,7 @@ only_docs_changed() {
         fi
     done <<<"$tracked
 $untracked"
+    return 0
 }
 
 rust=true
@@ -97,15 +100,45 @@ else
 fi
 
 # Every check started, so one that never reports back counts as failed.
-started=()
+started=(1-fmt)
 start() {
     started+=("$1")
     check "$@" &
 }
 
-start 1-fmt cargo fmt --check
 start 2-frontend bun run check
 start 3-frontend-tests bun run test
+
+# Rust formatting is fixed before Clippy and the tests start, so they build what it wrote, and a
+# formatting slip costs a fraction of a second instead of a second run of every check. In CI it only
+# checks: CI must never rewrite files.
+fix_format=true
+[[ -n ${CI+set} ]] && fix_format=false
+
+# Formats the Rust files cargo fmt finds unformatted, naming each one, but only when every one is in
+# this checkout: a #[path] attribute can reach a file outside it.
+format_rust() {
+    local unformatted file dir root
+    unformatted=$(cargo fmt --check -- --files-with-diff) && return 0
+    # Nothing named means rustfmt couldn't run, and it has said why.
+    [[ -n $unformatted ]] || return 1
+    root=$(pwd -P) || return 1
+    while IFS= read -r file; do
+        dir=$(cd "$(dirname "$file")" && pwd -P) || return 1
+        if [[ $dir != "$root" && $dir != "$root"/* ]]; then
+            echo "Not formatting $file: it's outside this checkout. Format it yourself."
+            return 1
+        fi
+    done <<<"$unformatted"
+    cargo fmt -- --files-with-diff
+}
+
+if $fix_format; then
+    check 1-fmt format_rust
+else
+    check 1-fmt cargo fmt --check
+fi
+
 # Clippy only checks, and the tests build, so they share little; Cargo's lock serializes the rest.
 if $rust; then
     start 4-clippy cargo clippy --all-targets -- -D warnings
@@ -152,6 +185,19 @@ for id in "${started[@]}"; do
     fi
 done
 $rust || echo "Rust build and tests: skipped"
+
+# The files cargo fmt rewrote, which it names one per line.
+if $fix_format; then
+    formatted=()
+    while IFS= read -r line; do
+        [[ -f $line ]] && formatted+=("${line#"$PWD"/}")
+    done <"$results/1-fmt.out"
+    if ((${#formatted[@]})); then
+        echo
+        echo "cargo fmt formatted ${#formatted[@]} file(s); keep the changes:"
+        printf '  %s\n' "${formatted[@]}"
+    fi
+fi
 echo
 echo "Full output: $PWD/$log"
 
