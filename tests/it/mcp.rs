@@ -238,6 +238,12 @@ async fn clients_on_the_2026_07_28_revision_discover_and_list_the_tools(app: App
             .unwrap_or_default()
             .contains("dry_run true first")
     );
+    assert!(
+        tool("resend_webhooks")["description"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Rejected and duplicate webhooks are skipped unless you pick that status")
+    );
     assert_eq!(
         tool("resend_webhooks")["inputSchema"]["required"],
         json!(["dry_run", "status"])
