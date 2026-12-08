@@ -204,7 +204,7 @@ export default function AppLayout({ title, children }: { title?: string; childre
             <aside className="sticky top-0 hidden h-dvh flex-col overflow-hidden px-3 pt-5 pb-3 lg:flex">
                 <Tooltip.Provider delay={200}>
                     {/* Folding slides the toggle under the kingfisher, in step with the sidebar's width. */}
-                    <div className="relative mb-6 h-8 transition-[height] duration-200 ease-out collapsed:h-18 motion-reduce:transition-none pointer-coarse:h-11 pointer-coarse:collapsed:h-23">
+                    <div className="relative mb-6 h-8 transition-[height,margin-bottom] duration-200 ease-out collapsed:mb-0.5 collapsed:h-18 motion-reduce:transition-none pointer-coarse:h-11 pointer-coarse:collapsed:h-23">
                         <div className="flex h-8 items-center pl-2.5 collapsed:justify-center collapsed:pl-0 pointer-coarse:h-11">
                             <Home className="h-5.5 w-auto" rail />
                         </div>
