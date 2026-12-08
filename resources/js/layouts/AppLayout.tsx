@@ -1,14 +1,18 @@
 import { Dialog } from '@base-ui/react/dialog';
+import { Tooltip } from '@base-ui/react/tooltip';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import type { Icon } from '@phosphor-icons/react';
 import { BellIcon } from '@phosphor-icons/react/dist/ssr/Bell';
 import { ListIcon } from '@phosphor-icons/react/dist/ssr/List';
 import { PaperPlaneTiltIcon } from '@phosphor-icons/react/dist/ssr/PaperPlaneTilt';
+import { SidebarSimpleIcon } from '@phosphor-icons/react/dist/ssr/SidebarSimple';
 import { TrayIcon } from '@phosphor-icons/react/dist/ssr/Tray';
 import { XIcon } from '@phosphor-icons/react/dist/ssr/X';
 import { cn } from 'cn';
 import { type ReactNode, useEffect, useState } from 'react';
+import { Mascot } from '@/components/ui';
 import UserMenu from '@/components/UserMenu';
+import { setSidebarCollapsed, useSidebarCollapsed } from '@/lib/sidebar';
 import type { Role } from '@/types';
 import logoOnDark from '../../images/unmissed-logo-on-dark.svg';
 import logoOnLight from '../../images/unmissed-logo-on-light.svg';
@@ -31,9 +35,24 @@ const items: NavItem[] = [
 ];
 
 const navLinkClass =
-    'group/nav flex min-h-10 items-center gap-3 rounded-control px-3 text-[15px] font-medium text-fg transition-colors duration-150 ease-out hover:bg-sidebar-hover aria-[current=page]:bg-sidebar-current pointer-coarse:min-h-11';
+    'group/nav flex min-h-10 items-center gap-3 rounded-control px-3 text-[15px] font-medium whitespace-nowrap text-fg transition-colors duration-150 ease-out hover:bg-sidebar-hover aria-[current=page]:bg-sidebar-current pointer-coarse:min-h-11';
 
-function Navigation({ path, role }: { path: string; role: Role }) {
+/** Names an icon-only control in the folded sidebar. */
+function RailTip({ children }: { children: ReactNode }) {
+    return (
+        <Tooltip.Portal>
+            <Tooltip.Positioner side="right" sideOffset={10} className="z-50">
+                <Tooltip.Popup className="rounded-control bg-raised px-2.5 py-1.5 text-[13px] font-medium text-fg shadow-lg ring-1 ring-line transition-opacity duration-100 data-ending-style:opacity-0 data-starting-style:opacity-0">
+                    {children}
+                </Tooltip.Popup>
+            </Tooltip.Positioner>
+        </Tooltip.Portal>
+    );
+}
+
+/** `rail` is the sidebar's copy, which folds to its icons; the phone's sheet always shows the labels. */
+function Navigation({ path, role, rail = false }: { path: string; role: Role; rail?: boolean }) {
+    const folded = useSidebarCollapsed() && rail;
     const current = (item: NavItem) =>
         [item.href, ...(item.also ?? [])].some((root) => path === root || path.startsWith(`${root}/`))
             ? 'page'
@@ -46,18 +65,55 @@ function Navigation({ path, role }: { path: string; role: Role }) {
                     .filter((item) => item.shown?.(role) ?? true)
                     .map((item) => (
                         <li key={item.href}>
-                            <Link href={item.href} aria-current={current(item)} className={navLinkClass}>
-                                <item.icon
-                                    aria-hidden
-                                    weight="fill"
-                                    className="size-5 shrink-0 text-fg-faint transition-colors duration-150 group-hover/nav:text-fg-subtle group-aria-[current=page]/nav:text-accent"
-                                />
-                                {item.label}
-                            </Link>
+                            <Tooltip.Root disabled={!folded}>
+                                <Tooltip.Trigger
+                                    render={
+                                        <Link
+                                            href={item.href}
+                                            aria-current={current(item)}
+                                            className={cn(
+                                                navLinkClass,
+                                                rail && 'collapsed:w-11 collapsed:justify-center collapsed:px-0',
+                                            )}
+                                        />
+                                    }
+                                >
+                                    <item.icon
+                                        aria-hidden
+                                        weight="fill"
+                                        className="size-5 shrink-0 text-fg-faint transition-colors duration-150 group-hover/nav:text-fg-subtle group-aria-[current=page]/nav:text-accent"
+                                    />
+                                    <span className={cn(rail && 'collapsed:sr-only')}>{item.label}</span>
+                                </Tooltip.Trigger>
+                                <RailTip>{item.label}</RailTip>
+                            </Tooltip.Root>
                         </li>
                     ))}
             </ul>
         </nav>
+    );
+}
+
+function SidebarToggle() {
+    const folded = useSidebarCollapsed();
+    const label = folded ? 'Expand sidebar' : 'Collapse sidebar';
+
+    return (
+        <Tooltip.Root disabled={!folded}>
+            <Tooltip.Trigger
+                render={
+                    <button
+                        type="button"
+                        aria-label={label}
+                        onClick={() => setSidebarCollapsed(!folded)}
+                        className="grid size-8 shrink-0 place-items-center rounded-control text-fg-subtle transition-colors duration-150 hover:bg-sidebar-hover hover:text-fg collapsed:size-11 pointer-coarse:size-11"
+                    />
+                }
+            >
+                <SidebarSimpleIcon aria-hidden className="size-5" />
+            </Tooltip.Trigger>
+            <RailTip>{label}</RailTip>
+        </Tooltip.Root>
     );
 }
 
@@ -71,14 +127,26 @@ function Logo({ alt, className }: { alt: string; className?: string }) {
     );
 }
 
-function Home({ className }: { className?: string }) {
+/** `rail` swaps the wordmark for the kingfisher while the sidebar is folded. */
+function Home({ className, rail = false }: { className?: string; rail?: boolean }) {
     return (
         <Link
             href="/sources"
             className="flex shrink-0 items-center rounded-md pointer-coarse:min-h-11"
             aria-label="Unmissed home"
         >
-            <Logo alt="Unmissed" className={className} />
+            {rail ? (
+                <>
+                    <span className="flex collapsed:hidden">
+                        <Logo alt="Unmissed" className={className} />
+                    </span>
+                    <span className="hidden collapsed:flex">
+                        <Mascot className="size-7" />
+                    </span>
+                </>
+            ) : (
+                <Logo alt="Unmissed" className={className} />
+            )}
         </Link>
     );
 }
@@ -125,7 +193,7 @@ export default function AppLayout({ title, children }: { title?: string; childre
     const role = user?.role ?? 'viewer';
 
     return (
-        <div className="min-h-dvh lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:bg-sidebar">
+        <div className="min-h-dvh lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:bg-sidebar lg:transition-[grid-template-columns] lg:duration-200 lg:ease-out lg:collapsed:grid-cols-[4.25rem_minmax(0,1fr)] motion-reduce:transition-none">
             <Head title={title ? `${title} · Unmissed` : 'Unmissed'} />
 
             <header className="sticky top-0 z-40 flex h-14 items-center justify-between border-b border-sidebar-line bg-sidebar px-4 lg:hidden">
@@ -136,11 +204,14 @@ export default function AppLayout({ title, children }: { title?: string; childre
                 </div>
             </header>
 
-            <aside className="sticky top-0 hidden h-dvh flex-col px-3 pt-6 pb-3 lg:flex">
-                <div className="mb-7 pl-3">
-                    <Home className="h-7 w-auto" />
-                </div>
-                <Navigation path={path} role={role} />
+            <aside className="sticky top-0 hidden h-dvh flex-col overflow-hidden px-3 pt-5 pb-3 lg:flex">
+                <Tooltip.Provider delay={200}>
+                    <div className="mb-6 flex items-center justify-between gap-2 pl-3 collapsed:flex-col collapsed:gap-3 collapsed:pl-0">
+                        <Home className="h-5.5 w-auto" rail />
+                        <SidebarToggle />
+                    </div>
+                    <Navigation path={path} role={role} rail />
+                </Tooltip.Provider>
                 {user && (
                     <div className="mt-auto">
                         <UserMenu email={user.email} role={role} url={url} />

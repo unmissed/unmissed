@@ -25,6 +25,7 @@ afterEach(async () => {
     container.remove();
     localStorage.clear();
     delete document.documentElement.dataset.theme;
+    delete document.documentElement.dataset.sidebar;
 });
 
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
@@ -103,6 +104,13 @@ describe('UserMenu', () => {
 
     it('shows the email at the top on the phone, where the button shows only the initial', async () => {
         await open('/sources', true);
+
+        expect(emailHidden()).toBe(false);
+    });
+
+    it('shows the email at the top when the folded sidebar shows only the avatar', async () => {
+        document.documentElement.dataset.sidebar = 'collapsed';
+        await open();
 
         expect(emailHidden()).toBe(false);
     });

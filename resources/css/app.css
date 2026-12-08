@@ -182,6 +182,13 @@
     color-scheme: dark;
 }
 
+/* `collapsed:` matches while the sidebar is folded to its icons; see resources/js/lib/sidebar.ts. */
+@custom-variant collapsed {
+    &:where([data-sidebar='collapsed'] *) {
+        @slot;
+    }
+}
+
 /* `dark:` matches the theme in use, whether it came from the system or the account menu. */
 @custom-variant dark {
     &:where([data-theme='dark'], [data-theme='dark'] *) {

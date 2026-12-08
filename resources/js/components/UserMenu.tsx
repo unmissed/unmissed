@@ -13,6 +13,7 @@ import { UserCircleIcon } from '@phosphor-icons/react/dist/ssr/UserCircle';
 import { UsersThreeIcon } from '@phosphor-icons/react/dist/ssr/UsersThree';
 import { cn } from 'cn';
 import { useEffect, useState } from 'react';
+import { useSidebarCollapsed } from '@/lib/sidebar';
 import { setTheme, storedTheme, type Theme } from '@/lib/theme';
 import type { Role } from '@/types';
 
@@ -60,6 +61,8 @@ export default function UserMenu({
 }) {
     const [open, setOpen] = useState(false);
     const [theme, pickTheme] = useState<Theme>('system');
+    // Folded to its icons, the sidebar leaves room for only the avatar, so the menu opens beside it.
+    const folded = useSidebarCollapsed() && !compact;
     const path = url.split(/[?#]/)[0];
     const current = (href: string) => (path === href || path.startsWith(`${href}/`) ? 'page' : undefined);
 
@@ -79,7 +82,9 @@ export default function UserMenu({
                 aria-label="Account menu"
                 className={cn(
                     'flex min-w-0 shrink-0 items-center gap-2.5 text-fg-muted transition-colors duration-150 hover:bg-sidebar-hover hover:text-fg data-popup-open:bg-sidebar-hover data-popup-open:text-fg',
-                    compact ? 'rounded-full p-1.5' : 'w-full rounded-xl p-2',
+                    compact
+                        ? 'rounded-full p-1.5'
+                        : 'w-full rounded-xl p-2 collapsed:w-11 collapsed:justify-center collapsed:rounded-full collapsed:p-1',
                 )}
             >
                 <span
@@ -93,27 +98,27 @@ export default function UserMenu({
                 </span>
                 {!compact && (
                     <>
-                        <span aria-hidden className="min-w-0 flex-1 text-left leading-tight">
+                        <span aria-hidden className="min-w-0 flex-1 text-left leading-tight collapsed:hidden">
                             <span className="block truncate text-sm font-semibold text-fg">{email}</span>
                             <span className="block text-[13px]">{roles[role]}</span>
                         </span>
-                        <CaretUpDownIcon weight="bold" aria-hidden className="size-4 shrink-0" />
+                        <CaretUpDownIcon weight="bold" aria-hidden className="size-4 shrink-0 collapsed:hidden" />
                     </>
                 )}
             </Menu.Trigger>
 
             <Menu.Portal>
                 <Menu.Positioner
-                    side={compact ? 'bottom' : 'top'}
-                    align={compact ? 'end' : 'start'}
+                    side={compact ? 'bottom' : folded ? 'right' : 'top'}
+                    align={compact || folded ? 'end' : 'start'}
                     sideOffset={8}
                     collisionPadding={16}
                     className="z-50"
                 >
                     <Menu.Popup className="w-72 max-h-(--available-height) max-w-[calc(100vw-2rem)] origin-(--transform-origin) overflow-y-auto overscroll-contain rounded-panel bg-raised p-1.5 shadow-lg ring-1 ring-line outline-hidden transition-[opacity,scale] duration-150 ease-out data-ending-style:scale-95 data-ending-style:opacity-0 data-ending-style:duration-100 data-starting-style:scale-95 data-starting-style:opacity-0">
                         <Menu.Group>
-                            {/* The sidebar's button already shows the email; the phone's shows only the initial. */}
-                            {compact ? (
+                            {/* The wide sidebar's button already shows the email; the phone's and the folded one show only the initial. */}
+                            {compact || folded ? (
                                 <Menu.GroupLabel className="mb-1.5 border-b border-line px-2.5 pt-1.5 pb-2.5 text-sm wrap-anywhere text-fg-subtle">
                                     {email}
                                 </Menu.GroupLabel>
