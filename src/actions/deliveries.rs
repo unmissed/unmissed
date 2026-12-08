@@ -1,9 +1,10 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use laravel::db;
 use laravel::http::client;
 use laravel::model::{create, update};
 use laravel::prelude::*;
+use laravel::stream::StreamExt;
 use laravel::task;
 use laravel::time::Timestamp;
 use tracing::Instrument;
@@ -18,6 +19,8 @@ const RETRY_WINDOW_HOURS: i64 = 72;
 const LEASE_SECONDS: i64 = 60;
 const CLAIM_LOCK: i64 = 0x756e6d6973736564;
 const MAX_STORED_RESPONSE: usize = 2000;
+/// How long the start of an app's answer may take to arrive, once its status has.
+const PREVIEW_WAIT: Duration = Duration::from_secs(10);
 /// Rows per insert, well under Postgres's limit on bound values.
 const WRITE_BATCH: usize = 5000;
 
@@ -361,44 +364,116 @@ async fn send(webhook: &Webhook, secret_header: Option<&(String, String)>, url: 
     crate::telemetry::continue_senders_trace(&span, &forwarded);
 
     let started = Instant::now();
-    let result = request.into_future().instrument(span).await;
-    let duration_ms = started.elapsed().as_millis().min(i32::MAX as u128) as i32;
+    let result = request.stream().instrument(span).await;
 
-    match result {
-        Ok(response) => Outcome {
-            status_code: Some(i32::from(response.status().as_u16())),
-            error: None,
-            response_body: Some(
-                hide_echoed(response.text().into_owned(), secret_header, &forwarded)
-                    .chars()
-                    .take(MAX_STORED_RESPONSE)
-                    .collect(),
-            ),
-            duration_ms,
-        },
-        Err(error) => Outcome {
-            status_code: None,
-            error: Some(error.to_string()),
-            response_body: None,
-            duration_ms,
-        },
+    let response = match result {
+        Ok(response) => response,
+        Err(error) => {
+            return Outcome {
+                status_code: None,
+                error: Some(error.to_string()),
+                response_body: None,
+                duration_ms: elapsed_ms(started),
+            };
+        }
+    };
+    let status = response.status();
+    let secrets = echoed_secrets(secret_header, &forwarded);
+    // Enough bytes for the stored characters, and for a secret that starts among them to be hidden whole.
+    let limit = MAX_STORED_RESPONSE * 4 + secrets.iter().map(|secret| secret.len()).max().unwrap_or(0);
+    let (mut body, ended) = preview(response, limit).await;
+    if !ended {
+        drop_cut_secret(&mut body, &secrets);
+    }
+    // Postgres can't store a NUL in text, and the attempt has to be recorded.
+    let text = String::from_utf8_lossy(&body).replace('\0', "\u{FFFD}");
+    let code = status.as_u16();
+
+    Outcome {
+        status_code: Some(i32::from(code)),
+        error: is_redirect(code).then(|| {
+            format!(
+                "It answered {code} and redirected to another address. Update the destination's URL to the final address."
+            )
+        }),
+        response_body: Some(hide_echoed(text, &secrets).chars().take(MAX_STORED_RESPONSE).collect()),
+        duration_ms: elapsed_ms(started),
     }
 }
 
-/// An app that echoes its request back would otherwise show the team, and agents, the source's
-/// secret and any credential the sender put in a header. Short values are left alone, since they'd
-/// match ordinary text.
-fn hide_echoed(mut text: String, secret_header: Option<&(String, String)>, forwarded: &[(String, String)]) -> String {
-    let secrets = secret_header.map(|(_, secret)| secret.as_str()).into_iter().chain(
-        forwarded
-            .iter()
-            .filter(|(name, value)| agent_safe::is_sensitive(name) && value.len() >= 8 && value != webhooks::HIDDEN)
-            .map(|(_, value)| value.as_str()),
-    );
-    for secret in secrets {
-        if !secret.is_empty() {
-            text = text.replace(secret, webhooks::HIDDEN);
+fn elapsed_ms(started: Instant) -> i32 {
+    started.elapsed().as_millis().min(i32::MAX as u128) as i32
+}
+
+/// Statuses that point somewhere else. A `304` or `305` doesn't, so it gets no advice to change the URL.
+pub fn is_redirect(code: u16) -> bool {
+    matches!(code, 301 | 302 | 303 | 307 | 308)
+}
+
+/// The start of the body, so an app answering with a huge or endless one can't fill the worker's
+/// memory or hold it. What arrived before a read fails or runs out of time is kept, and the flag
+/// says whether the body ended there on its own.
+async fn preview(response: client::StreamedResponse, limit: usize) -> (Vec<u8>, bool) {
+    let mut body = Vec::new();
+    let mut ended = false;
+    let mut chunks = response.chunks();
+    let read = async {
+        loop {
+            match chunks.next().await {
+                Some(Ok(chunk)) => {
+                    let room = limit - body.len();
+                    body.extend_from_slice(&chunk[..chunk.len().min(room)]);
+                    if body.len() >= limit {
+                        return;
+                    }
+                }
+                Some(Err(_)) => return,
+                None => {
+                    ended = true;
+                    return;
+                }
+            }
         }
+    };
+    let _ = tokio::time::timeout(PREVIEW_WAIT, read).await;
+
+    (body, ended)
+}
+
+/// A body cut short can end partway through an echoed secret, which hiding whole ones would miss.
+fn drop_cut_secret(body: &mut Vec<u8>, secrets: &[&str]) {
+    let cut = secrets
+        .iter()
+        .filter_map(|secret| {
+            (1..=secret.len().min(body.len()))
+                .rev()
+                .find(|&length| body.ends_with(&secret.as_bytes()[..length]))
+        })
+        .max()
+        .unwrap_or(0);
+    body.truncate(body.len() - cut);
+}
+
+/// What an app that echoes its request back would otherwise show the team, and agents: the
+/// source's secret and any credential the sender put in a header. Short values are left alone,
+/// since they'd match ordinary text.
+fn echoed_secrets<'a>(secret_header: Option<&'a (String, String)>, forwarded: &'a [(String, String)]) -> Vec<&'a str> {
+    secret_header
+        .map(|(_, secret)| secret.as_str())
+        .into_iter()
+        .chain(
+            forwarded
+                .iter()
+                .filter(|(name, value)| agent_safe::is_sensitive(name) && value.len() >= 8 && value != webhooks::HIDDEN)
+                .map(|(_, value)| value.as_str()),
+        )
+        .filter(|secret| !secret.is_empty())
+        .collect()
+}
+
+fn hide_echoed(mut text: String, secrets: &[&str]) -> String {
+    for secret in secrets {
+        text = text.replace(secret, webhooks::HIDDEN);
     }
 
     text

@@ -1,5 +1,5 @@
 use laravel::foundation::ApplicationBuilder;
-use laravel::http::client::Client;
+use laravel::http::client::{Client, reqwest};
 use laravel::http::middleware::SpoofMethods;
 use laravel::inertia::props;
 use laravel::prelude::*;
@@ -28,7 +28,13 @@ pub fn configure() -> ApplicationBuilder {
         .with_services(|services| {
             services.instance(PendingCounts::default());
             // Apps and alert URLs see Unmissed calling, unless a sender's own User-Agent is forwarded...
-            services.instance(Client::new().user_agent(concat!("Unmissed/", env!("CARGO_PKG_VERSION"))));
+            // Following a redirect would carry a webhook's body and its sender's credentials to
+            // another address, so a 3xx is the answer and the destination's URL gets fixed instead.
+            services.instance(
+                Client::new()
+                    .user_agent(concat!("Unmissed/", env!("CARGO_PKG_VERSION")))
+                    .configure_transport(|transport| transport.redirect(reqwest::redirect::Policy::none())),
+            );
         })
         .booted(async |app| crate::config::app_url::check(app.config()))
         .with_ticks(|ticks, _| {

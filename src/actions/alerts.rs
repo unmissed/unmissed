@@ -311,9 +311,17 @@ pub async fn send_to(alert: &Alert, message: &AlertMessage) -> laravel::Result<(
                     "content": text,
                 }))
                 .timeout(5.seconds())
+                .stream()
                 .await?;
 
-            if !response.status().is_success() {
+            // Only the status matters, so the body is never read.
+            if crate::actions::deliveries::is_redirect(response.status().as_u16()) {
+                return Err(laravel::Error::msg(format!(
+                    "the alert URL answered {} and redirected to another address. Use the final address instead.",
+                    response.status().as_u16()
+                )));
+            }
+            if !response.successful() {
                 return Err(laravel::Error::msg(format!(
                     "the alert URL answered {}",
                     response.status()
