@@ -1,0 +1,715 @@
+// Runs benchmark scenarios against a release build of Unmissed on a stack of its own. See README.md.
+
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
+import { type Scenario, scenarios } from './scenarios';
+
+const bench = import.meta.dir;
+const root = dirname(bench);
+const project = process.env.BENCH_PROJECT ?? 'unmissed-bench';
+const image = process.env.BENCH_IMAGE ?? 'unmissed-bench:local';
+
+type Options = { probe: number; hold: number; burst: number; maxRate: number; build: boolean; names: string[] };
+
+type Load = {
+    requests: number;
+    rate: number;
+    failed: number;
+    dropped: number;
+    p50: number;
+    p95: number;
+    p99: number;
+    max: number;
+};
+
+type Step = {
+    kind: 'probe' | 'hold' | 'burst';
+    target: number;
+    seconds: number;
+    load: Load;
+    sendsPerSecond: number;
+    maxBacklog: number;
+    endBacklog: number;
+    /** Backlog growth over the second half of the step, in deliveries a second. */
+    growth: number;
+    flat: boolean;
+    pass: boolean;
+    resources: Record<string, { cpu: number; memory: number }>;
+    maxConnections: number;
+};
+
+type Result = {
+    name: string;
+    scenario: Scenario;
+    steps: Step[];
+    sustained?: Step;
+    burst?: Step;
+    drainSendsPerSecond: number;
+    error?: string;
+};
+
+const usage = `Usage: bench/run [options] <scenario...|all|list>
+
+Options:
+  --quick          15 s probes and a 60 s hold, for a first look
+  --probe <s>      Seconds at each rate while searching (default 30)
+  --hold <s>       Seconds to hold the rate found, to confirm it (default 600)
+  --burst <s>      Seconds of the closed-loop burst (default 10)
+  --max-rate <n>   Highest rate to try, in webhooks a second (default 12800)
+  --no-build       Use the image as it is instead of building it from this checkout`;
+
+const options = parse(process.argv.slice(2));
+guardProject();
+
+if (options.build && !process.env.BENCH_IMAGE) {
+    console.log(`Building ${image} from this checkout...`);
+    await run(['docker', 'build', '-t', image, root], { quiet: true });
+}
+
+const started = new Date();
+const out = join(bench, 'results', started.toISOString().replaceAll(':', '-').slice(0, 19));
+mkdirSync(out, { recursive: true });
+
+let stopping = false;
+process.on('SIGINT', async () => {
+    if (stopping) {
+        return;
+    }
+    stopping = true;
+    console.log('\nStopping: removing the bench stack...');
+    await down();
+    process.exit(130);
+});
+
+const results: Result[] = [];
+for (const name of options.names) {
+    results.push(await runScenario(name, scenarios[name]));
+    writeFileSync(join(out, 'results.json'), JSON.stringify(results, null, 2));
+}
+
+const table = render(results);
+writeFileSync(join(out, 'table.txt'), table);
+console.log(`\n${table}\nSaved to ${out}`);
+
+async function runScenario(name: string, scenario: Scenario): Promise<Result> {
+    console.log(`\n== ${name}: ${scenario.description}`);
+    const result: Result = { name, scenario, steps: [], drainSendsPerSecond: 0 };
+    const env = {
+        BENCH_APP_KEY: `base64:${randomBytes(32).toString('base64')}`,
+        BENCH_IMAGE: image,
+        BENCH_WORKER_CONCURRENCY: String(scenario.workerConcurrency),
+        BENCH_SINK_DELAY_MS: String(scenario.sinkDelayMs),
+        BENCH_SINK_ERROR_RATE: String(scenario.sinkErrorRate),
+    };
+    const perWebhook = scenario.destinations * scenario.matching;
+    let sampler: Sampler | undefined;
+
+    try {
+        await down();
+        await compose(['up', '-d', '--wait', 'postgres', 'app', 'worker', 'sink'], env);
+        const seed = await seedStack(scenario, env);
+        sampler = new Sampler(name, out);
+
+        const step = async (kind: Step['kind'], target: number, seconds: number) => {
+            const hostBegin = Date.now() / 1000;
+            const dbBegin = await dbNow(env);
+            const load = await generate(seed, scenario, kind, target, seconds, env);
+            const hostEnd = Date.now() / 1000;
+            // From the first webhook stored to the last, so k6 starting up doesn't count as idle time.
+            const [first, last] = await arrivals(dbBegin, await dbNow(env), env);
+            const result = judge(kind, target, seconds, load, sampler!, first, last, scenario, perWebhook);
+            result.resources = sampler!.resources(hostBegin, hostEnd);
+            result.sendsPerSecond = await sendsPerSecond(first, last, env);
+            log(result);
+
+            return result;
+        };
+        // A backlog left by a step the worker couldn't keep up with would count against the next one.
+        const settle = () => sampler!.waitForBacklog(Math.max(scenario.workerConcurrency * 2, 20), 120);
+
+        // Warms up connections and caches; not counted.
+        await generate(seed, scenario, 'probe', scenario.startRate, 5, env);
+        await settle();
+
+        let passed: Step | undefined;
+        let failed: Step | undefined;
+        for (let rate = scenario.startRate; rate <= options.maxRate; rate *= 2) {
+            const probe = await step('probe', rate, options.probe);
+            result.steps.push(probe);
+            await settle();
+            if (!probe.pass) {
+                failed = probe;
+                break;
+            }
+            passed = probe;
+        }
+        for (let rate = Math.floor(scenario.startRate / 2); !passed && rate >= 1; rate = Math.floor(rate / 2)) {
+            const probe = await step('probe', rate, options.probe);
+            result.steps.push(probe);
+            await settle();
+            if (probe.pass) {
+                passed = probe;
+            } else {
+                failed = probe;
+            }
+        }
+        // Narrows the gap between the last rate that held and the first that didn't.
+        for (let round = 0; round < 2 && passed && failed && failed.target / passed.target > 1.15; round++) {
+            const rate = Math.round(Math.sqrt(passed.target * failed.target));
+            const probe = await step('probe', rate, options.probe);
+            result.steps.push(probe);
+            await settle();
+            if (probe.pass) {
+                passed = probe;
+            } else {
+                failed = probe;
+            }
+        }
+
+        // The probes are short, so a small shortfall only shows over the long hold.
+        for (
+            let rate = passed?.target ?? 0, tries = 0;
+            rate >= 1 && tries < 2;
+            rate = Math.floor(rate * 0.8), tries++
+        ) {
+            const hold = await step('hold', rate, options.hold);
+            result.steps.push(hold);
+            await settle();
+            if (hold.pass) {
+                result.sustained = hold;
+                break;
+            }
+        }
+
+        result.burst = await step('burst', 64, options.burst);
+        result.steps.push(result.burst);
+        result.drainSendsPerSecond = await drain(sampler, env);
+    } catch (error) {
+        result.error = error instanceof Error ? error.message : String(error);
+        console.error(`${name} stopped: ${result.error}`);
+    } finally {
+        sampler?.stop();
+        await down();
+    }
+
+    return result;
+}
+
+/** Creates the admin, an API token, the source and its destinations; returns what k6 needs. */
+async function seedStack(scenario: Scenario, env: Record<string, string>) {
+    let code: string | undefined;
+    for (let tries = 0; !code && tries < 60; tries++) {
+        const logs = await run(['docker', ...composeArgs(), 'logs', 'app'], { env, capture: true });
+        code = logs.match(/Setup code: ([0-9A-Z]{5}-[0-9A-Z]{5})/)?.[1];
+        if (!code) {
+            await Bun.sleep(500);
+        }
+    }
+    if (!code) {
+        throw new Error('The app never logged its setup code.');
+    }
+
+    const output = await compose(
+        [
+            'run',
+            '--rm',
+            '-T',
+            '-e',
+            `SETUP_CODE=${code}`,
+            '-e',
+            `DESTINATIONS=${scenario.destinations}`,
+            '-e',
+            `SIGNED=${scenario.signed ? 1 : 0}`,
+            '-e',
+            `FILTER=${scenario.filter}`,
+            'seed',
+        ],
+        env,
+        true,
+    );
+    const line = output.split('\n').find((text) => text.startsWith('SEED '));
+    if (!line) {
+        throw new Error(`Seeding printed nothing usable:\n${output}`);
+    }
+
+    return JSON.parse(line.slice(5)) as { ingestUrl: string; secret: string };
+}
+
+async function generate(
+    seed: { ingestUrl: string; secret: string },
+    scenario: Scenario,
+    kind: Step['kind'],
+    target: number,
+    seconds: number,
+    env: Record<string, string>,
+): Promise<Load> {
+    const vars = {
+        INGEST_URL: seed.ingestUrl,
+        SECRET: seed.secret,
+        BODY_BYTES: scenario.bodyBytes,
+        SECONDS: seconds,
+        MODE: kind === 'burst' ? 'burst' : 'rate',
+        RATE: target,
+        VUS: target,
+    };
+    const flags = Object.entries(vars).flatMap(([key, value]) => ['-e', `${key}=${value}`]);
+    const output = await compose(
+        ['run', '--rm', '-T', 'k6', 'run', '--quiet', '--no-color', ...flags, '/bench/ingest.js'],
+        env,
+        true,
+    );
+    const line = output.split('\n').find((text) => text.startsWith('K6_SUMMARY '));
+    if (!line) {
+        throw new Error(`k6 printed no summary:\n${output.slice(-2000)}`);
+    }
+
+    return JSON.parse(line.slice(11));
+}
+
+function judge(
+    kind: Step['kind'],
+    target: number,
+    seconds: number,
+    load: Load,
+    sampler: Sampler,
+    begin: number,
+    end: number,
+    scenario: Scenario,
+    perWebhook: number,
+): Step {
+    const samples = sampler.backlog.filter((sample) => sample.at >= begin && sample.at <= end);
+    const late = samples.filter((sample) => sample.at >= begin + (end - begin) / 2);
+    const growth = slope(late.map((sample) => [sample.at, sample.due]));
+    const incoming = (kind === 'burst' ? load.rate : target) * perWebhook;
+    const endBacklog = samples.at(-1)?.due ?? 0;
+    // Flat: the backlog grew by under 2% of what came in, or ended within two seconds' work. An idle
+    // worker waits a second before looking again, so a second's worth comes and goes even when it keeps up.
+    const flat =
+        growth <= Math.max(2, incoming * 0.02) || endBacklog <= Math.max(scenario.workerConcurrency * 2, incoming * 2);
+    const errors = load.failed / Math.max(load.requests, 1);
+    const pass =
+        kind === 'burst' ||
+        (flat && errors <= 0.001 && load.dropped <= target * seconds * 0.01 && load.rate >= target * 0.97);
+
+    return {
+        kind,
+        target,
+        seconds,
+        load,
+        sendsPerSecond: 0,
+        maxBacklog: Math.max(0, ...samples.map((sample) => sample.due)),
+        endBacklog,
+        growth,
+        flat,
+        pass,
+        resources: {},
+        maxConnections: Math.max(0, ...samples.map((sample) => sample.connections)),
+    };
+}
+
+/** Sends a second straight after a burst, with nothing else coming in: the most the worker gets out. */
+async function drain(sampler: Sampler, env: Record<string, string>): Promise<number> {
+    const begin = await dbNow(env);
+    await sampler.waitForBacklog(0, 60);
+    const end = await dbNow(env);
+
+    return sendsPerSecond(begin, end, env);
+}
+
+async function sendsPerSecond(begin: number, end: number, env: Record<string, string>): Promise<number> {
+    const sends = Number(
+        await psql(
+            `SELECT count(*) FROM delivery_attempts WHERE created_at >= to_timestamp(${begin}) AND created_at < to_timestamp(${end})`,
+            env,
+        ),
+    );
+
+    return sends / Math.max(end - begin, 1);
+}
+
+/** When the first and last webhook between two times were stored. */
+async function arrivals(begin: number, end: number, env: Record<string, string>): Promise<[number, number]> {
+    const row = await psql(
+        `SELECT extract(epoch FROM min(created_at)), extract(epoch FROM max(created_at)) FROM webhooks
+         WHERE created_at >= to_timestamp(${begin}) AND created_at <= to_timestamp(${end})`,
+        env,
+    );
+    const [first, last] = row.split('|').map(Number);
+
+    return first && last > first ? [first, last] : [begin, end];
+}
+
+async function dbNow(env: Record<string, string>): Promise<number> {
+    return Number(await psql('SELECT extract(epoch FROM clock_timestamp())', env));
+}
+
+async function psql(sql: string, env: Record<string, string>): Promise<string> {
+    const output = await compose(
+        ['exec', '-T', 'postgres', 'psql', '-U', 'bench', '-d', 'bench', '-Atc', sql],
+        env,
+        true,
+    );
+
+    return output.trim();
+}
+
+/** Samples the backlog and Postgres connections, and each container's CPU and memory, about once a second. */
+class Sampler {
+    backlog: { at: number; due: number; waiting: number; connections: number; active: number }[] = [];
+    stats: { at: number; name: string; cpu: number; memory: number }[] = [];
+    private processes: ReturnType<typeof Bun.spawn>[] = [];
+    private timer: ReturnType<typeof setInterval>;
+    private csv: string;
+
+    constructor(name: string, out: string) {
+        this.csv = join(out, `${name}.samples.csv`);
+
+        const psql = Bun.spawn(
+            [
+                'docker',
+                ...composeArgs(),
+                'exec',
+                '-T',
+                'postgres',
+                'psql',
+                '-U',
+                'bench',
+                '-d',
+                'bench',
+                '-At',
+                '-F',
+                ',',
+            ],
+            {
+                stdin: 'pipe',
+                stdout: 'pipe',
+                stderr: 'ignore',
+            },
+        );
+        // Due: waiting to be sent now, including the ones being sent. Waiting: retries not yet due.
+        const query = `SELECT extract(epoch FROM clock_timestamp()),
+            count(*) FILTER (WHERE next_attempt_at <= now()),
+            count(*) FILTER (WHERE next_attempt_at > now()),
+            (SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()),
+            (SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state <> 'idle')
+            FROM deliveries WHERE status IN ('pending', 'retrying');\n`;
+        this.timer = setInterval(() => {
+            void psql.stdin.write(query);
+            void psql.stdin.flush();
+        }, 1000);
+        void lines(psql.stdout, (line) => {
+            const [at, due, waiting, connections, active] = line.split(',').map(Number);
+            if (Number.isFinite(at)) {
+                this.backlog.push({ at, due, waiting, connections, active });
+            }
+        });
+
+        const stats = Bun.spawn(['docker', 'stats', '--format', '{{json .}}'], { stdout: 'pipe', stderr: 'ignore' });
+        void lines(stats.stdout, (line) => {
+            // Each frame starts and ends with terminal escapes that move the cursor.
+            const start = line.indexOf('{');
+            const end = line.lastIndexOf('}');
+            if (start < 0 || end < start) {
+                return;
+            }
+            const row = JSON.parse(line.slice(start, end + 1));
+            if (!row.Name?.startsWith(`${project}-`)) {
+                return;
+            }
+            const service = row.Name.slice(project.length + 1).replace(/-(run-)?[0-9a-f]+$|-\d+$/, '');
+            this.stats.push({
+                at: Date.now() / 1000,
+                name: service,
+                cpu: Number.parseFloat(row.CPUPerc),
+                memory: bytes(row.MemUsage.split('/')[0]),
+            });
+        });
+        this.processes = [psql, stats];
+    }
+
+    /** The highest CPU (100% is one core) and memory each service reached between two times. */
+    resources(begin: number, end: number) {
+        const peaks: Record<string, { cpu: number; memory: number }> = {};
+        for (const row of this.stats.filter((row) => row.at >= begin && row.at <= end)) {
+            const peak = (peaks[row.name] ??= { cpu: 0, memory: 0 });
+            peak.cpu = Math.max(peak.cpu, row.cpu);
+            peak.memory = Math.max(peak.memory, row.memory);
+        }
+
+        return peaks;
+    }
+
+    async waitForBacklog(atMost: number, seconds: number) {
+        const deadline = Date.now() + seconds * 1000;
+        const seen = this.backlog.length;
+        while (Date.now() < deadline) {
+            await Bun.sleep(1000);
+            const last = this.backlog.at(-1);
+            if (this.backlog.length > seen && last && last.due <= atMost) {
+                return;
+            }
+        }
+    }
+
+    stop() {
+        clearInterval(this.timer);
+        for (const process of this.processes) {
+            process.kill();
+        }
+        const rows = this.backlog.map((s) => `${s.at},${s.due},${s.waiting},${s.connections},${s.active}`);
+        writeFileSync(this.csv, ['at,due,waiting,connections,active', ...rows].join('\n') + '\n');
+    }
+}
+
+async function lines(stream: ReadableStream<Uint8Array> | number | undefined, each: (line: string) => void) {
+    if (!(stream instanceof ReadableStream)) {
+        return;
+    }
+    const decoder = new TextDecoder();
+    let buffered = '';
+    for await (const chunk of stream) {
+        buffered += decoder.decode(chunk, { stream: true });
+        const parts = buffered.split(/\r?\n/);
+        buffered = parts.pop() ?? '';
+        for (const part of parts) {
+            try {
+                each(part);
+            } catch {
+                // A frame cut off mid-line by docker stats' screen clearing; the next one follows in a second.
+            }
+        }
+    }
+}
+
+function bytes(text: string): number {
+    const match = text.trim().match(/^([\d.]+)\s*([KMGT]?i?B)$/);
+    if (!match) {
+        return 0;
+    }
+    const scale: Record<string, number> = {
+        B: 1,
+        KiB: 2 ** 10,
+        MiB: 2 ** 20,
+        GiB: 2 ** 30,
+        TiB: 2 ** 40,
+        kB: 1e3,
+        KB: 1e3,
+        MB: 1e6,
+        GB: 1e9,
+    };
+
+    return Number(match[1]) * (scale[match[2]] ?? 1);
+}
+
+/** Least-squares slope of y over x. */
+function slope(points: number[][]): number {
+    if (points.length < 3) {
+        return 0;
+    }
+    const mean = (index: number) => points.reduce((sum, point) => sum + point[index], 0) / points.length;
+    const [mx, my] = [mean(0), mean(1)];
+    const covariance = points.reduce((sum, [x, y]) => sum + (x - mx) * (y - my), 0);
+    const variance = points.reduce((sum, [x]) => sum + (x - mx) ** 2, 0);
+
+    return variance === 0 ? 0 : covariance / variance;
+}
+
+function log(step: Step) {
+    const label = step.kind === 'burst' ? `burst ${step.target} connections` : `${step.kind} ${step.target}/s`;
+    console.log(
+        `  ${label.padEnd(24)} ${step.load.rate.toFixed(0).padStart(6)} req/s  p99 ${step.load.p99.toFixed(1).padStart(7)} ms  ` +
+            `errors ${step.load.failed}  dropped ${step.load.dropped}  sends ${step.sendsPerSecond.toFixed(0)}/s  ` +
+            `backlog max ${step.maxBacklog} end ${step.endBacklog} (${step.growth >= 0 ? '+' : ''}${step.growth.toFixed(1)}/s)  ` +
+            `${step.kind === 'burst' ? '' : step.pass ? 'held' : "didn't hold"}`,
+    );
+}
+
+function render(results: Result[]): string {
+    const header = [
+        'Scenario',
+        'Sustained/s',
+        'Hold',
+        'p50 ms',
+        'p95 ms',
+        'p99 ms',
+        'Errors',
+        'Sends/s',
+        'Max backlog',
+        'Flat',
+        'Burst/s (p99 ms)',
+        'Drain sends/s',
+    ];
+    const rows = results.map((result) => {
+        const s = result.sustained;
+        const b = result.burst;
+        if (result.error) {
+            return [result.name, `failed: ${result.error.split('\n')[0].slice(0, 60)}`];
+        }
+
+        return [
+            result.name,
+            s ? s.target.toFixed(0) : 'none held',
+            s ? `${s.seconds}s` : '',
+            s ? s.load.p50.toFixed(1) : '',
+            s ? s.load.p95.toFixed(1) : '',
+            s ? s.load.p99.toFixed(1) : '',
+            s ? `${s.load.failed}/${s.load.requests}` : '',
+            s ? s.sendsPerSecond.toFixed(0) : '',
+            s ? String(s.maxBacklog) : '',
+            s ? (s.flat ? 'yes' : 'no') : '',
+            b ? `${b.load.rate.toFixed(0)} (${b.load.p99.toFixed(0)})` : '',
+            result.drainSendsPerSecond.toFixed(0),
+        ];
+    });
+    const resourceHeader = [
+        'Scenario',
+        'app CPU%',
+        'worker CPU%',
+        'postgres CPU%',
+        'sink CPU%',
+        'k6 CPU%',
+        'app MiB',
+        'worker MiB',
+        'PG conns',
+    ];
+    const resourceRows = results
+        .filter((result) => result.sustained)
+        .map((result) => {
+            const r = result.sustained!.resources;
+            const cpu = (name: string) => (r[name]?.cpu ?? 0).toFixed(0);
+            const memory = (name: string) => ((r[name]?.memory ?? 0) / 2 ** 20).toFixed(0);
+
+            return [
+                result.name,
+                cpu('app'),
+                cpu('worker'),
+                cpu('postgres'),
+                cpu('sink'),
+                cpu('k6'),
+                memory('app'),
+                memory('worker'),
+                String(result.sustained!.maxConnections),
+            ];
+        });
+
+    return `${grid(header, rows)}\n\nPeaks during the sustained hold (CPU: 100% is one core)\n${grid(resourceHeader, resourceRows)}`;
+}
+
+function grid(header: string[], rows: string[][]): string {
+    const widths = header.map((title, column) =>
+        Math.max(title.length, ...rows.map((row) => (row[column] ?? '').length)),
+    );
+    const line = (cells: string[]) =>
+        cells
+            .map((cell, column) => (cell ?? '').padEnd(widths[column]))
+            .join('  ')
+            .trimEnd();
+
+    return [line(header), line(widths.map((width) => '-'.repeat(width))), ...rows.map(line)].join('\n');
+}
+
+function composeArgs(): string[] {
+    return ['compose', '-p', project, '-f', join(bench, 'compose.yml'), '--profile', 'tools'];
+}
+
+async function compose(args: string[], env: Record<string, string>, capture = false): Promise<string> {
+    return run(['docker', ...composeArgs(), ...args], { env, capture, quiet: !capture });
+}
+
+async function down() {
+    await run(['docker', ...composeArgs(), 'down', '--volumes', '--remove-orphans', '--timeout', '5'], {
+        env: { BENCH_APP_KEY: 'unused' },
+        quiet: true,
+    });
+}
+
+async function run(command: string[], { env = {}, capture = false, quiet = false } = {}): Promise<string> {
+    const process_ = Bun.spawn(command, {
+        env: { ...process.env, ...env },
+        stdout: capture || quiet ? 'pipe' : 'inherit',
+        stderr: 'pipe',
+    });
+    const [stdout, stderr, code] = await Promise.all([
+        new Response(process_.stdout as ReadableStream).text(),
+        new Response(process_.stderr).text(),
+        process_.exited,
+    ]);
+    if (code !== 0) {
+        throw new Error(
+            `${command.slice(0, 6).join(' ')} failed (${code}):\n${stderr.slice(-2000)}${stdout.slice(-2000)}`,
+        );
+    }
+
+    return stdout + stderr;
+}
+
+/** Refuses a project name that could be someone else's stack. */
+function guardProject() {
+    if (!/^[a-z0-9][a-z0-9_-]*$/.test(project) || !project.includes('bench')) {
+        fail(`BENCH_PROJECT must be a Compose project name containing "bench", not ${JSON.stringify(project)}.`);
+    }
+    const listed = Bun.spawnSync(['docker', 'compose', 'ls', '--all', '--format', 'json']).stdout.toString();
+    const existing = (JSON.parse(listed || '[]') as { Name: string; ConfigFiles: string }[]).find(
+        (entry) => entry.Name === project,
+    );
+    if (existing && !existing.ConfigFiles.includes(join(bench, 'compose.yml'))) {
+        fail(
+            `A Compose project named ${project} already runs from ${existing.ConfigFiles}. Set BENCH_PROJECT to another name.`,
+        );
+    }
+}
+
+function parse(args: string[]): Options {
+    const parsed: Options = { probe: 30, hold: 600, burst: 10, maxRate: 12800, build: true, names: [] };
+    const number = (flag: string, value: string | undefined) => {
+        const n = Number(value);
+        if (!Number.isFinite(n) || n <= 0) {
+            fail(`${flag} takes a positive number.`);
+        }
+
+        return n;
+    };
+    for (let i = 0; i < args.length; i++) {
+        const arg = args[i];
+        if (arg === '--quick') {
+            parsed.probe = 15;
+            parsed.hold = 60;
+        } else if (arg === '--probe') {
+            parsed.probe = number(arg, args[++i]);
+        } else if (arg === '--hold') {
+            parsed.hold = number(arg, args[++i]);
+        } else if (arg === '--burst') {
+            parsed.burst = number(arg, args[++i]);
+        } else if (arg === '--max-rate') {
+            parsed.maxRate = number(arg, args[++i]);
+        } else if (arg === '--no-build') {
+            parsed.build = false;
+        } else if (arg === '-h' || arg === '--help') {
+            console.log(usage);
+            process.exit(0);
+        } else if (arg === 'list') {
+            for (const [name, scenario] of Object.entries(scenarios)) {
+                console.log(`${name.padEnd(22)} ${scenario.description}`);
+            }
+            process.exit(0);
+        } else if (arg === 'all') {
+            parsed.names.push(...Object.keys(scenarios));
+        } else if (scenarios[arg]) {
+            parsed.names.push(arg);
+        } else {
+            fail(`Unknown scenario or option: ${arg}. Try bench/run list.\n\n${usage}`);
+        }
+    }
+    if (parsed.names.length === 0) {
+        fail(usage);
+    }
+
+    return parsed;
+}
+
+function fail(message: string): never {
+    console.error(message);
+    process.exit(2);
+}

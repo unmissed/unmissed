@@ -1,0 +1,80 @@
+# The benchmark's own stack. bench/run starts it under its own project name, with its own network
+# and Postgres volume, and publishes no ports: the load generator runs inside the same network.
+services:
+    postgres:
+        image: postgres:18-alpine
+        environment:
+            POSTGRES_USER: bench
+            POSTGRES_PASSWORD: bench
+            POSTGRES_DB: bench
+        command: postgres -c max_connections=200
+        volumes:
+            - pgdata:/var/lib/postgresql
+        healthcheck:
+            test: ['CMD', 'pg_isready', '-U', 'bench', '-h', '127.0.0.1']
+            interval: 1s
+            retries: 60
+        cpus: ${BENCH_POSTGRES_CPUS:-2}
+        mem_limit: ${BENCH_POSTGRES_MEMORY:-1g}
+
+    app:
+        image: ${BENCH_IMAGE:-unmissed-bench:local}
+        command: web
+        environment: &env
+            APP_URL: http://app:8080
+            ALLOW_HTTP_APP_URL: 'true'
+            APP_KEY: ${BENCH_APP_KEY:?bench/run sets BENCH_APP_KEY}
+            DATABASE_URL: postgres://bench:bench@postgres:5432/bench
+            DB_MAX_CONNECTIONS: ${BENCH_DB_MAX_CONNECTIONS:-10}
+            LOG_LEVEL: warn
+            MAIL_MAILER: log
+            API_REQUESTS_PER_MINUTE: 6000
+        depends_on:
+            postgres:
+                condition: service_healthy
+        healthcheck:
+            test: ['CMD', 'curl', '-fsS', 'http://localhost:8080/up']
+            interval: 1s
+            retries: 120
+        cpus: ${BENCH_APP_CPUS:-2}
+        mem_limit: ${BENCH_APP_MEMORY:-512m}
+
+    worker:
+        image: ${BENCH_IMAGE:-unmissed-bench:local}
+        command: ['deliveries:work', '--concurrency', '${BENCH_WORKER_CONCURRENCY:-10}']
+        environment: *env
+        depends_on:
+            app:
+                condition: service_healthy
+        cpus: ${BENCH_WORKER_CPUS:-2}
+        mem_limit: ${BENCH_WORKER_MEMORY:-512m}
+
+    sink:
+        image: oven/bun:1.4.5
+        command: ['bun', '/bench/sink.ts']
+        environment:
+            SINK_DELAY_MS: ${BENCH_SINK_DELAY_MS:-0}
+            SINK_ERROR_RATE: ${BENCH_SINK_ERROR_RATE:-0}
+        volumes:
+            - ./:/bench:ro
+        cpus: ${BENCH_SINK_CPUS:-1}
+        mem_limit: 256m
+
+    # One-off containers bench/run starts with `compose run`.
+    seed:
+        profiles: [tools]
+        image: oven/bun:1.4.5
+        command: ['bun', '/bench/seed.ts']
+        volumes:
+            - ./:/bench:ro
+
+    k6:
+        profiles: [tools]
+        image: grafana/k6:2.3.0
+        volumes:
+            - ./:/bench:ro
+        cpus: ${BENCH_K6_CPUS:-2}
+        mem_limit: ${BENCH_K6_MEMORY:-1g}
+
+volumes:
+    pgdata:
