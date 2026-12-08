@@ -1,0 +1,195 @@
+//! Deliveries and alerts through the real HTTP client, against a small local server, since a fake
+//! answers before redirects and response bodies come into play.
+
+use std::sync::{Arc, Mutex};
+
+use app::actions::{deliveries, webhooks};
+use app::models::{Alert, AlertKind, Delivery, DeliveryAttempt, DeliveryStatus, Source, User};
+use laravel::model::create;
+use laravel::testing::prelude::*;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+/// Answers `/redirect/{status}` with that redirect to `/elsewhere`, `/endless` with a body that
+/// never ends, and anything else with `200`. Returns its address and every path it was asked for.
+async fn receiver() -> (String, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let paths = Arc::new(Mutex::new(Vec::new()));
+
+    let seen = paths.clone();
+    let elsewhere = format!("{address}/elsewhere");
+    laravel::task::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            laravel::task::spawn(answer(stream, seen.clone(), elsewhere.clone()));
+        }
+    });
+
+    (address, paths)
+}
+
+async fn answer(mut stream: TcpStream, seen: Arc<Mutex<Vec<String>>>, elsewhere: String) {
+    let Some(path) = read_request(&mut stream).await else {
+        return;
+    };
+    seen.lock().unwrap().push(path.clone());
+
+    if let Some(status) = path.strip_prefix("/redirect/") {
+        let head = format!(
+            "HTTP/1.1 {status} Redirect\r\nLocation: {elsewhere}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        let _ = stream.write_all(head.as_bytes()).await;
+    } else if path == "/endless" {
+        let _ = stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n")
+            .await;
+        let chunk = vec![b'a'; 64 * 1024];
+        while stream.write_all(&chunk).await.is_ok() {}
+    } else {
+        let _ = stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .await;
+    }
+}
+
+/// The request's path, once its headers and body have arrived.
+async fn read_request(stream: &mut TcpStream) -> Option<String> {
+    let mut request = Vec::new();
+    let mut buffer = [0; 4096];
+    let head_end = loop {
+        let read = stream.read(&mut buffer).await.ok().filter(|read| *read > 0)?;
+        request.extend_from_slice(&buffer[..read]);
+        if let Some(end) = request.windows(4).position(|window| window == b"\r\n\r\n") {
+            break end + 4;
+        }
+    };
+
+    let head = String::from_utf8_lossy(&request[..head_end]).into_owned();
+    let length: usize = head
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse().ok())?
+        })
+        .unwrap_or(0);
+    while request.len() < head_end + length {
+        let read = stream.read(&mut buffer).await.ok().filter(|read| *read > 0)?;
+        request.extend_from_slice(&buffer[..read]);
+    }
+
+    head.split(' ').nth(1).map(str::to_owned)
+}
+
+async fn deliver_to(url: &str) -> laravel::Result<(Delivery, DeliveryAttempt)> {
+    let source = Source::factory().create().await?;
+    source.add_destination(url).await?;
+    let webhook = webhooks::receive(
+        &source,
+        "POST",
+        vec![("content-type".into(), "application/json".into())],
+        br#"{"type":"invoice.paid"}"#.to_vec(),
+    )
+    .await?;
+
+    deliveries::work(10, 1).await?;
+
+    let delivery = Delivery::query()
+        .filter(Delivery::webhook_id.eq(webhook.id))
+        .first_or_fail()
+        .await?;
+    let attempt = DeliveryAttempt::query()
+        .filter(DeliveryAttempt::delivery_id.eq(delivery.id))
+        .first_or_fail()
+        .await?;
+
+    Ok((delivery, attempt))
+}
+
+#[laravel::test]
+async fn a_destination_that_redirects_is_not_followed(_app: Application) -> laravel::Result<()> {
+    let (address, paths) = receiver().await;
+
+    for status in [301, 302, 307, 308] {
+        let (delivery, attempt) = deliver_to(&format!("{address}/redirect/{status}")).await?;
+
+        assert_eq!(delivery.status, DeliveryStatus::Retrying);
+        assert_eq!(delivery.last_status_code, Some(status));
+        assert_eq!(attempt.status_code, Some(status));
+        assert_eq!(
+            attempt.error.as_deref(),
+            Some(
+                format!(
+                    "It answered {status} and redirected to another address. Update the destination's URL to the final address."
+                )
+                .as_str()
+            )
+        );
+    }
+
+    assert!(!paths.lock().unwrap().iter().any(|path| path == "/elsewhere"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_the_start_of_an_endless_answer_is_read(_app: Application) -> laravel::Result<()> {
+    let (address, _) = receiver().await;
+
+    let (delivery, attempt) = deliver_to(&format!("{address}/endless")).await?;
+
+    assert_eq!(delivery.status, DeliveryStatus::Delivered);
+    assert_eq!(attempt.status_code, Some(200));
+    assert_eq!(attempt.response_body, Some("a".repeat(2000)));
+    // Well short of the wait for a slow answer, so reading stopped at the limit.
+    assert!(attempt.duration_ms < 5_000, "took {} ms", attempt.duration_ms);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_alert_url_that_redirects_is_not_followed(app: Application) -> laravel::Result<()> {
+    let (address, paths) = receiver().await;
+    let target = format!("{address}/redirect/307");
+    let alert = create!(Alert {
+        kind: AlertKind::Webhook,
+        target: &target
+    })
+    .await?;
+    let user = User::factory().create().await?;
+
+    app.post(format!("/alerts/{}/pings", alert.id))
+        .acting_as(&user)
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash(
+            "toast",
+            "The test didn't go through: the alert URL answered 307 and redirected to another address. Use the final address instead.",
+        );
+
+    assert_eq!(*paths.lock().unwrap(), ["/redirect/307"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_alert_doesnt_read_the_answer(app: Application) -> laravel::Result<()> {
+    let (address, _) = receiver().await;
+    let target = format!("{address}/endless");
+    let alert = create!(Alert {
+        kind: AlertKind::Webhook,
+        target: &target
+    })
+    .await?;
+    let user = User::factory().create().await?;
+
+    app.post(format!("/alerts/{}/pings", alert.id))
+        .acting_as(&user)
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash("toast", "Test sent.");
+
+    Ok(())
+}

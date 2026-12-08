@@ -336,7 +336,9 @@ function DeliverySummary({ delivery, canSend }: { delivery: Delivery; canSend: b
         ? "Your app didn't accept it."
         : last.status_code === null
           ? 'No response from this destination.'
-          : `This destination returned HTTP ${last.status_code}.`;
+          : last.status_code >= 300 && last.status_code < 400
+            ? `This destination returned HTTP ${last.status_code} and redirected to another address. Update its URL to the final address.`
+            : `This destination returned HTTP ${last.status_code}.`;
 
     const text = {
         pending: 'Sending to your app…',

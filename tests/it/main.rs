@@ -28,6 +28,7 @@ mod mcp;
 mod metrics;
 mod oauth;
 mod openapi;
+mod outbound;
 mod passwords;
 mod rate_limits;
 mod redacted_stderr;
