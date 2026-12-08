@@ -259,7 +259,7 @@ async fn a_send_out_when_another_is_queued_stops_on_failure(_app: Application) -
     let person = Actor::session(User::factory().member().create().await?);
     resends::one(&person, &webhook, Some(app_test)).await?;
 
-    deliveries::deliver(out.id).await?;
+    deliveries::deliver(out.clone()).await?;
 
     assert_eq!(Delivery::find_or_fail(out.id).await?.status, DeliveryStatus::Failed);
     let queued = unfinished(&webhook, app_test).await?;
@@ -275,7 +275,7 @@ async fn a_send_stopped_while_out_stays_stopped(_app: Application) -> laravel::R
     let (source, _) = half_failed().await?;
     let (_, out) = given_up(&source).await?;
 
-    deliveries::deliver(out.id).await?;
+    deliveries::deliver(out.clone()).await?;
 
     let stopped = Delivery::find_or_fail(out.id).await?;
     assert_eq!(stopped.status, DeliveryStatus::Failed);

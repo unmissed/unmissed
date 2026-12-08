@@ -472,6 +472,8 @@ paths:
                                 $ref: '#/components/schemas/ErrorMessage'
                             example:
                                 message: Not Found
+                '422':
+                    $ref: '#/components/responses/Invalid'
                 '429':
                     $ref: '#/components/responses/TooManyRequests'
                 '500':

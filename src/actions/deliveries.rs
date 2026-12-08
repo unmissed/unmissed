@@ -102,7 +102,7 @@ pub async fn queue(sends: &[(WebhookId, DestinationId)]) -> laravel::Result<()> 
 }
 
 /// Claims due deliveries for this worker, holding back any destination that has used up its rate limit...
-pub async fn claim(limit: i64) -> laravel::Result<Vec<DeliveryId>> {
+pub async fn claim(limit: i64) -> laravel::Result<Vec<Delivery>> {
     let now = laravel::now().timestamp();
     let lease = now.plus(LEASE_SECONDS.seconds());
     let second_ago = now.minus(1.seconds());
@@ -143,20 +143,27 @@ pub async fn claim(limit: i64) -> laravel::Result<Vec<DeliveryId>> {
                      ORDER BY due.next_attempt_at, due.id
                      LIMIT {limit}
                  )
-                 RETURNING id, next_attempt_at
+                 -- Checked again on the locked row, in case a send finished it after `due` was read.
+                 AND status IN ('pending', 'retrying')
+                 AND next_attempt_at <= {now}
+                 AND (locked_until IS NULL OR locked_until < {now})
+                 RETURNING *
              )
-             SELECT id FROM claimed ORDER BY next_attempt_at, id"
+             SELECT * FROM claimed ORDER BY next_attempt_at, id"
         )
-        .update_returning_all_as::<DeliveryId>()
+        .update_returning_all_as::<Delivery>()
         .await
     })
     .await
 }
 
-pub async fn deliver(id: DeliveryId) -> laravel::Result<()> {
-    let Some(mut delivery) = Delivery::find(id).await? else {
+/// Sends a delivery as it was claimed. Its `locked_until` is this worker's lease, and the result is
+/// recorded only while the lease is still this worker's.
+pub async fn deliver(mut delivery: Delivery) -> laravel::Result<()> {
+    // A disconnect may have deleted it since the claim, or another worker taken it over.
+    if still_held(&delivery).await?.is_none() {
         return Ok(());
-    };
+    }
     let Some(webhook) = Webhook::find(delivery.webhook_id).await? else {
         return Ok(());
     };
@@ -185,27 +192,31 @@ pub async fn deliver(id: DeliveryId) -> laravel::Result<()> {
     )
     .await;
 
-    create!(DeliveryAttempt {
-        delivery_id: delivery.id,
-        number: number,
-        url: &destination.url,
-        status_code: outcome.status_code,
-        error: outcome.error.clone(),
-        response_body: outcome.response_body.clone(),
-        duration_ms: outcome.duration_ms,
-    })
-    .await?;
-
     if outcome.is_success() {
-        update!(delivery {
-            status: DeliveryStatus::Delivered,
-            attempts_count: number,
-            delivered_at: laravel::now(),
-            locked_until: None::<Timestamp>,
-            last_status_code: outcome.status_code,
-            last_error: None::<String>,
+        let recorded = db::transaction(async |_| {
+            if still_held(&delivery).await?.is_none() {
+                return Ok(false);
+            }
+            record(&delivery, number, &destination.url, &outcome).await?;
+            update!(delivery {
+                status: DeliveryStatus::Delivered,
+                attempts_count: number,
+                delivered_at: laravel::now(),
+                locked_until: None::<Timestamp>,
+                last_status_code: outcome.status_code,
+                last_error: None::<String>,
+            })
+            .await?;
+
+            Ok(true)
         })
         .await?;
+        if !recorded {
+            return lost_lease(&delivery);
+        }
+
+        // After the commit, so this doesn't hold the destination while holding the delivery,
+        // the reverse of the order a disconnect takes them in.
         let now = laravel::now().timestamp();
         db::query!(
             "UPDATE destinations SET last_delivered_at = GREATEST(last_delivered_at, {now})
@@ -233,6 +244,10 @@ pub async fn deliver(id: DeliveryId) -> laravel::Result<()> {
                 .select_one_as::<(Option<Timestamp>, String)>()
                 .await?
                 .unwrap_or((None, destination.url.clone()));
+        let Some(status) = still_held(&delivery).await? else {
+            return Ok(None);
+        };
+        record(&delivery, number, &destination.url, &outcome).await?;
         let wait = if recovered_at.is_some_and(|at| at >= started_at) || url != destination.url {
             BACKOFF_SECONDS[0]
         } else {
@@ -243,10 +258,7 @@ pub async fn deliver(id: DeliveryId) -> laravel::Result<()> {
         let gives_up = next_attempt_at > first_attempt_at(&delivery, now).await?.plus(RETRY_WINDOW_HOURS.hours());
         // A disconnect may have stopped this while it was out, and a resend queued the webhook there
         // again. Bringing this one back would make two sends, so it keeps the status it was given.
-        let status = db::query!("SELECT status FROM deliveries WHERE id = {delivery.id}")
-            .scalar::<String>()
-            .await?;
-        if !matches!(status.as_deref(), Some("pending" | "retrying")) {
+        if !is_unfinished(&status) {
             update!(delivery {
                 attempts_count: number,
                 locked_until: None::<Timestamp>,
@@ -254,7 +266,7 @@ pub async fn deliver(id: DeliveryId) -> laravel::Result<()> {
             })
             .await?;
 
-            return Ok(false);
+            return Ok(Some(false));
         }
 
         update!(delivery {
@@ -271,9 +283,12 @@ pub async fn deliver(id: DeliveryId) -> laravel::Result<()> {
         })
         .await?;
 
-        Ok(gives_up)
+        Ok(Some(gives_up))
     })
     .await?;
+    let Some(gives_up) = gives_up else {
+        return lost_lease(&delivery);
+    };
 
     metrics::count(metrics::ATTEMPTS, destination.id, "failure").await;
     if gives_up {
@@ -288,6 +303,50 @@ pub async fn deliver(id: DeliveryId) -> laravel::Result<()> {
     if let Err(error) = alerts::failed(&destination, &delivery, &problem).await {
         tracing::warn!(destination.id = %destination.id, %error, "Down alert failed");
     }
+
+    Ok(())
+}
+
+/// Locks the delivery and returns its status while this worker may still record its send. Once the
+/// lease runs out, another worker may claim the delivery and send it again; from then on the
+/// delivery's record is theirs, whether their send is still out or already recorded. A delivery
+/// stopped while out, by a disconnect, has no other worker and stays this one's.
+async fn still_held(delivery: &Delivery) -> laravel::Result<Option<String>> {
+    let current =
+        db::query!("SELECT status, locked_until, attempts_count FROM deliveries WHERE id = {delivery.id} FOR UPDATE")
+            .select_one_as::<(String, Option<Timestamp>, i32)>()
+            .await?;
+
+    Ok(current.and_then(|(status, locked_until, attempts_count)| {
+        let held = attempts_count == delivery.attempts_count
+            && (!is_unfinished(&status) || locked_until == delivery.locked_until);
+        held.then_some(status)
+    }))
+}
+
+fn is_unfinished(status: &str) -> bool {
+    matches!(status, "pending" | "retrying")
+}
+
+/// The send still happened, and the worker now holding the delivery sends it again, so it stays
+/// delivered at least once.
+fn lost_lease(delivery: &Delivery) -> laravel::Result<()> {
+    tracing::warn!(delivery.id = %delivery.id, "Delivery lease was taken over, so this send wasn't recorded");
+
+    Ok(())
+}
+
+async fn record(delivery: &Delivery, number: i32, url: &str, outcome: &Outcome) -> laravel::Result<()> {
+    create!(DeliveryAttempt {
+        delivery_id: delivery.id,
+        number: number,
+        url: url,
+        status_code: outcome.status_code,
+        error: outcome.error.clone(),
+        response_body: outcome.response_body.clone(),
+        duration_ms: outcome.duration_ms,
+    })
+    .await?;
 
     Ok(())
 }
@@ -318,11 +377,12 @@ async fn first_attempt_at(delivery: &Delivery, now: Timestamp) -> laravel::Resul
 
 /// Sends every due delivery once, returning how many were sent...
 pub async fn work(batch: i64, concurrency: usize) -> laravel::Result<usize> {
-    let ids = claim(batch).await?;
-    let count = ids.len();
+    let claimed = claim(batch).await?;
+    let count = claimed.len();
 
-    task::map(ids, concurrency, async |id| {
-        if let Err(error) = deliver(id).await {
+    task::map(claimed, concurrency, async |delivery| {
+        let id = delivery.id;
+        if let Err(error) = deliver(delivery).await {
             tracing::error!(delivery.id = %id, %error, "Delivery failed to record");
         }
 
