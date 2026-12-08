@@ -70,7 +70,8 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
     const canSend = !viewer && (admin || !webhook.rejection);
     const pretty = body && webhook.content_type?.includes('json') ? prettyBody(body, webhook.content_type) : null;
 
-    usePoll(3000, { only: ['deliveries'] });
+    // Destinations too, so a disconnect or reconnect in another tab changes what the cards offer.
+    usePoll(3000, { only: ['deliveries', 'destinations'] });
 
     return (
         <>
@@ -256,7 +257,14 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                                         <StatusBadge status={delivery.status} />
                                     </div>
                                 </div>
-                                <DeliverySummary delivery={delivery} canSend={canSend} />
+                                <DeliverySummary
+                                    delivery={delivery}
+                                    canSend={canSend}
+                                    admin={admin}
+                                    connected={destinations.some(
+                                        (destination) => destination.id === delivery.destination_id,
+                                    )}
+                                />
                                 {delivery.attempts.length > 0 && (
                                     <ol className="divide-y divide-line">
                                         {delivery.attempts.map((attempt) => (
@@ -330,7 +338,17 @@ function Stat({ label, value, title, mono }: { label: string; value: string; tit
     );
 }
 
-function DeliverySummary({ delivery, canSend }: { delivery: Delivery; canSend: boolean }) {
+function DeliverySummary({
+    delivery,
+    canSend,
+    admin,
+    connected,
+}: {
+    delivery: Delivery;
+    canSend: boolean;
+    admin: boolean;
+    connected: boolean;
+}) {
     const last = delivery.attempts[0];
     const cause = !last
         ? "Your app didn't accept it."
@@ -339,6 +357,17 @@ function DeliverySummary({ delivery, canSend }: { delivery: Delivery; canSend: b
           : [301, 302, 303, 307, 308].includes(last.status_code)
             ? `This destination returned HTTP ${last.status_code} and redirected to another address. Update its URL to the final address.`
             : `This destination returned HTTP ${last.status_code}.`;
+    const resendHere = canSend ? 'Resend to send it there again.' : 'Ask an admin to resend it.';
+    const stopped = {
+        disconnected: `Stopped when this destination was disconnected. ${
+            connected
+                ? resendHere
+                : admin
+                  ? 'Connect it again to resend it.'
+                  : 'Ask an admin to connect it again to resend it.'
+        }`,
+        replaced: 'Replaced by a newer resend to this destination.',
+    };
 
     const text = {
         pending: 'Sending to your app…',
@@ -349,7 +378,9 @@ function DeliverySummary({ delivery, canSend }: { delivery: Delivery; canSend: b
         delivered: delivery.delivered_at
             ? `Your app accepted it ${timeAgo(delivery.delivered_at)}.`
             : 'Your app accepted it.',
-        failed: `${cause} Unmissed stopped trying after 3 days. ${canSend ? 'Resend once your app is fixed.' : 'Ask an admin to resend it once your app is fixed.'}`,
+        failed: delivery.stop_reason
+            ? stopped[delivery.stop_reason]
+            : `${cause} Unmissed stopped trying after 3 days. ${canSend ? 'Resend once your app is fixed.' : 'Ask an admin to resend it once your app is fixed.'}`,
     }[delivery.status];
 
     return (

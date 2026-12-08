@@ -229,6 +229,7 @@ pub async fn details(me: &Actor, webhook: Webhook, full: bool) -> laravel::Resul
                      delivery,
                      url,
                      attempts,
+                     ..
                  }| DeliveryView {
                     id: delivery.id,
                     destination_id: delivery.destination_id,

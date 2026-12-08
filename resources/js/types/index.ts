@@ -2,6 +2,9 @@ export type Role = 'admin' | 'member' | 'viewer';
 
 export type DeliveryStatus = 'pending' | 'retrying' | 'delivered' | 'failed';
 
+/** Why Unmissed stopped a delivery before giving up on it. */
+export type StopReason = 'disconnected' | 'replaced';
+
 export type SignatureScheme =
     | 'stripe'
     | 'github'
@@ -152,6 +155,7 @@ export interface Delivery {
     delivered_at: string | null;
     last_status_code: number | null;
     last_error: string | null;
+    stop_reason: StopReason | null;
     created_at: string;
     attempts: DeliveryAttempt[];
 }

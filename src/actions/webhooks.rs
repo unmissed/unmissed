@@ -6,8 +6,8 @@ use serde::Serialize;
 use crate::actions::actor::Actor;
 use crate::actions::{agent_safe, dedupe, deliveries, destinations, filters, metrics, signatures};
 use crate::models::{
-    Connection, Delivery, DeliveryAttempt, DeliveryStatus, Destination, DestinationId, Role, Source, TeamPolicy,
-    Webhook, WebhookId,
+    Connection, Delivery, DeliveryAttempt, DeliveryStatus, Destination, DestinationId, Role, Source, StopReason,
+    TeamPolicy, Webhook, WebhookId,
 };
 
 /// What a secret header's value is saved as, so a team member can't read the secret from a webhook.
@@ -220,6 +220,8 @@ pub struct DeliveryWithAttempts {
     pub delivery: Delivery,
     /// Where it went. A delivery can be to a destination the source no longer sends to.
     pub url: Option<String>,
+    /// Why Unmissed stopped it, when it didn't give up on its own.
+    pub stop_reason: Option<StopReason>,
     pub attempts: Vec<DeliveryAttempt>,
 }
 
@@ -264,9 +266,11 @@ pub async fn show(actor: &Actor, webhook: Webhook) -> laravel::Result<Details> {
                 .drain(..)
                 .partition(|attempt| attempt.delivery_id == delivery.id);
             attempts = rest;
+            let stop_reason = delivery.stop_reason();
             delivery.last_error = delivery.last_error.map(|text| destinations::error(actor, &text));
 
             DeliveryWithAttempts {
+                stop_reason,
                 url: addresses
                     .iter()
                     .find(|destination| destination.id == delivery.destination_id)

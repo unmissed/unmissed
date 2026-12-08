@@ -2,7 +2,8 @@ use app::actions::oauth::{self, Resource};
 use app::actions::{deliveries, webhooks};
 use app::models::{
     ApiToken, AuditAction, AuditEntry, Connection, Delivery, DeliveryStatus, Destination, DestinationId, FilterOn,
-    OauthGrant, OauthToken, Role, Scope, SignatureScheme, Source, SourceId, TokenKind, User, Webhook, WebhookId,
+    OauthGrant, OauthToken, Role, Scope, SignatureScheme, Source, SourceId, StopReason, TokenKind, User, Webhook,
+    WebhookId,
 };
 use laravel::http::client;
 use laravel::model::{create, update};
@@ -144,6 +145,25 @@ async fn failing() -> laravel::Result<(Source, Destination, Webhook)> {
     .await?;
 
     Ok((source, destination, webhook))
+}
+
+#[laravel::test]
+async fn show_webhook_says_why_a_send_was_stopped(app: Application) -> laravel::Result<()> {
+    let (_, _, webhook) = failing().await?;
+    let mut delivery = Delivery::first_where(Delivery::webhook_id.eq(webhook.id))
+        .await?
+        .expect("the webhook is forwarded");
+    update!(delivery {
+        last_error: Some(StopReason::Disconnected.message().to_owned()),
+    })
+    .await?;
+    let (_, token) = token_for(Role::Viewer).await?;
+
+    let shown = structured(&app, &token, "show_webhook", json!({ "id": webhook.id })).await;
+    assert_eq!(shown["deliveries"][0]["status"], "failed");
+    assert_eq!(shown["deliveries"][0]["last_error"], StopReason::Disconnected.message());
+
+    Ok(())
 }
 
 #[laravel::test]

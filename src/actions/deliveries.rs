@@ -134,19 +134,24 @@ pub async fn claim(limit: i64) -> laravel::Result<Vec<Delivery>> {
                  FROM destinations dst
                  WHERE dst.rate_limit IS NOT NULL
              ),
+             picked AS (
+                 SELECT d.id FROM deliveries d
+                 JOIN due ON due.id = d.id
+                 LEFT JOIN budgets ON budgets.id = due.destination_id
+                 WHERE (budgets.id IS NULL OR due.position <= budgets.remaining)
+                   -- Checked again on the locked row, in case a send finished it after `due` was read.
+                   AND d.status IN ('pending', 'retrying')
+                   AND d.next_attempt_at <= {now}
+                   AND (d.locked_until IS NULL OR d.locked_until < {now})
+                 ORDER BY d.next_attempt_at, d.id
+                 LIMIT {limit}
+                 -- One held by a send being recorded, a disconnect or a resend is left for the next
+                 -- round rather than waited on.
+                 FOR UPDATE OF d SKIP LOCKED
+             ),
              claimed AS (
                  UPDATE deliveries SET locked_until = {lease}
-                 WHERE id IN (
-                     SELECT due.id FROM due
-                     LEFT JOIN budgets ON budgets.id = due.destination_id
-                     WHERE budgets.id IS NULL OR due.position <= budgets.remaining
-                     ORDER BY due.next_attempt_at, due.id
-                     LIMIT {limit}
-                 )
-                 -- Checked again on the locked row, in case a send finished it after `due` was read.
-                 AND status IN ('pending', 'retrying')
-                 AND next_attempt_at <= {now}
-                 AND (locked_until IS NULL OR locked_until < {now})
+                 WHERE id IN (SELECT id FROM picked)
                  RETURNING *
              )
              SELECT * FROM claimed ORDER BY next_attempt_at, id"

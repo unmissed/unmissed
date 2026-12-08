@@ -15,7 +15,7 @@ pub use alert::{Alert, AlertId, AlertKind};
 pub use api_token::{ApiToken, ApiTokenId};
 pub use audit_entry::{AuditAction, AuditEntry, AuditEntryId, AuditKind, AuditVia, Change};
 pub use connection::{Connection, ConnectionId};
-pub use delivery::{Delivery, DeliveryAttempt, DeliveryAttemptId, DeliveryId, DeliveryStatus};
+pub use delivery::{Delivery, DeliveryAttempt, DeliveryAttemptId, DeliveryId, DeliveryStatus, StopReason};
 pub use destination::{Destination, DestinationId, FilterOn, RatePer};
 pub use id::{Id, InvalidId, Prefixed};
 pub use invite::{Invite, InviteId};
