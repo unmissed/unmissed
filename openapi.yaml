@@ -380,11 +380,13 @@ paths:
 
                 The stream has three kinds of event:
 
-                - `ready` comes first. Its data is the ID the stream starts after, as text: `after` when
-                  you give it, otherwise the source's newest webhook, or `wh_00000000000000000000000000` if it has none.
+                - `ready` comes first. Its data is an ID to resume after, as text: `after` when you give
+                  it, otherwise one that marks where this stream started. It isn't any webhook's ID, but
+                  sorts like one received just then.
                 - `webhook` is one webhook. Its `id` field is the webhook's ID, and its data is a
-                  `StreamedWebhook` as JSON (see the schema below). Webhooks come oldest first, including
-                  ones Unmissed rejected or marked as duplicates.
+                  `StreamedWebhook` as JSON (see the schema below). Webhooks come in the order they were
+                  saved, including ones Unmissed rejected or marked as duplicates. That isn't always ID
+                  order, since one can be saved after a webhook with a higher ID.
                 - `ping` comes about every 15 seconds, so a client can tell a quiet source from a dead
                   connection. Ignore its data, which is a single line break.
 
@@ -398,12 +400,15 @@ paths:
                 Of the apps that connect with OAuth, only the `unmissed` CLI can open the stream, since it
                 sends every header. Other apps get `403`.
 
-                To pick up after a dropped connection, pass the highest webhook ID you've received as
-                `after`, or the `ready` ID if you haven't received any. IDs sort as text. The stream then
-                first sends the source's webhooks from the last 30 seconds again, up to and including
-                `after`, since one can be saved after a webhook with a higher ID. Skip the ones you already
-                have. A webhook can also arrive out of ID order for the same reason, so keep the highest
-                ID, not the latest.
+                To pick up after a dropped connection, pass the `cursor` of the last webhook you handled.
+                The stream then sends exactly the webhooks it hadn't sent yet, and never one saved before
+                the first stream started. If you haven't received a webhook yet, pass the `ready` ID as
+                `after` instead.
+
+                `after` also takes the highest webhook ID you've received (IDs sort as text). The stream
+                then first sends again the webhooks from the last minute below `after` that were still
+                being saved when `after` was, since one can be saved after a webhook with a higher ID.
+                Skip the ones you already have. Then it sends every webhook above `after`, in ID order.
             tags: [Sources]
             security:
                 - apiToken: []
@@ -415,13 +420,21 @@ paths:
                   description: The source's ID, from [List sources](#tag/Sources/operation/listSources).
                   schema:
                       $ref: '#/components/schemas/SourceId'
+                - name: cursor
+                  in: query
+                  required: false
+                  description: |
+                      Pick up exactly where a dropped stream left off: the `cursor` of the last webhook
+                      you handled. Use it as given; anything else gets `422`. Takes the place of `after`.
+                  schema:
+                      type: string
                 - name: after
                   in: query
                   required: false
                   description: |
-                      Start after this webhook, to pick up where a dropped stream left off. Without it,
-                      the stream starts with the next new webhook. `wh_00000000000000000000000000` sends everything
-                      the source still has. An ID that isn't a webhook's gets `422`.
+                      Start after this webhook, to pick up where a dropped stream left off. Without it or
+                      `cursor`, the stream starts with the next new webhook. `wh_00000000000000000000000000`
+                      sends everything the source still has. An ID that isn't a webhook's gets `422`.
                   schema:
                       $ref: '#/components/schemas/WebhookId'
             responses:
@@ -437,7 +450,7 @@ paths:
                                 data: wh_01m8tg8fa0ekwv8qgh0r3ek34a
 
                                 event: webhook
-                                data: {"id":"wh_01m8tg8fsmeegv9dm2v41zzgs0","method":"POST","headers":[["content-type","application/json"],["stripe-signature","t=1764936000,v1=5257a8..."]],"body":"eyJpZCI6ImV2XzEifQ==","rejection":null,"duplicate_of":null,"created_at":"2026-12-05T12:00:00Z"}
+                                data: {"id":"wh_01m8tg8fsmeegv9dm2v41zzgs0","method":"POST","headers":[["content-type","application/json"],["stripe-signature","t=1764936000,v1=5257a8..."]],"body":"eyJpZCI6ImV2XzEifQ==","rejection":null,"duplicate_of":null,"created_at":"2026-12-05T12:00:00Z","cursor":"MTQ1MjYwNToxNDUyNjA1Og"}
                                 id: wh_01m8tg8fsmeegv9dm2v41zzgs0
 
                                 event: ping
@@ -2698,6 +2711,12 @@ components:
                     type: string
                     format: date-time
                     description: When Unmissed received it.
+                cursor:
+                    type: [string, 'null']
+                    description: |
+                        Pass this as `cursor` to pick up after this webhook. `null` while the stream is
+                        catching up after `after`; keep the cursor you had, or resume with `after` if you
+                        have none.
             additionalProperties: false
         Received:
             type: object
