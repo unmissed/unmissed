@@ -23,7 +23,7 @@ bench/run --quick all         # every scenario, with short holds, for a first lo
 bench/run all                 # every scenario with the full 10-minute hold
 ```
 
-Each run builds the image from this checkout (`unmissed-bench:local`; `--no-build` reuses it), then for each scenario:
+Each run builds the image from this checkout (`unmissed-bench:local`; `--no-build` reuses it) and keeps to that build for the whole run, even if the tag is rebuilt meanwhile. Then for each scenario it:
 
 1. starts a stack of its own: Postgres, the app (`web`), the worker (`deliveries:work`) and a sink that stands in for your app,
 2. creates the admin with the setup code from the server log, makes an API token, and adds a source and its destinations through the API,
@@ -32,7 +32,7 @@ Each run builds the image from this checkout (`unmissed-bench:local`; `--no-buil
 5. sends a burst as fast as 64 connections can, then times the worker draining what it left,
 6. removes the stack and its volume.
 
-`--max-rate` caps every rate tried, the warm-up and the first probe included.
+`--max-rate` (a whole number) caps every rate tried, the warm-up and the first probe included.
 
 | Option | Default | |
 | --- | --- | --- |
@@ -69,7 +69,7 @@ Each service has CPU and memory limits, so a run doesn't take over the machine a
 
 Each step prints a line as it ends, with why it didn't hold when it didn't. Before each step, the run waits up to five minutes for the backlog the last step left to clear. If it doesn't, the next step starts on a fresh stack, marked `fresh stack` in its line and next to a sustained rate found from then on, since it runs on an emptier database than the steps before it. If a fresh stack can't keep up with its warm-up either, the scenario stops with an error.
 
-A step also doesn't hold when more sends fail than the scenario's sink is set to fail, by over two percentage points: that means the sink, the network or the worker's connections are failing, not just the destination it plays.
+A step also doesn't hold when more sends fail than the scenario's sink is set to fail, by over two percentage points plus what chance explains for that many sends: that means the sink, the network or the worker's connections are failing, not just the destination it plays. Nor does it hold when the worker sent fewer than half as many as the deliveries queued during the step, which a small backlog at a low rate wouldn't show.
 
 The run prints a table and saves it, with every step and a per-second sample file for each scenario, under `bench/results/<time>-<run>/`. That folder isn't committed. In the samples, `due` is deliveries waiting to be sent now and `waiting` is retries scheduled for later. With a failing destination, `waiting` grows for as long as the run lasts, since each failed send waits longer before its next try; the retries count as load once they're due.
 
@@ -81,10 +81,10 @@ The run prints a table and saves it, with every step and a per-second sample fil
 | Errors | Requests that failed or didn't answer 2xx, out of all sent. |
 | Sends/s | Sends the worker made during the hold, retries and failed sends included. With a filter or fan-out it differs from the ingest rate. |
 | Max backlog | The most deliveries due and not yet sent at once during the hold. |
-| Flat | At the end of the hold (the median of its last five seconds), the backlog was within two seconds' work, or it was shrinking. A worker a few percent short builds more than that over a long hold. A step with fewer backlog samples than half its seconds doesn't hold, rather than being judged on missing data. |
+| Flat | At the end of the hold (the median of its last five seconds), the backlog was within two seconds' work, or it was shrinking. A worker a few percent short builds more than that over a long hold. A step with a gap of more than five seconds in its backlog samples, at the end included, doesn't hold, rather than being judged on missing data. |
 | Burst/s (p99 ms) | Webhooks a second accepted while 64 connections send as fast as they can, that burst's p99, and its errors if any. Ingest alone: the worker falls behind and catches up afterwards. |
-| Drain sends/s | Sends a second from the burst's last webhook until the backlog clears, or a minute at most (`not done` if it didn't clear), with nothing else coming in. Compare it with Sends/s: if it's lower, the worker slows down as its backlog grows, so a backlog won't clear by itself under steady load. |
+| Drain sends/s | Sends a second from the burst's last webhook until the first sample with nothing due, or a minute at most (`not done` if it didn't clear), with nothing else coming in. Both ends are on the database's clock. Compare it with Sends/s: if it's lower, the worker slows down as its backlog grows, so a backlog won't clear by itself under steady load. |
 
-The second table has a row for the sustained hold and one for the lowest rate above it that didn't hold, with why it didn't in Notes. It shows peak CPU (100% is one core; `-` means no sample) and memory per container, Postgres connections, and the k6 VUs in use out of the most it may start. Use it to see what limits a scenario: a container near its CPU limit, Postgres connections at the pool size, or k6 itself. When k6 is near its CPU limit, the reason says so and the load generator, not Unmissed, set the ceiling. When k6 dropped requests with all its VUs busy, Unmissed answered too slowly to keep up.
+The second table has a row for the sustained hold and one for the lowest rate above it that didn't hold, with why it didn't in Notes. It shows peak CPU (100% is one core; `-` means no sample) and memory per container, Postgres connections, and the most k6 VUs busy at once out of the most it may start. Use it to see what limits a scenario: a container near its CPU limit, Postgres connections at the pool size, or k6 itself. When k6 is near its CPU limit, Notes says so and the load generator may have set the ceiling rather than Unmissed. Dropped requests with the busy VUs near the limit point to Unmissed answering too slowly; with VUs to spare and k6's CPU at its limit, they point to k6.
 
 Everything runs on one machine, the load generator included, so the numbers are for comparing runs and changes rather than a promise of what a dedicated server does.

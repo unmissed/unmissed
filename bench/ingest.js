@@ -70,7 +70,8 @@ export function handleSummary(data) {
         rate: metric('http_reqs').rate || 0,
         failed: metric('http_req_failed').passes || 0,
         dropped: metric('dropped_iterations').count || 0,
-        vus: metric('vus_max').max || 0,
+        // The most VUs k6 saw busy at once; vus_max would only count the ones it had started.
+        vus: metric('vus').max ?? null,
         maxVUs: __ENV.MODE === 'burst' ? Number(__ENV.VUS || 64) : maxVUs,
         p50: duration.med || 0,
         p95: duration['p(95)'] || 0,
