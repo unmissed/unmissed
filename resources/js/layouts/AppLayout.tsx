@@ -35,7 +35,7 @@ const items: NavItem[] = [
 ];
 
 const navLinkClass =
-    'group/nav flex min-h-10 items-center gap-3 rounded-control px-3 text-[15px] font-medium whitespace-nowrap text-fg transition-colors duration-150 ease-out hover:bg-sidebar-hover aria-[current=page]:bg-sidebar-current pointer-coarse:min-h-11';
+    'group/nav flex min-h-9 items-center gap-2.5 rounded-control px-2.5 text-sm font-medium whitespace-nowrap text-fg transition-colors duration-150 ease-out hover:bg-sidebar-hover aria-[current=page]:bg-sidebar-current pointer-coarse:min-h-11';
 
 /** Names an icon-only control in the folded sidebar. */
 function RailTip({ children }: { children: ReactNode }) {
@@ -73,7 +73,7 @@ function Navigation({ path, role, rail = false }: { path: string; role: Role; ra
                                             aria-current={current(item)}
                                             className={cn(
                                                 navLinkClass,
-                                                rail && 'collapsed:w-11 collapsed:justify-center collapsed:px-0',
+                                                rail && 'collapsed:w-9 collapsed:justify-center collapsed:px-0',
                                             )}
                                         />
                                     }
@@ -81,7 +81,7 @@ function Navigation({ path, role, rail = false }: { path: string; role: Role; ra
                                     <item.icon
                                         aria-hidden
                                         weight="fill"
-                                        className="size-5 shrink-0 text-fg-faint transition-colors duration-150 group-hover/nav:text-fg-subtle group-aria-[current=page]/nav:text-accent"
+                                        className="size-4.5 shrink-0 text-fg-faint transition-colors duration-150 group-hover/nav:text-fg-subtle group-aria-[current=page]/nav:text-accent"
                                     />
                                     <span className={cn(rail && 'collapsed:sr-only')}>{item.label}</span>
                                 </Tooltip.Trigger>
@@ -106,11 +106,11 @@ function SidebarToggle() {
                         type="button"
                         aria-label={label}
                         onClick={() => setSidebarCollapsed(!folded)}
-                        className="grid size-8 shrink-0 place-items-center rounded-control text-fg-subtle transition-colors duration-150 hover:bg-sidebar-hover hover:text-fg collapsed:size-11 pointer-coarse:size-11"
+                        className="grid size-8 shrink-0 place-items-center rounded-control text-fg-subtle transition-colors duration-150 hover:bg-sidebar-hover hover:text-fg collapsed:size-9 pointer-coarse:size-11"
                     />
                 }
             >
-                <SidebarSimpleIcon aria-hidden className="size-5" />
+                <SidebarSimpleIcon aria-hidden className="size-4.5" />
             </Tooltip.Trigger>
             <RailTip>{label}</RailTip>
         </Tooltip.Root>
@@ -141,7 +141,7 @@ function Home({ className, rail = false }: { className?: string; rail?: boolean 
                         <Logo alt="Unmissed" className={className} />
                     </span>
                     <span className="hidden collapsed:flex">
-                        <Mascot className="size-7" />
+                        <Mascot className="size-6" />
                     </span>
                 </>
             ) : (
@@ -193,7 +193,7 @@ export default function AppLayout({ title, children }: { title?: string; childre
     const role = user?.role ?? 'viewer';
 
     return (
-        <div className="min-h-dvh lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:bg-sidebar lg:transition-[grid-template-columns] lg:duration-200 lg:ease-out lg:collapsed:grid-cols-[4.25rem_minmax(0,1fr)] motion-reduce:transition-none">
+        <div className="min-h-dvh lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:bg-sidebar lg:transition-[grid-template-columns] lg:duration-200 lg:ease-out lg:collapsed:grid-cols-[3.75rem_minmax(0,1fr)] motion-reduce:transition-none">
             <Head title={title ? `${title} · Unmissed` : 'Unmissed'} />
 
             <header className="sticky top-0 z-40 flex h-14 items-center justify-between border-b border-sidebar-line bg-sidebar px-4 lg:hidden">
@@ -206,7 +206,7 @@ export default function AppLayout({ title, children }: { title?: string; childre
 
             <aside className="sticky top-0 hidden h-dvh flex-col overflow-hidden px-3 pt-5 pb-3 lg:flex">
                 <Tooltip.Provider delay={200}>
-                    <div className="mb-6 flex items-center justify-between gap-2 pl-3 collapsed:flex-col collapsed:gap-3 collapsed:pl-0">
+                    <div className="mb-6 flex items-center justify-between gap-2 pl-2.5 collapsed:flex-col collapsed:gap-3 collapsed:pl-0">
                         <Home className="h-5.5 w-auto" rail />
                         <SidebarToggle />
                     </div>

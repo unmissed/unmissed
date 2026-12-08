@@ -18,9 +18,9 @@ import { setTheme, storedTheme, type Theme } from '@/lib/theme';
 import type { Role } from '@/types';
 
 const itemClass =
-    'flex min-h-10 w-full items-center gap-3 rounded-control px-2.5 text-left text-sm text-fg -outline-offset-2 transition-colors duration-100 select-none data-highlighted:bg-wash aria-[current=page]:font-semibold pointer-coarse:min-h-11';
+    'flex min-h-9 w-full items-center gap-2.5 rounded-control px-2.5 text-left text-sm text-fg -outline-offset-2 transition-colors duration-100 select-none data-highlighted:bg-wash aria-[current=page]:font-semibold pointer-coarse:min-h-11';
 
-const iconClass = 'size-4.5 shrink-0 text-fg-subtle';
+const iconClass = 'size-4 shrink-0 text-fg-subtle';
 
 const separatorClass = 'mx-2.5 my-1.5 h-px bg-line';
 
@@ -84,23 +84,20 @@ export default function UserMenu({
                     'flex min-w-0 shrink-0 items-center gap-2.5 text-fg-muted transition-colors duration-150 hover:bg-sidebar-hover hover:text-fg data-popup-open:bg-sidebar-hover data-popup-open:text-fg',
                     compact
                         ? 'rounded-full p-1.5'
-                        : 'w-full rounded-xl p-2 collapsed:w-11 collapsed:justify-center collapsed:rounded-full collapsed:p-1',
+                        : 'w-full rounded-xl p-1.5 collapsed:w-9 collapsed:justify-center collapsed:rounded-full collapsed:p-0.5',
                 )}
             >
                 <span
                     aria-hidden
-                    className={cn(
-                        'grid shrink-0 place-items-center rounded-full bg-inverse font-bold text-on-inverse',
-                        compact ? 'size-8 text-sm' : 'size-9 text-[15px]',
-                    )}
+                    className="grid size-8 shrink-0 place-items-center rounded-full bg-inverse text-sm font-bold text-on-inverse"
                 >
                     {email.charAt(0).toUpperCase()}
                 </span>
                 {!compact && (
                     <>
                         <span aria-hidden className="min-w-0 flex-1 text-left leading-tight collapsed:hidden">
-                            <span className="block truncate text-sm font-semibold text-fg">{email}</span>
-                            <span className="block text-[13px]">{roles[role]}</span>
+                            <span className="block truncate text-[13px] font-semibold text-fg">{email}</span>
+                            <span className="block text-xs">{roles[role]}</span>
                         </span>
                         <CaretUpDownIcon weight="bold" aria-hidden className="size-4 shrink-0 collapsed:hidden" />
                     </>
@@ -115,7 +112,7 @@ export default function UserMenu({
                     collisionPadding={16}
                     className="z-50"
                 >
-                    <Menu.Popup className="w-72 max-h-(--available-height) max-w-[calc(100vw-2rem)] origin-(--transform-origin) overflow-y-auto overscroll-contain rounded-panel bg-raised p-1.5 shadow-lg ring-1 ring-line outline-hidden transition-[opacity,scale] duration-150 ease-out data-ending-style:scale-95 data-ending-style:opacity-0 data-ending-style:duration-100 data-starting-style:scale-95 data-starting-style:opacity-0">
+                    <Menu.Popup className="w-64 max-h-(--available-height) max-w-[calc(100vw-2rem)] origin-(--transform-origin) overflow-y-auto overscroll-contain rounded-panel bg-raised p-1.5 shadow-lg ring-1 ring-line outline-hidden transition-[opacity,scale] duration-150 ease-out data-ending-style:scale-95 data-ending-style:opacity-0 data-ending-style:duration-100 data-starting-style:scale-95 data-starting-style:opacity-0">
                         <Menu.Group>
                             {/* The phone's top bar shows only the initial, so its menu names the account. */}
                             {compact ? (
@@ -141,7 +138,7 @@ export default function UserMenu({
                                 ))}
                         </Menu.Group>
                         <Menu.Separator className={separatorClass} />
-                        <Menu.Group className="flex min-h-10 items-center gap-3 pr-1 pl-2.5 pointer-coarse:min-h-11">
+                        <Menu.Group className="flex min-h-9 items-center gap-2.5 pr-1 pl-2.5 pointer-coarse:min-h-11">
                             <CircleHalfIcon aria-hidden className={iconClass} />
                             <Menu.GroupLabel className="text-sm text-fg">Theme</Menu.GroupLabel>
                             <Menu.RadioGroup
@@ -157,9 +154,9 @@ export default function UserMenu({
                                         key={option.value}
                                         value={option.value}
                                         title={option.label}
-                                        className="grid h-7 w-8 place-items-center rounded-[0.5rem] text-fg-subtle transition-colors duration-100 select-none data-checked:bg-raised data-checked:text-fg data-checked:ring-1 data-checked:ring-line-strong data-highlighted:text-fg pointer-coarse:h-9 pointer-coarse:w-10"
+                                        className="grid h-6 w-7 place-items-center rounded-[0.5rem] text-fg-subtle transition-colors duration-100 select-none data-checked:bg-raised data-checked:text-fg data-checked:ring-1 data-checked:ring-line-strong data-highlighted:text-fg pointer-coarse:h-9 pointer-coarse:w-10"
                                     >
-                                        <option.icon aria-hidden className="size-4" />
+                                        <option.icon aria-hidden className="size-3.5" />
                                         <span className="sr-only">{option.label}</span>
                                     </Menu.RadioItem>
                                 ))}
