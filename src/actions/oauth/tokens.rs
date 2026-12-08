@@ -228,7 +228,7 @@ async fn refresh(params: &TokenParams) -> laravel::Result<Result<Tokens, TokenEr
         let Some(grant) = lock(grant.id).await? else {
             return refused("invalid_grant", "This app was disconnected. Connect again.");
         };
-        if grant.is_idle() {
+        if grant.is_idle() || refresh.expires_at <= laravel::now().timestamp() {
             return refused("invalid_grant", "This app went unused too long. Connect again.");
         }
         let rotated = update!(

@@ -15,7 +15,7 @@ use serde_json::json;
 
 use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
-use crate::models::{AuditAction, OauthGrant, Scope, User, UserId};
+use crate::models::{AuditAction, OauthGrant, OauthGrantId, Scope, User, UserId};
 
 /// What `scopes_supported` lists. `write` is full access and includes `read`.
 pub const SCOPES: [&str; 2] = ["read", "write"];
@@ -162,22 +162,39 @@ async fn working_grants(user_id: UserId) -> laravel::Result<Vec<OauthGrant>> {
         .map(|grants| grants.into_iter().filter(|grant| !grant.is_idle()).collect())
 }
 
-/// Disconnects an app on every computer it's signed in on with `grant`'s access. Their tokens
-/// stop working at once. Returns how many computers were signed out.
-pub async fn revoke(actor: &Actor, grant: &OauthGrant) -> laravel::Result<usize> {
-    if grant.user_id != actor.user.id {
-        laravel::abort!(404);
-    }
-
+/// Disconnects an app on every computer it's signed in on with the access grant `id` has now.
+/// Their tokens stop working at once. Returns that grant and how many computers were signed out,
+/// or none when it had already ended, such as when the app signed itself out on that computer.
+pub async fn revoke(actor: &Actor, id: OauthGrantId) -> laravel::Result<Option<(OauthGrant, usize)>> {
     db::transaction(async |_| {
+        // Takes turns with password changes, role changes and approvals, which delete or change
+        // these grants too, so none of them can deadlock with this.
+        User::lock_team().await?;
+        let Some(grant) = OauthGrant::query()
+            .filter(OauthGrant::id.eq(id))
+            .filter(OauthGrant::user_id.eq(actor.user.id))
+            .first()
+            .await?
+        else {
+            return Ok(None);
+        };
+        // Idle ones too, so a refresh that started just before one went idle can't outlast this.
+        let group = OauthGrant::query()
+            .filter(OauthGrant::user_id.eq(grant.user_id))
+            .filter(OauthGrant::client_id.eq(&grant.client_id))
+            .filter(OauthGrant::resource.eq(&grant.resource))
+            .filter(OauthGrant::scope.eq(grant.scope))
+            .get()
+            .await?;
+
         let mut signed_out = 0;
-        for same in working_grants(grant.user_id).await? {
-            if same.is_same_app(grant) && sign_out(actor, &same).await? {
+        for same in group {
+            if sign_out(actor, &same).await? && !same.is_idle() {
                 signed_out += 1;
             }
         }
 
-        Ok(signed_out)
+        Ok(Some((grant, signed_out)))
     })
     .await
 }

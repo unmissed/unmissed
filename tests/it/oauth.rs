@@ -646,16 +646,26 @@ async fn people_see_and_disconnect_their_apps(app: Application) -> laravel::Resu
         .equals("apps.0.api", "mcp")
         .equals("apps.0.sends_back_to", "127.0.0.1");
 
+    // Someone else's app looks the same as one already gone, and stays connected.
     app.delete(format!("/connected-apps/{}", grant.id))
         .acting_as(&other)
+        .follow_redirects()
         .await
-        .assert_not_found();
+        .assert_inertia()
+        .flash(
+            "toast",
+            "That sign-in already ended. If the app is still listed, disconnect it again.",
+        );
+    app.assert_database_count("oauth_grants", 1).await;
     app.delete(format!("/connected-apps/{}", grant.id))
         .acting_as(&user)
         .follow_redirects()
         .await
         .assert_inertia()
-        .flash("toast", "Disconnected. Unmissed CLI can no longer reach Unmissed.")
+        .flash(
+            "toast",
+            "Disconnected. Unmissed CLI can no longer reach the MCP server.",
+        )
         .has_count("apps", 0);
 
     app.post("/oauth/token")
@@ -710,7 +720,7 @@ async fn an_app_on_several_computers_shows_once_and_disconnects_everywhere(app: 
         .assert_inertia()
         .flash(
             "toast",
-            "Disconnected on 2 computers. Unmissed CLI can no longer reach Unmissed.",
+            "Disconnected on 2 computers. Unmissed CLI can no longer reach the API.",
         )
         .has_count("apps", 1)
         .equals("apps.0.api", "mcp");
@@ -738,6 +748,86 @@ async fn an_app_on_several_computers_shows_once_and_disconnects_everywhere(app: 
     }
 
     Ok(())
+}
+
+#[laravel::test]
+async fn disconnecting_from_a_page_loaded_before_a_sign_out_says_so(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let laptop = connect(&app, &user, Resource::Api, "write").await;
+    let desktop = connect(&app, &user, Resource::Api, "write").await;
+    let grants = api_grants(&user).await?;
+    app.get("/password/edit")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("apps.0.id", grants[1].id.to_string())
+        .equals("apps.0.computers", 2);
+
+    // The desktop, whose sign-in names the entry, signs itself out before the person clicks
+    // Disconnect on the page they already had open.
+    app.post("/oauth/revoke")
+        .form([
+            ("token", desktop["refresh_token"].as_str().expect("a refresh token")),
+            ("client_id", clients::CLI),
+        ])
+        .await
+        .assert_ok();
+    app.delete(format!("/connected-apps/{}", grants[1].id))
+        .acting_as(&user)
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash(
+            "toast",
+            "That sign-in already ended. If the app is still listed, disconnect it again.",
+        )
+        .equals("apps.0.id", grants[0].id.to_string())
+        .equals("apps.0.computers", 1);
+
+    app.delete(format!("/connected-apps/{}", grants[0].id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+    app.post("/oauth/token")
+        .form(refresh_form(laptop["refresh_token"].as_str().expect("a refresh token")))
+        .await
+        .assert_status(400);
+    app.assert_database_count("oauth_grants", 0).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn disconnecting_also_ends_sign_ins_that_went_idle(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    connect(&app, &user, Resource::Api, "write").await;
+    connect(&app, &user, Resource::Api, "write").await;
+    let grants = api_grants(&user).await?;
+    update!(OauthGrant::query().filter(OauthGrant::id.eq(grants[0].id)) {
+        last_used_at: Some(OauthGrant::idle_cutoff().minus(1.hours()))
+    })
+    .await?;
+
+    app.delete(format!("/connected-apps/{}", grants[1].id))
+        .acting_as(&user)
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash("toast", "Disconnected. Unmissed CLI can no longer reach the API.")
+        .has_count("apps", 0);
+    app.assert_database_count("oauth_grants", 0).await;
+
+    Ok(())
+}
+
+/// The person's grants for the API, oldest first.
+async fn api_grants(user: &User) -> laravel::Result<Vec<OauthGrant>> {
+    OauthGrant::query()
+        .filter(OauthGrant::user_id.eq(user.id))
+        .filter(OauthGrant::resource.eq(Resource::Api.uri()))
+        .order_by(OauthGrant::id.asc())
+        .get()
+        .await
 }
 
 // A test's queries share one connection, so the requests in these two interleave rather than
