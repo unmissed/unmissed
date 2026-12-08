@@ -1,0 +1,61 @@
+name: Rust changes
+description: Says whether the Rust checks must run. They're skipped only on a pull request whose every changed file is docs-only, as scripts/check decides locally; any error or doubt runs them.
+
+outputs:
+    rust:
+        description: '"false" when only docs, copy or images changed, and "true" otherwise.'
+        value: ${{ steps.decide.outputs.rust }}
+
+runs:
+    using: composite
+    steps:
+        # Needs a checkout of the pull request's merge commit with fetch-depth 2, whose first parent is the base it merges into.
+        - id: decide
+          shell: bash
+          env:
+              EVENT: ${{ github.event_name }}
+          run: |
+              set -uo pipefail
+
+              # Whether Rust source names this text, as include_str!, a fixture or a tested URL would.
+              # Only a clean "no match" counts as not named.
+              named_by_rust() {
+                  git grep --quiet --fixed-strings -- "$1" -- src tests database build.rs Cargo.toml
+                  [[ $? != 1 ]]
+              }
+
+              only_docs_changed() {
+                  local files file top
+                  [[ $EVENT == pull_request ]] || { echo "A $EVENT runs everything."; return 1; }
+                  git rev-parse --verify --quiet 'HEAD^2' >/dev/null || { echo "HEAD isn't a merge commit."; return 1; }
+                  # --no-renames lists both sides of a rename, so a .rs file renamed to .md still counts.
+                  files=$(git diff --name-only --no-renames 'HEAD^1' HEAD) || return 1
+                  [[ -n $files ]] || { echo "No changed files found."; return 1; }
+                  printf 'Changed files:\n%s\n' "$files"
+
+                  while IFS= read -r file; do
+                      case $file in
+                          # Rust can read a file here by a path it builds at runtime, which git grep can't see.
+                          src/* | tests/* | database/*) echo "$file is in Rust's source."; return 1 ;;
+                          *.png | *.jpg | *.jpeg | *.gif | *.webp | *.avif | *.ico | *.svg | *.woff | *.woff2) ;;
+                          # The server serves public/ as it is, so a page there can change what a URL returns.
+                          public/*) echo "$file is served as it is."; return 1 ;;
+                          *.md | *.txt | LICENSE | docs/* | .github/ISSUE_TEMPLATE/*) ;;
+                          *) echo "$file isn't docs-only."; return 1 ;;
+                      esac
+                      named_by_rust "${file##*/}" && { echo "Rust source names ${file##*/}."; return 1; }
+                      # A new directory in public/ answers for its URL, such as a test's /no-such-page.
+                      if [[ $file == public/*/* ]]; then
+                          top=${file#public/}
+                          named_by_rust "${top%%/*}" && { echo "Rust source names ${top%%/*}."; return 1; }
+                      fi
+                  done <<<"$files"
+              }
+
+              if only_docs_changed; then
+                  echo "Docs-only change: Rust checks skipped." | tee -a "$GITHUB_STEP_SUMMARY"
+                  echo "rust=false" >>"$GITHUB_OUTPUT"
+              else
+                  echo "Running the Rust checks."
+                  echo "rust=true" >>"$GITHUB_OUTPUT"
+              fi
