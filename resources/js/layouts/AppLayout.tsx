@@ -35,7 +35,7 @@ const items: NavItem[] = [
 ];
 
 const navLinkClass =
-    'group/nav flex min-h-9 items-center gap-2.5 rounded-control px-2.5 text-sm font-medium whitespace-nowrap text-fg transition-colors duration-150 ease-out hover:bg-sidebar-hover aria-[current=page]:bg-sidebar-current pointer-coarse:min-h-11';
+    'group/nav flex min-h-9 items-center gap-2.5 rounded-control px-2.25 text-sm font-medium whitespace-nowrap text-fg transition-colors duration-150 ease-out hover:bg-sidebar-hover aria-[current=page]:bg-sidebar-current pointer-coarse:min-h-11';
 
 /** Names an icon-only control in the folded sidebar. */
 function RailTip({ children }: { children: ReactNode }) {
@@ -71,10 +71,7 @@ function Navigation({ path, role, rail = false }: { path: string; role: Role; ra
                                         <Link
                                             href={item.href}
                                             aria-current={current(item)}
-                                            className={cn(
-                                                navLinkClass,
-                                                rail && 'collapsed:w-9 collapsed:justify-center collapsed:px-0',
-                                            )}
+                                            className={cn(navLinkClass, rail && 'collapsed:w-9')}
                                         />
                                     }
                                 >
@@ -206,9 +203,12 @@ export default function AppLayout({ title, children }: { title?: string; childre
 
             <aside className="sticky top-0 hidden h-dvh flex-col overflow-hidden px-3 pt-5 pb-3 lg:flex">
                 <Tooltip.Provider delay={200}>
-                    <div className="mb-6 flex items-center justify-between gap-2 pl-2.5 collapsed:flex-col collapsed:gap-3 collapsed:pl-0">
-                        <Home className="h-5.5 w-auto" rail />
-                        <SidebarToggle />
+                    {/* As tall as the folded kingfisher and toggle stacked, so folding never moves the nav. */}
+                    <div className="mb-4 h-18 pointer-coarse:h-25">
+                        <div className="flex items-center justify-between gap-2 pl-2.5 collapsed:flex-col collapsed:gap-3 collapsed:pl-0">
+                            <Home className="h-5.5 w-auto" rail />
+                            <SidebarToggle />
+                        </div>
                     </div>
                     <Navigation path={path} role={role} rail />
                 </Tooltip.Provider>

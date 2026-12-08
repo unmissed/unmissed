@@ -82,9 +82,7 @@ export default function UserMenu({
                 aria-label="Account menu"
                 className={cn(
                     'flex min-w-0 shrink-0 items-center gap-2.5 text-fg-muted transition-colors duration-150 hover:bg-sidebar-hover hover:text-fg data-popup-open:bg-sidebar-hover data-popup-open:text-fg',
-                    compact
-                        ? 'rounded-full p-1.5'
-                        : 'w-full rounded-xl p-1.5 collapsed:w-9 collapsed:justify-center collapsed:rounded-full collapsed:p-0.5',
+                    compact ? 'rounded-full p-1.5' : 'w-full rounded-full p-0.5 pr-2.5 collapsed:w-9 collapsed:pr-0.5',
                 )}
             >
                 <span
