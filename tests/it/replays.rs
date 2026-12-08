@@ -213,11 +213,23 @@ async fn a_bulk_resend_leaves_out_rejected_and_duplicate_webhooks_sent_on_by_han
         .await
         .assert_redirect();
 
-    let pending: Vec<WebhookId> = Delivery::query()
-        .filter(Delivery::status.eq(DeliveryStatus::Pending))
-        .pluck(Delivery::webhook_id)
-        .await?;
-    assert_eq!(pending, [original.id]);
+    let pending = || async {
+        Delivery::query()
+            .filter(Delivery::status.eq(DeliveryStatus::Pending))
+            .pluck(Delivery::webhook_id)
+            .await
+    };
+    assert_eq!(pending().await?, [original.id]);
+
+    // Picking the status is how to send them again, sent on before or not.
+    for (status, webhook) in [("rejected", &forged), ("duplicate", &copy)] {
+        app.post(format!("/sources/{}/replays?status={status}", source.id))
+            .acting_as(&user)
+            .await
+            .assert_redirect();
+        assert!(pending().await?.contains(&webhook.id), "{status}");
+    }
+    assert_eq!(pending().await?.len(), 3);
 
     Ok(())
 }
