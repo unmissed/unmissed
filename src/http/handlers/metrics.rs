@@ -1,12 +1,14 @@
+use laravel::config::Section;
 use laravel::prelude::*;
 use sha2::{Digest, Sha256};
 
 use crate::actions;
+use crate::config::metrics::Metrics;
 
 /// Prometheus metrics, for scrapers holding `METRICS_TOKEN`. Without the variable, there's no
 /// endpoint at all...
-pub async fn show(request: Request) -> laravel::Result<Response> {
-    let Some(expected) = std::env::var("METRICS_TOKEN").ok().filter(|token| !token.is_empty()) else {
+pub async fn show(metrics: Section<Metrics>, request: Request) -> laravel::Result<Response> {
+    let Some(expected) = metrics.token.as_deref().filter(|token| !token.is_empty()) else {
         laravel::abort!(404);
     };
 

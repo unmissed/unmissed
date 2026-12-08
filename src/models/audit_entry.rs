@@ -469,8 +469,8 @@ impl AuditEntry {
             };
             matching.push(format!("status {status}"));
         }
-        if let Some(q) = self.details["filters"]["q"].as_str() {
-            matching.push(format!("search “{q}”"));
+        if self.details["filters"]["searched"] == true {
+            matching.push("a text search".to_owned());
         }
         if let Some(destination) = self.details["filters"]["destination"].as_str() {
             matching.push(format!("sent to {destination}"));

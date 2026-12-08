@@ -482,7 +482,12 @@ async fn resends_are_logged_with_their_filter_and_count(app: Application) -> lar
     assert_eq!(bulk.details["count"], 2);
     assert_eq!(
         bulk.lines(),
-        ["Matching status pending, search “type”, received in the last 24 hours."]
+        ["Matching status pending, a text search, received in the last 24 hours."]
+    );
+    assert!(
+        !bulk.details.to_string().contains("type"),
+        "search text can be a token, so it isn't kept: {}",
+        bulk.details
     );
     assert_eq!(
         AuditEntry::query()

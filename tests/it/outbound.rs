@@ -4,8 +4,8 @@
 use std::sync::{Arc, Mutex};
 
 use app::actions::{deliveries, webhooks};
-use app::models::{Alert, AlertKind, Delivery, DeliveryAttempt, DeliveryStatus, Source, User};
-use laravel::model::create;
+use app::models::{Alert, AlertKind, Delivery, DeliveryAttempt, DeliveryStatus, SignatureScheme, Source, User};
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -20,17 +20,31 @@ const CREDENTIAL: &str = "Bearer sk_live_0123456789abcdefghijkl";
 async fn receiver() -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
+    let paths = serve(listener, format!("{address}/elsewhere"));
+
+    (address, paths)
+}
+
+/// A [`receiver`] whose redirects point to another site.
+async fn receiver_redirecting_to(elsewhere: &str) -> (String, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let paths = serve(listener, elsewhere.to_owned());
+
+    (address, paths)
+}
+
+fn serve(listener: TcpListener, elsewhere: String) -> Arc<Mutex<Vec<String>>> {
     let paths = Arc::new(Mutex::new(Vec::new()));
 
     let seen = paths.clone();
-    let elsewhere = format!("{address}/elsewhere");
     laravel::task::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
             laravel::task::spawn(answer(stream, seen.clone(), elsewhere.clone()));
         }
     });
 
-    (address, paths)
+    paths
 }
 
 async fn answer(mut stream: TcpStream, seen: Arc<Mutex<Vec<String>>>, elsewhere: String) {
@@ -151,6 +165,32 @@ async fn a_destination_that_redirects_is_not_followed(_app: Application) -> lara
     }
 
     assert!(!paths.lock().unwrap().iter().any(|path| path == "/elsewhere"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_redirect_never_takes_a_supabase_secret_to_another_site(app: Application) -> laravel::Result<()> {
+    let (other_site, other_paths) = receiver().await;
+    let (address, paths) = receiver_redirecting_to(&format!("{other_site}/collect")).await;
+    let mut source = Source::factory().create().await?;
+    update!(source {
+        signature_scheme: Some(SignatureScheme::Supabase),
+        signature_header: Some("x-webhook-secret".to_owned()),
+        signing_secret: Some(Source::seal("a-long-random-value")?),
+    })
+    .await?;
+    source.add_destination(&format!("{address}/redirect/307")).await?;
+
+    app.post(format!("/in/{}", source.token))
+        .header("x-webhook-secret", "a-long-random-value")
+        .body(r#"{"type":"INSERT"}"#)
+        .await
+        .assert_ok();
+    deliveries::work(10, 1).await?;
+
+    assert_eq!(*paths.lock().unwrap(), ["/redirect/307"]);
+    assert!(other_paths.lock().unwrap().is_empty(), "the other site got nothing");
 
     Ok(())
 }

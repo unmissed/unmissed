@@ -111,13 +111,23 @@ async fn webhooks_received_and_attempts_are_counted(app: Application) -> laravel
     Ok(())
 }
 
-#[laravel::test]
-async fn the_endpoint_only_exists_with_a_token_and_needs_it(app: Application) -> laravel::Result<()> {
-    // The only test in this binary that touches METRICS_TOKEN, so nothing races it...
-    unsafe { std::env::remove_var("METRICS_TOKEN") };
-    app.get("/metrics").token("anything").await.assert_not_found();
+fn without_a_token() -> Application {
+    app::testing::configure().with_env("METRICS_TOKEN", "").create()
+}
 
-    unsafe { std::env::set_var("METRICS_TOKEN", "scrape-me") };
+fn with_a_token() -> Application {
+    app::testing::configure()
+        .with_env("METRICS_TOKEN", "scrape-me")
+        .create()
+}
+
+#[laravel::test(app = without_a_token)]
+async fn the_endpoint_only_exists_with_a_token(app: Application) {
+    app.get("/metrics").token("anything").await.assert_not_found();
+}
+
+#[laravel::test(app = with_a_token)]
+async fn the_endpoint_needs_the_token(app: Application) -> laravel::Result<()> {
     app.get("/metrics").await.assert_unauthorized();
     app.get("/metrics").token("wrong").await.assert_unauthorized();
     app.get("/metrics")
