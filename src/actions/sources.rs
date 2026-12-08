@@ -9,7 +9,7 @@ use serde_json::json;
 
 use crate::actions::actor::{self, Actor};
 use crate::actions::audit::{self, Entry};
-use crate::actions::links;
+use crate::actions::{destinations, links};
 use crate::http::handlers::ingest;
 use crate::models::{
     AuditAction, Connection, DedupeBy, Destination, DestinationId, FilterOn, Role, Secret, SignatureScheme, Source,
@@ -248,10 +248,13 @@ pub async fn list(actor: &Actor) -> laravel::Result<Vec<Details>> {
         .get()
         .await?;
     let destination_ids: Vec<DestinationId> = connections.iter().map(|connection| connection.destination_id).collect();
-    let destinations = Destination::query()
+    let addresses: Vec<Destination> = Destination::query()
         .filter(Destination::id.is_in(&destination_ids))
         .get()
-        .await?;
+        .await?
+        .into_iter()
+        .map(|destination| destinations::shown(actor, destination))
+        .collect();
 
     sources
         .into_iter()
@@ -260,7 +263,7 @@ pub async fn list(actor: &Actor) -> laravel::Result<Vec<Details>> {
                 .iter()
                 .filter(|connection| connection.source_id == source.id)
                 .filter_map(|connection| {
-                    let destination = destinations
+                    let destination = addresses
                         .iter()
                         .find(|destination| destination.id == connection.destination_id)?;
                     Some((connection.clone(), destination.clone()))
@@ -281,7 +284,12 @@ pub async fn show(actor: &Actor, source: Source) -> laravel::Result<Details> {
 
     Ok(Details {
         receiving_url: receiving_url(actor, &source)?,
-        destinations: source.connected().await?,
+        destinations: source
+            .connected()
+            .await?
+            .into_iter()
+            .map(|(connection, destination)| (connection, destinations::shown(actor, destination)))
+            .collect(),
         source,
     })
 }

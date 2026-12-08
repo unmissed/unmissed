@@ -82,7 +82,10 @@ function address(url: string) {
 
 export default function Show({ destination, deliveries, older, paged }: Props) {
     usePoll(3000, { only: ['destination', 'deliveries', 'older'] });
-    const admin = usePage().props.auth.user?.role === 'admin';
+    const role = usePage().props.auth.user?.role;
+    const admin = role === 'admin';
+    // Viewers get only the host, which isn't an address anyone could send to.
+    const viewer = role === 'viewer';
     const { state, copy } = useCopy(destination.url);
     const sources = destination.sources;
 
@@ -148,15 +151,22 @@ export default function Show({ destination, deliveries, older, paged }: Props) {
                         >
                             <BreakableUrl url={destination.url} />
                         </code>
-                        <CopyButton
-                            value={destination.url}
-                            label="Copy destination URL"
-                            idle="Copy URL"
-                            state={state}
-                            onCopy={copy}
-                            className={cn(buttonClass('onInk', 'sm'), 'min-w-28 self-start text-ink! sm:self-auto')}
-                        />
+                        {!viewer && (
+                            <CopyButton
+                                value={destination.url}
+                                label="Copy destination URL"
+                                idle="Copy URL"
+                                state={state}
+                                onCopy={copy}
+                                className={cn(buttonClass('onInk', 'sm'), 'min-w-28 self-start text-ink! sm:self-auto')}
+                            />
+                        )}
                     </div>
+                    {viewer && (
+                        <p className="mt-2 text-[13px] text-paper/60">
+                            Only the host shows, since the rest of a URL can hold a secret.
+                        </p>
+                    )}
                     <p className="mt-3 text-[13px] text-paper/60">
                         {destination.rate ? `${destination.rate}, shared by every source` : 'No rate limit'}
                         {destination.last_delivered_at && (
