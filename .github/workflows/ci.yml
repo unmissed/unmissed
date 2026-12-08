@@ -133,9 +133,12 @@ jobs:
         runs-on: blacksmith-2vcpu-ubuntu-2604
         permissions: {}
         steps:
+            # Names each job, so one dropped from needs reads as empty and fails rather than going unchecked.
             - name: Fail unless every check passed
               env:
-                  RESULTS: ${{ join(needs.*.result, ' ') }}
+                  FRONTEND: ${{ needs.frontend.result }}
+                  CLIPPY: ${{ needs.clippy.result }}
+                  TEST: ${{ needs.test.result }}
               run: |
-                  echo "Results: $RESULTS"
-                  [[ ! $RESULTS =~ failure|cancelled|skipped ]]
+                  echo "Format and frontend: $FRONTEND, Clippy: $CLIPPY, Rust tests: $TEST"
+                  [[ $FRONTEND == success && $CLIPPY == success && $TEST == success ]]
