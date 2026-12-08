@@ -8,8 +8,11 @@ import { type Scenario, scenarios } from './scenarios';
 
 const bench = import.meta.dir;
 const root = dirname(bench);
-const project = process.env.BENCH_PROJECT ?? 'unmissed-bench';
+const prefix = process.env.BENCH_PROJECT ?? 'unmissed-bench';
+// Each run gets a project of its own, so two runs at once never share, or tear down, each other's stack.
+const project = `${prefix}-${randomBytes(3).toString('hex')}`;
 const image = process.env.BENCH_IMAGE ?? 'unmissed-bench:local';
+const k6Cpus = Number(process.env.BENCH_K6_CPUS ?? 2);
 
 type Options = { probe: number; hold: number; burst: number; maxRate: number; build: boolean; names: string[] };
 
@@ -18,6 +21,8 @@ type Load = {
     rate: number;
     failed: number;
     dropped: number;
+    vus: number;
+    maxVUs: number;
     p50: number;
     p95: number;
     p99: number;
@@ -29,26 +34,42 @@ type Step = {
     target: number;
     seconds: number;
     load: Load;
+    /** Requests a second that got a 2xx. */
+    accepted: number;
     sendsPerSecond: number;
-    /** Deliveries due when the step began, left by the one before if the worker hadn't caught up. */
+    /** Share of sends that failed: no 2xx, or no answer. */
+    failedSends: number;
+    /** Deliveries due when the step began. */
     startBacklog: number;
+    /** Whether it ran on a fresh stack, because the one before left a backlog that didn't clear. */
+    restarted: boolean;
     maxBacklog: number;
+    /** The median of the step's last five samples. */
     endBacklog: number;
     /** Backlog growth over the second half of the step, in deliveries a second. */
     growth: number;
+    samples: number;
     flat: boolean;
     pass: boolean;
+    /** Why it didn't hold. */
+    reasons: string[];
     resources: Record<string, { cpu: number; memory: number }>;
     maxConnections: number;
+    /** When the last webhook of the step was stored, on the database's clock. */
+    lastArrival: number;
 };
+
+type Drain = { sendsPerSecond: number; seconds: number; finished: boolean };
 
 type Result = {
     name: string;
     scenario: Scenario;
     steps: Step[];
     sustained?: Step;
+    /** The lowest rate that didn't hold, above the sustained one. */
+    ceiling?: Step;
     burst?: Step;
-    drainSendsPerSecond: number;
+    drain?: Drain;
     error?: string;
 };
 
@@ -65,25 +86,25 @@ Options:
 const options = parse(process.argv.slice(2));
 guardProject();
 
+type Child = { kill(): void; exited: Promise<number> };
+const children = new Set<Child>();
+let stackUp = false;
+let stopping = false;
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    process.on(signal, () => void stop(signal));
+}
+
 if (options.build && !process.env.BENCH_IMAGE) {
     console.log(`Building ${image} from this checkout...`);
     await run(['docker', 'build', '-t', image, root], { quiet: true });
 }
 
-const started = new Date();
-const out = join(bench, 'results', started.toISOString().replaceAll(':', '-').slice(0, 19));
+const out = join(
+    bench,
+    'results',
+    `${new Date().toISOString().replaceAll(':', '-').slice(0, 19)}-${project.slice(-6)}`,
+);
 mkdirSync(out, { recursive: true });
-
-let stopping = false;
-process.on('SIGINT', async () => {
-    if (stopping) {
-        return;
-    }
-    stopping = true;
-    console.log('\nStopping: removing the bench stack...');
-    await down();
-    process.exit(130);
-});
 
 const results: Result[] = [];
 for (const name of options.names) {
@@ -97,7 +118,7 @@ console.log(`\n${table}\nSaved to ${out}`);
 
 async function runScenario(name: string, scenario: Scenario): Promise<Result> {
     console.log(`\n== ${name}: ${scenario.description}`);
-    const result: Result = { name, scenario, steps: [], drainSendsPerSecond: 0 };
+    const result: Result = { name, scenario, steps: [] };
     const env = {
         BENCH_APP_KEY: `base64:${randomBytes(32).toString('base64')}`,
         BENCH_IMAGE: image,
@@ -106,54 +127,93 @@ async function runScenario(name: string, scenario: Scenario): Promise<Result> {
         BENCH_SINK_ERROR_RATE: String(scenario.sinkErrorRate),
     };
     const perWebhook = scenario.destinations * scenario.matching;
-    let sampler: Sampler | undefined;
+    const start = Math.min(scenario.startRate, options.maxRate);
+    const sampler = new Sampler(name, out);
+    const clear = Math.max(scenario.workerConcurrency * 2, 20);
+    let seed = { ingestUrl: '', secret: '' };
+    let restarted = false;
+
+    /** Starts the stack, sets it up and warms it up. */
+    const begin = async () => {
+        stackUp = true;
+        await compose(['up', '-d', '--wait', 'postgres', 'app', 'worker', 'sink'], env, false, 300);
+        seed = await seedStack(scenario, env);
+        sampler.connect();
+        // Warms up connections and caches; not counted.
+        await generate(seed, scenario, 'probe', start, 5, env);
+        if (!(await sampler.waitForBacklog(clear, 300))) {
+            throw new Error('A fresh stack didn’t keep up with the warm-up.');
+        }
+    };
+    // A backlog left by a step the worker couldn't keep up with would count against the next one,
+    // and a long backlog slows the worker down. So each step waits for it to clear, and if it
+    // doesn't within five minutes, the next step starts on a fresh stack.
+    const settle = async () => {
+        if (await sampler.waitForBacklog(clear, 300)) {
+            return;
+        }
+        console.log(
+            `  (${sampler.backlog.at(-1)?.due ?? '?'} still due after 5 minutes: starting the next step on a fresh stack)`,
+        );
+        sampler.disconnect();
+        await down();
+        await begin();
+        restarted = true;
+    };
 
     try {
-        await down();
-        await compose(['up', '-d', '--wait', 'postgres', 'app', 'worker', 'sink'], env);
-        const seed = await seedStack(scenario, env);
-        sampler = new Sampler(name, out);
+        await begin();
 
         const step = async (kind: Step['kind'], target: number, seconds: number) => {
             const hostBegin = Date.now() / 1000;
             const dbBegin = await dbNow(env);
-            const startBacklog = sampler!.backlog.at(-1)?.due ?? 0;
+            const startBacklog = sampler.backlog.at(-1)?.due ?? 0;
             const load = await generate(seed, scenario, kind, target, seconds, env);
             const hostEnd = Date.now() / 1000;
             // From the first webhook stored to the last, so k6 starting up doesn't count as idle time.
             const [first, last] = await arrivals(dbBegin, await dbNow(env), env);
-            const result = judge(kind, target, seconds, load, sampler!, first, last, scenario, perWebhook);
-            result.resources = sampler!.resources(hostBegin, hostEnd);
-            result.startBacklog = startBacklog;
-            result.sendsPerSecond = await sendsPerSecond(first, last, env);
-            log(result);
+            const outcome = judge(kind, target, seconds, load, sampler, first, last, scenario, perWebhook);
+            outcome.resources = sampler.resources(hostBegin, hostEnd);
+            outcome.startBacklog = startBacklog;
+            outcome.restarted = restarted;
+            restarted = false;
+            const sends = await attempts(first, last, env);
+            outcome.sendsPerSecond = sends.total / Math.max(last - first, 1);
+            outcome.failedSends = sends.failed / Math.max(sends.total, 1);
+            // More failed sends than the scenario asks the sink for means something else is failing:
+            // the sink saturated, connections refused or timing out.
+            if (kind !== 'burst' && outcome.failedSends > scenario.sinkErrorRate + 0.02) {
+                outcome.reasons.push(`${(outcome.failedSends * 100).toFixed(1)}% of sends failed`);
+                outcome.pass = false;
+            }
+            if (kind !== 'burst' && (outcome.resources.k6?.cpu ?? 0) >= k6Cpus * 100 * 0.9) {
+                outcome.reasons.push('k6 near its CPU limit');
+            }
+            result.steps.push(outcome);
+            log(outcome);
+            // The burst's backlog is left for the drain to measure.
+            if (kind !== 'burst') {
+                await settle();
+            }
 
-            return result;
+            return outcome;
         };
-        // A backlog left by a step the worker couldn't keep up with would count against the next one,
-        // and a long backlog slows the worker down, so each step waits for it to clear first.
-        const settle = () => sampler!.waitForBacklog(Math.max(scenario.workerConcurrency * 2, 20), 300);
-
-        // Warms up connections and caches; not counted.
-        await generate(seed, scenario, 'probe', scenario.startRate, 5, env);
-        await settle();
 
         let passed: Step | undefined;
         let failed: Step | undefined;
-        for (let rate = scenario.startRate; rate <= options.maxRate; rate *= 2) {
+        for (let rate = start; ; rate = Math.min(rate * 2, options.maxRate)) {
             const probe = await step('probe', rate, options.probe);
-            result.steps.push(probe);
-            await settle();
             if (!probe.pass) {
                 failed = probe;
                 break;
             }
             passed = probe;
+            if (rate >= options.maxRate) {
+                break;
+            }
         }
-        for (let rate = Math.floor(scenario.startRate / 2); !passed && rate >= 1; rate = Math.floor(rate / 2)) {
+        for (let rate = Math.floor(start / 2); !passed && rate >= 1; rate = Math.floor(rate / 2)) {
             const probe = await step('probe', rate, options.probe);
-            result.steps.push(probe);
-            await settle();
             if (probe.pass) {
                 passed = probe;
             } else {
@@ -162,16 +222,14 @@ async function runScenario(name: string, scenario: Scenario): Promise<Result> {
         }
         // Narrows the gap between the last rate that held and the first that didn't.
         for (let round = 0; round < 2 && passed && failed && failed.target / passed.target > 1.15; round++) {
-            const rate = Math.round(Math.sqrt(passed.target * failed.target));
-            const probe = await step('probe', rate, options.probe);
-            result.steps.push(probe);
-            await settle();
+            const probe = await step('probe', Math.round(Math.sqrt(passed.target * failed.target)), options.probe);
             if (probe.pass) {
                 passed = probe;
             } else {
                 failed = probe;
             }
         }
+        result.ceiling = failed;
 
         // The probes are short, so a small shortfall only shows over the long hold.
         for (
@@ -180,23 +238,24 @@ async function runScenario(name: string, scenario: Scenario): Promise<Result> {
             rate = Math.floor(rate * 0.8), tries++
         ) {
             const hold = await step('hold', rate, options.hold);
-            result.steps.push(hold);
-            await settle();
             if (hold.pass) {
                 result.sustained = hold;
                 break;
             }
+            result.ceiling = hold;
         }
 
         result.burst = await step('burst', 64, options.burst);
-        result.steps.push(result.burst);
-        result.drainSendsPerSecond = await drain(sampler, env);
+        result.drain = await drain(sampler, result.burst.lastArrival, env);
     } catch (error) {
         result.error = error instanceof Error ? error.message : String(error);
         console.error(`${name} stopped: ${result.error}`);
     } finally {
-        sampler?.stop();
-        await down();
+        try {
+            sampler.stop();
+        } finally {
+            await down();
+        }
     }
 
     return result;
@@ -206,7 +265,7 @@ async function runScenario(name: string, scenario: Scenario): Promise<Result> {
 async function seedStack(scenario: Scenario, env: Record<string, string>) {
     let code: string | undefined;
     for (let tries = 0; !code && tries < 60; tries++) {
-        const logs = await run(['docker', ...composeArgs(), 'logs', 'app'], { env, capture: true });
+        const logs = await run(['docker', ...composeArgs(), 'logs', 'app'], { env, capture: true, timeout: 30 });
         code = logs.match(/Setup code: ([0-9A-Z]{5}-[0-9A-Z]{5})/)?.[1];
         if (!code) {
             await Bun.sleep(500);
@@ -233,6 +292,7 @@ async function seedStack(scenario: Scenario, env: Record<string, string>) {
         ],
         env,
         true,
+        120,
     );
     const line = output.split('\n').find((text) => text.startsWith('SEED '));
     if (!line) {
@@ -264,6 +324,7 @@ async function generate(
         ['run', '--rm', '-T', 'k6', 'run', '--quiet', '--no-color', ...flags, '/bench/ingest.js'],
         env,
         true,
+        seconds + 120,
     );
     const line = output.split('\n').find((text) => text.startsWith('K6_SUMMARY '));
     if (!line) {
@@ -287,52 +348,78 @@ function judge(
     const samples = sampler.backlog.filter((sample) => sample.at >= begin && sample.at <= end);
     const late = samples.filter((sample) => sample.at >= begin + (end - begin) / 2);
     const growth = slope(late.map((sample) => [sample.at, sample.due]));
-    const incoming = (kind === 'burst' ? load.rate : target) * perWebhook;
-    const endBacklog = samples.at(-1)?.due ?? 0;
-    // Flat: the backlog grew by under 2% of what came in, or ended within two seconds' work. An idle
-    // worker waits a second before looking again, so a second's worth comes and goes even when it keeps up.
-    const flat =
-        growth <= Math.max(2, incoming * 0.02) || endBacklog <= Math.max(scenario.workerConcurrency * 2, incoming * 2);
-    const errors = load.failed / Math.max(load.requests, 1);
-    const pass =
-        kind === 'burst' ||
-        (flat && errors <= 0.001 && load.dropped <= target * seconds * 0.01 && load.rate >= target * 0.97);
+    const accepted = load.rate * (1 - load.failed / Math.max(load.requests, 1));
+    const incoming = (kind === 'burst' ? accepted : target) * perWebhook;
+    const endBacklog = median(samples.slice(-5).map((sample) => sample.due));
+    // Flat: the worker had caught up by the end, to within two seconds' work, or the backlog was
+    // shrinking. An idle worker waits a second before looking again, so a second's worth comes and
+    // goes even when it keeps up. A worker short by even 1% builds more than that over a long hold.
+    const flat = endBacklog <= Math.max(scenario.workerConcurrency * 2, incoming * 2) || growth < 0;
+    const sampled = samples.length >= Math.max(3, (end - begin) * 0.5);
+
+    const reasons: string[] = [];
+    if (!sampled) {
+        reasons.push(`only ${samples.length} backlog samples`);
+    }
+    if (!flat) {
+        reasons.push('backlog grew');
+    }
+    if (load.failed > load.requests * 0.001) {
+        reasons.push(`${load.failed} errors`);
+    }
+    if (load.dropped > target * seconds * 0.01) {
+        reasons.push(`k6 dropped ${load.dropped}${load.vus >= load.maxVUs ? ', all its VUs busy' : ''}`);
+    }
+    if (accepted < target * 0.97) {
+        reasons.push(`${accepted.toFixed(0)}/s accepted`);
+    }
 
     return {
         kind,
         target,
         seconds,
         load,
+        accepted,
         sendsPerSecond: 0,
+        failedSends: 0,
         startBacklog: 0,
+        restarted: false,
         maxBacklog: Math.max(0, ...samples.map((sample) => sample.due)),
         endBacklog,
         growth,
+        samples: samples.length,
         flat,
-        pass,
+        pass: kind === 'burst' || reasons.length === 0,
+        reasons: kind === 'burst' ? [] : reasons,
         resources: {},
         maxConnections: Math.max(0, ...samples.map((sample) => sample.connections)),
+        lastArrival: end,
     };
 }
 
-/** Sends a second straight after a burst, with nothing else coming in: the most the worker gets out. */
-async function drain(sampler: Sampler, env: Record<string, string>): Promise<number> {
-    const begin = await dbNow(env);
-    await sampler.waitForBacklog(0, 60);
-    const end = await dbNow(env);
+/**
+ * Sends a second from the burst's last webhook until the backlog clears or a minute passes, with
+ * nothing else coming in: what the worker gets out with a long backlog waiting.
+ */
+async function drain(sampler: Sampler, from: number, env: Record<string, string>): Promise<Drain> {
+    const finished = await sampler.waitForBacklog(0, 60);
+    const until = await dbNow(env);
 
-    return sendsPerSecond(begin, end, env);
+    const sends = await attempts(from, until, env);
+
+    return { sendsPerSecond: sends.total / Math.max(until - from, 1), seconds: until - from, finished };
 }
 
-async function sendsPerSecond(begin: number, end: number, env: Record<string, string>): Promise<number> {
-    const sends = Number(
-        await psql(
-            `SELECT count(*) FROM delivery_attempts WHERE created_at >= to_timestamp(${begin}) AND created_at < to_timestamp(${end})`,
-            env,
-        ),
+/** Sends made between two times on the database's clock, and how many of them failed. */
+async function attempts(begin: number, end: number, env: Record<string, string>) {
+    const row = await psql(
+        `SELECT count(*), count(*) FILTER (WHERE error IS NOT NULL OR status_code IS NULL OR status_code NOT BETWEEN 200 AND 299)
+         FROM delivery_attempts WHERE created_at >= to_timestamp(${begin}) AND created_at < to_timestamp(${end})`,
+        env,
     );
+    const [total, failed] = row.split('|').map(Number);
 
-    return sends / Math.max(end - begin, 1);
+    return { total, failed };
 }
 
 /** When the first and last webhook between two times were stored. */
@@ -356,6 +443,7 @@ async function psql(sql: string, env: Record<string, string>): Promise<string> {
         ['exec', '-T', 'postgres', 'psql', '-U', 'bench', '-d', 'bench', '-Atc', sql],
         env,
         true,
+        60,
     );
 
     return output.trim();
@@ -365,13 +453,17 @@ async function psql(sql: string, env: Record<string, string>): Promise<string> {
 class Sampler {
     backlog: { at: number; due: number; waiting: number; connections: number; active: number }[] = [];
     stats: { at: number; name: string; cpu: number; memory: number }[] = [];
-    private processes: ReturnType<typeof Bun.spawn>[] = [];
-    private timer: ReturnType<typeof setInterval>;
+    private processes: Child[] = [];
+    private timer?: ReturnType<typeof setInterval>;
     private csv: string;
 
     constructor(name: string, out: string) {
         this.csv = join(out, `${name}.samples.csv`);
+    }
 
+    /** Starts sampling the running stack. The samples carry over when it's started afresh. */
+    connect() {
+        this.disconnect();
         const psql = Bun.spawn(
             [
                 'docker',
@@ -388,11 +480,7 @@ class Sampler {
                 '-F',
                 ',',
             ],
-            {
-                stdin: 'pipe',
-                stdout: 'pipe',
-                stderr: 'ignore',
-            },
+            { stdin: 'pipe', stdout: 'pipe', stderr: 'ignore' },
         );
         // Due: waiting to be sent now, including the ones being sent. Waiting: retries not yet due.
         const query = `SELECT extract(epoch FROM clock_timestamp()),
@@ -402,8 +490,12 @@ class Sampler {
             (SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state <> 'idle')
             FROM deliveries WHERE status IN ('pending', 'retrying');\n`;
         this.timer = setInterval(() => {
-            void psql.stdin.write(query);
-            void psql.stdin.flush();
+            try {
+                void psql.stdin.write(query);
+                void psql.stdin.flush();
+            } catch {
+                // psql has gone; the missing samples fail the step rather than pass it.
+            }
         }, 1000);
         void lines(psql.stdout, (line) => {
             const [at, due, waiting, connections, active] = line.split(',').map(Number);
@@ -412,7 +504,10 @@ class Sampler {
             }
         });
 
-        const stats = Bun.spawn(['docker', 'stats', '--format', '{{json .}}'], { stdout: 'pipe', stderr: 'ignore' });
+        track(psql);
+        const stats = track(
+            Bun.spawn(['docker', 'stats', '--format', '{{json .}}'], { stdout: 'pipe', stderr: 'ignore' }),
+        );
         void lines(stats.stdout, (line) => {
             // Each frame starts and ends with terminal escapes that move the cursor.
             const start = line.indexOf('{');
@@ -447,23 +542,31 @@ class Sampler {
         return peaks;
     }
 
-    async waitForBacklog(atMost: number, seconds: number) {
+    /** Waits for a fresh sample with at most `atMost` due; false if it didn't come within `seconds`. */
+    async waitForBacklog(atMost: number, seconds: number): Promise<boolean> {
         const deadline = Date.now() + seconds * 1000;
         const seen = this.backlog.length;
         while (Date.now() < deadline) {
             await Bun.sleep(1000);
             const last = this.backlog.at(-1);
             if (this.backlog.length > seen && last && last.due <= atMost) {
-                return;
+                return true;
             }
         }
+
+        return false;
     }
 
-    stop() {
+    disconnect() {
         clearInterval(this.timer);
         for (const process of this.processes) {
             process.kill();
         }
+        this.processes = [];
+    }
+
+    stop() {
+        this.disconnect();
         const rows = this.backlog.map((s) => `${s.at},${s.due},${s.waiting},${s.connections},${s.active}`);
         writeFileSync(this.csv, ['at,due,waiting,connections,active', ...rows].join('\n') + '\n');
     }
@@ -522,13 +625,24 @@ function slope(points: number[][]): number {
     return variance === 0 ? 0 : covariance / variance;
 }
 
+function median(values: number[]): number {
+    if (values.length === 0) {
+        return 0;
+    }
+    const sorted = [...values].sort((a, b) => a - b);
+
+    return sorted[Math.floor(sorted.length / 2)];
+}
+
 function log(step: Step) {
     const label = step.kind === 'burst' ? `burst ${step.target} connections` : `${step.kind} ${step.target}/s`;
+    const verdict = step.kind === 'burst' ? '' : step.pass ? 'held' : `didn't hold: ${step.reasons.join(', ')}`;
     console.log(
-        `  ${label.padEnd(24)} ${step.load.rate.toFixed(0).padStart(6)} req/s  p99 ${step.load.p99.toFixed(1).padStart(7)} ms  ` +
-            `errors ${step.load.failed}  dropped ${step.load.dropped}  sends ${step.sendsPerSecond.toFixed(0)}/s  ` +
-            `backlog start ${step.startBacklog} max ${step.maxBacklog} end ${step.endBacklog} (${step.growth >= 0 ? '+' : ''}${step.growth.toFixed(1)}/s)  ` +
-            `${step.kind === 'burst' ? '' : step.pass ? 'held' : "didn't hold"}`,
+        `  ${label.padEnd(24)} ${step.accepted.toFixed(0).padStart(6)} accepted/s  p99 ${step.load.p99.toFixed(1).padStart(7)} ms  ` +
+            `errors ${step.load.failed}  dropped ${step.load.dropped}  ` +
+            `sends ${step.sendsPerSecond.toFixed(0)}/s (${(step.failedSends * 100).toFixed(1)}% failed)  ` +
+            `backlog start ${step.startBacklog}${step.restarted ? ' (fresh stack)' : ''} max ${step.maxBacklog} end ${step.endBacklog} ` +
+            `(${step.growth >= 0 ? '+' : ''}${step.growth.toFixed(1)}/s)  ${verdict}`,
     );
 }
 
@@ -550,13 +664,17 @@ function render(results: Result[]): string {
     const rows = results.map((result) => {
         const s = result.sustained;
         const b = result.burst;
+        const d = result.drain;
         if (result.error) {
             return [result.name, `failed: ${result.error.split('\n')[0].slice(0, 60)}`];
         }
 
+        // A rate found after a fresh start ran on an emptier database than the steps before it.
+        const fresh = s && result.steps.slice(0, result.steps.indexOf(s) + 1).some((step) => step.restarted);
+
         return [
             result.name,
-            s ? s.target.toFixed(0) : 'none held',
+            s ? `${s.accepted.toFixed(0)}${fresh ? ' (fresh stack)' : ''}` : 'none held',
             s ? `${s.seconds}s` : '',
             s ? s.load.p50.toFixed(1) : '',
             s ? s.load.p95.toFixed(1) : '',
@@ -565,12 +683,25 @@ function render(results: Result[]): string {
             s ? s.sendsPerSecond.toFixed(0) : '',
             s ? String(s.maxBacklog) : '',
             s ? (s.flat ? 'yes' : 'no') : '',
-            b ? `${b.load.rate.toFixed(0)} (${b.load.p99.toFixed(0)})` : '',
-            result.drainSendsPerSecond.toFixed(0),
+            b
+                ? `${b.accepted.toFixed(0)} (${b.load.p99.toFixed(0)})${b.load.failed ? ` ${b.load.failed} errors` : ''}`
+                : '',
+            d ? `${d.sendsPerSecond.toFixed(0)}${d.finished ? '' : ` (not done in ${d.seconds.toFixed(0)}s)`}` : '',
         ];
     });
+
+    const peaks = (step: Step | undefined) => {
+        const r = step?.resources ?? {};
+        const cpu = (name: string) => (r[name] ? r[name].cpu.toFixed(0) : '-');
+        const memory = (name: string) => (r[name] ? (r[name].memory / 2 ** 20).toFixed(0) : '-');
+
+        return step
+            ? [cpu('app'), cpu('worker'), cpu('postgres'), cpu('sink'), cpu('k6'), memory('app'), memory('worker')]
+            : [];
+    };
     const resourceHeader = [
         'Scenario',
+        'Step',
         'app CPU%',
         'worker CPU%',
         'postgres CPU%',
@@ -579,28 +710,27 @@ function render(results: Result[]): string {
         'app MiB',
         'worker MiB',
         'PG conns',
+        'k6 VUs',
+        'Notes',
     ];
-    const resourceRows = results
-        .filter((result) => result.sustained)
-        .map((result) => {
-            const r = result.sustained!.resources;
-            const cpu = (name: string) => (r[name]?.cpu ?? 0).toFixed(0);
-            const memory = (name: string) => ((r[name]?.memory ?? 0) / 2 ** 20).toFixed(0);
-
-            return [
+    const resourceRows = results.flatMap((result) =>
+        [result.sustained, result.ceiling]
+            .filter((step): step is Step => step !== undefined)
+            .map((step) => [
                 result.name,
-                cpu('app'),
-                cpu('worker'),
-                cpu('postgres'),
-                cpu('sink'),
-                cpu('k6'),
-                memory('app'),
-                memory('worker'),
-                String(result.sustained!.maxConnections),
-            ];
-        });
+                `${step === result.sustained ? 'held' : 'next'} ${step.target}/s`,
+                ...peaks(step),
+                String(step.maxConnections),
+                `${step.load.vus}/${step.load.maxVUs}`,
+                step.reasons.join(', '),
+            ]),
+    );
 
-    return `${grid(header, rows)}\n\nPeaks during the sustained hold (CPU: 100% is one core)\n${grid(resourceHeader, resourceRows)}`;
+    return (
+        `${grid(header, rows)}\n\n` +
+        'At the sustained rate and the lowest rate above it that didn’t hold (peak CPU: 100% is one core; - is no sample)\n' +
+        grid(resourceHeader, resourceRows)
+    );
 }
 
 function grid(header: string[], rows: string[][]): string {
@@ -620,28 +750,89 @@ function composeArgs(): string[] {
     return ['compose', '-p', project, '-f', join(bench, 'compose.yml'), '--profile', 'tools'];
 }
 
-async function compose(args: string[], env: Record<string, string>, capture = false): Promise<string> {
-    return run(['docker', ...composeArgs(), ...args], { env, capture, quiet: !capture });
+async function compose(
+    args: string[],
+    env: Record<string, string>,
+    capture = false,
+    timeout?: number,
+): Promise<string> {
+    return run(['docker', ...composeArgs(), ...args], { env, capture, quiet: !capture, timeout });
 }
 
+/** Removes this run's stack and volume, and nothing else. */
 async function down() {
+    if (!stackUp) {
+        return;
+    }
     await run(['docker', ...composeArgs(), 'down', '--volumes', '--remove-orphans', '--timeout', '5'], {
         env: { BENCH_APP_KEY: 'unused' },
         quiet: true,
+        timeout: 120,
+        always: true,
     });
+    stackUp = false;
 }
 
-async function run(command: string[], { env = {}, capture = false, quiet = false } = {}): Promise<string> {
-    const process_ = Bun.spawn(command, {
-        env: { ...process.env, ...env },
-        stdout: capture || quiet ? 'pipe' : 'inherit',
-        stderr: 'pipe',
-    });
+/** Stops whatever is running, removes the stack, then exits. */
+async function stop(signal: string) {
+    if (stopping) {
+        return;
+    }
+    stopping = true;
+    console.log(`\n${signal}: stopping and removing the bench stack...`);
+    for (const child of children) {
+        child.kill();
+    }
+    await Promise.all([...children].map((child) => child.exited));
+    await down().catch((error) => console.error(String(error)));
+    process.exit(130);
+}
+
+/** Keeps track of a child process, so stopping can end it before tearing down. */
+function track<T extends Child>(child: T): T {
+    children.add(child);
+    void child.exited.then(() => children.delete(child));
+
+    return child;
+}
+
+async function run(
+    command: string[],
+    {
+        env = {},
+        capture = false,
+        quiet = false,
+        timeout,
+        always = false,
+    }: { env?: Record<string, string>; capture?: boolean; quiet?: boolean; timeout?: number; always?: boolean } = {},
+): Promise<string> {
+    // Once stopping, only teardown runs, so nothing starts containers after it.
+    if (stopping && !always) {
+        await new Promise(() => {});
+    }
+    const child = track(
+        Bun.spawn(command, {
+            env: { ...process.env, ...env },
+            stdout: capture || quiet ? 'pipe' : 'inherit',
+            stderr: 'pipe',
+        }),
+    );
+    let timedOut = false;
+    const timer = timeout
+        ? setTimeout(() => {
+              timedOut = true;
+              child.kill();
+          }, timeout * 1000)
+        : undefined;
     const [stdout, stderr, code] = await Promise.all([
-        new Response(process_.stdout as ReadableStream).text(),
-        new Response(process_.stderr).text(),
-        process_.exited,
+        new Response(child.stdout as ReadableStream).text(),
+        new Response(child.stderr as ReadableStream).text(),
+        child.exited,
     ]);
+    clearTimeout(timer);
+    if (timedOut) {
+        throw new Error(`${command.slice(0, 6).join(' ')} took over ${timeout} s and was stopped.`);
+    }
     if (code !== 0) {
         throw new Error(
             `${command.slice(0, 6).join(' ')} failed (${code}):\n${stderr.slice(-2000)}${stdout.slice(-2000)}`,
@@ -653,17 +844,12 @@ async function run(command: string[], { env = {}, capture = false, quiet = false
 
 /** Refuses a project name that could be someone else's stack. */
 function guardProject() {
-    if (!/^[a-z0-9][a-z0-9_-]*$/.test(project) || !project.includes('bench')) {
-        fail(`BENCH_PROJECT must be a Compose project name containing "bench", not ${JSON.stringify(project)}.`);
+    if (!/^[a-z0-9][a-z0-9_-]*$/.test(prefix) || !prefix.includes('bench')) {
+        fail(`BENCH_PROJECT must be a Compose project name containing "bench", not ${JSON.stringify(prefix)}.`);
     }
     const listed = Bun.spawnSync(['docker', 'compose', 'ls', '--all', '--format', 'json']).stdout.toString();
-    const existing = (JSON.parse(listed || '[]') as { Name: string; ConfigFiles: string }[]).find(
-        (entry) => entry.Name === project,
-    );
-    if (existing && !existing.ConfigFiles.includes(join(bench, 'compose.yml'))) {
-        fail(
-            `A Compose project named ${project} already runs from ${existing.ConfigFiles}. Set BENCH_PROJECT to another name.`,
-        );
+    if ((JSON.parse(listed || '[]') as { Name: string }[]).some((entry) => entry.Name === project)) {
+        fail(`A Compose project named ${project} already exists. Run bench/run again for another name.`);
     }
 }
 

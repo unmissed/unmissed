@@ -25,8 +25,14 @@ for (let length = 0; ;) {
 }
 const items = lines.join(',');
 
+const maxVUs = Math.min(Math.max(rate, 50), 1000);
+
+// Only a 2xx means Unmissed took the webhook; a redirect or anything else counts as failed.
+http.setResponseCallback(http.expectedStatuses({ min: 200, max: 299 }));
+
 export const options = {
     discardResponseBodies: true,
+    maxRedirects: 0,
     summaryTrendStats: ['med', 'p(95)', 'p(99)', 'max'],
     scenarios: {
         ingest:
@@ -38,7 +44,7 @@ export const options = {
                       timeUnit: '1s',
                       duration: `${seconds}s`,
                       preAllocatedVUs: Math.min(rate, 200),
-                      maxVUs: Math.min(Math.max(rate, 50), 1000),
+                      maxVUs,
                   },
     },
 };
@@ -64,6 +70,8 @@ export function handleSummary(data) {
         rate: metric('http_reqs').rate || 0,
         failed: metric('http_req_failed').passes || 0,
         dropped: metric('dropped_iterations').count || 0,
+        vus: metric('vus_max').max || 0,
+        maxVUs: __ENV.MODE === 'burst' ? Number(__ENV.VUS || 64) : maxVUs,
         p50: duration.med || 0,
         p95: duration['p(95)'] || 0,
         p99: duration['p(99)'] || 0,

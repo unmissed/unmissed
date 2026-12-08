@@ -32,6 +32,8 @@ Each run builds the image from this checkout (`unmissed-bench:local`; `--no-buil
 5. sends a burst as fast as 64 connections can, then times the worker draining what it left,
 6. removes the stack and its volume.
 
+`--max-rate` caps every rate tried, the warm-up and the first probe included.
+
 | Option | Default | |
 | --- | --- | --- |
 | `--quick` | | 15 s probes and a 60 s hold |
@@ -59,28 +61,30 @@ Each is a fixed, named setup in [`scenarios.ts`](scenarios.ts), so runs of the s
 
 ### Isolation
 
-The stack runs as the Compose project `unmissed-bench` (set `BENCH_PROJECT` for another name; it must contain `bench`) from [`compose.yml`](compose.yml), with its own network and Postgres volume. It publishes no ports: k6, the sink and the seeding script run inside its network. It refuses to start if a project by that name runs from another file. Teardown runs `docker compose down --volumes` for that project only, and leaves the image for the next run (`docker image rm unmissed-bench:local` removes it).
+Each run gets a Compose project of its own, `unmissed-bench-<random>` (set `BENCH_PROJECT` to change the prefix; it must contain `bench`), from [`compose.yml`](compose.yml), with its own network and Postgres volume, so two runs at once never share or remove each other's stack. It publishes no ports: k6, the sink and the seeding script run inside its network. Teardown runs `docker compose down --volumes` for that project only, after each scenario and on Ctrl-C or `SIGTERM`, and leaves the image for the next run (`docker image rm unmissed-bench:local` removes it). If a run is killed outright, `docker compose ls --all --filter name=unmissed-bench` lists what it left.
 
 Each service has CPU and memory limits, so a run doesn't take over the machine and runs compare: Postgres, the app, the worker and k6 get 2 CPUs each, the sink 1. Override them with `BENCH_APP_CPUS`, `BENCH_WORKER_CPUS`, `BENCH_POSTGRES_CPUS`, `BENCH_SINK_CPUS`, `BENCH_K6_CPUS` and the matching `_MEMORY` variables. `BENCH_DB_MAX_CONNECTIONS` sets the app's and worker's Postgres pool (10 by default, as shipped).
 
 ## Reading the results
 
-Before each step, the run waits up to five minutes for the backlog the last step left to clear; each step's log line shows what was still there when it began (`backlog start`).
+Each step prints a line as it ends, with why it didn't hold when it didn't. Before each step, the run waits up to five minutes for the backlog the last step left to clear. If it doesn't, the next step starts on a fresh stack, marked `fresh stack` in its line and next to a sustained rate found from then on, since it runs on an emptier database than the steps before it. If a fresh stack can't keep up with its warm-up either, the scenario stops with an error.
 
-The run prints a table and saves it, with every step and a per-second sample file for each scenario, under `bench/results/<time>/`. That folder isn't committed.
+A step also doesn't hold when more sends fail than the scenario's sink is set to fail, by over two percentage points: that means the sink, the network or the worker's connections are failing, not just the destination it plays.
+
+The run prints a table and saves it, with every step and a per-second sample file for each scenario, under `bench/results/<time>-<run>/`. That folder isn't committed. In the samples, `due` is deliveries waiting to be sent now and `waiting` is retries scheduled for later. With a failing destination, `waiting` grows for as long as the run lasts, since each failed send waits longer before its next try; the retries count as load once they're due.
 
 | Column | Meaning |
 | --- | --- |
-| Sustained/s | The rate held for the whole hold with a flat backlog, no more than 0.1% failed requests, under 1% of requests dropped by k6, and at least 97% of the rate sent. `none held` if even the lowest rate didn't. |
+| Sustained/s | Webhooks a second accepted (answered 2xx) during the hold, at a rate held with a flat backlog, no more than 0.1% failed requests, under 1% of requests dropped by k6, and at least 97% of the rate accepted. `none held` if even the lowest rate didn't. |
 | Hold | How long it was held. A quick run's 60 s says less than the full 600 s: a worker a few percent short only shows over a long hold. |
 | p50, p95, p99 ms | Latency of the receiving endpoint during the hold, measured by k6, so it includes the network inside Docker. |
 | Errors | Requests that failed or didn't answer 2xx, out of all sent. |
 | Sends/s | Sends the worker made during the hold, retries and failed sends included. With a filter or fan-out it differs from the ingest rate. |
 | Max backlog | The most deliveries due and not yet sent at once during the hold. |
-| Flat | Over the hold's second half, the backlog grew by less than 2% of the deliveries coming in each second, or ended within two seconds' work. |
-| Burst/s (p99 ms) | Webhooks a second taken in by 64 connections sending as fast as they can, and that burst's p99. Ingest alone: the worker falls behind and catches up afterwards. |
-| Drain sends/s | Sends a second over the first minute after the burst, while the worker works through its backlog with nothing else coming in. Compare it with Sends/s: if it's lower, the worker slows down as its backlog grows, so a backlog won't clear by itself under steady load. |
+| Flat | At the end of the hold (the median of its last five seconds), the backlog was within two seconds' work, or it was shrinking. A worker a few percent short builds more than that over a long hold. A step with fewer backlog samples than half its seconds doesn't hold, rather than being judged on missing data. |
+| Burst/s (p99 ms) | Webhooks a second accepted while 64 connections send as fast as they can, that burst's p99, and its errors if any. Ingest alone: the worker falls behind and catches up afterwards. |
+| Drain sends/s | Sends a second from the burst's last webhook until the backlog clears, or a minute at most (`not done` if it didn't clear), with nothing else coming in. Compare it with Sends/s: if it's lower, the worker slows down as its backlog grows, so a backlog won't clear by itself under steady load. |
 
-The second table shows peak CPU (100% is one core) and memory per container during the hold, and Postgres connections. Use it to see what limits a scenario: a container near its CPU limit, Postgres connections at the pool size, or k6 itself. If k6 is near its limit, or the run reports dropped requests while the app is idle, the load generator is the bottleneck rather than Unmissed.
+The second table has a row for the sustained hold and one for the lowest rate above it that didn't hold, with why it didn't in Notes. It shows peak CPU (100% is one core; `-` means no sample) and memory per container, Postgres connections, and the k6 VUs in use out of the most it may start. Use it to see what limits a scenario: a container near its CPU limit, Postgres connections at the pool size, or k6 itself. When k6 is near its CPU limit, the reason says so and the load generator, not Unmissed, set the ceiling. When k6 dropped requests with all its VUs busy, Unmissed answered too slowly to keep up.
 
 Everything runs on one machine, the load generator included, so the numbers are for comparing runs and changes rather than a promise of what a dedicated server does.
