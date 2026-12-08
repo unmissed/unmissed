@@ -698,6 +698,61 @@ async fn only_admins_see_a_filter_on_a_credential(app: Application) -> laravel::
 }
 
 #[laravel::test]
+async fn a_filter_on_a_renamed_secret_header_stays_hidden(app: Application) -> laravel::Result<()> {
+    let (mut source, _) = source().await?;
+    update!(source {
+        signature_scheme: Some(SignatureScheme::Supabase),
+        signing_secret: Some(Source::seal("a-long-random-value")?),
+        signature_header: Some("X-Inbound".to_owned()),
+    })
+    .await?;
+    let mut connection = Connection::query()
+        .filter(Connection::source_id.eq(source.id))
+        .first_or_fail()
+        .await?;
+    update!(connection {
+        filter_on: Some(FilterOn::Header),
+        filter_field: Some("X-Inbound".to_owned()),
+        filter_values: Some("a-long-random-value".to_owned()),
+    })
+    .await?;
+    update!(source {
+        signature_header: Some("X-Other".to_owned())
+    })
+    .await?;
+
+    let admin = User::factory().create().await?;
+    let member = User::factory().member().create().await?;
+    let viewer = User::factory().viewer().create().await?;
+    for (user, shown) in [
+        (&admin, "a-long-random-value"),
+        (&member, "hidden"),
+        (&viewer, "hidden"),
+    ] {
+        app.get(format!("/sources/{}/destinations", source.id))
+            .acting_as(user)
+            .await
+            .assert_inertia()
+            .equals("destinations.0.filter_values", shown);
+    }
+
+    let token = ApiToken::new_token();
+    create!(ApiToken {
+        user_id: admin.id,
+        name: "Claude",
+        token_hash: ApiToken::hash(&token),
+    })
+    .await?;
+    app.get(format!("/api/v1/sources/{}", source.id))
+        .token(&token)
+        .await
+        .assert_ok()
+        .assert_json_path("destinations.0.filter_values", "hidden");
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn viewers_cant_use_the_cli(app: Application) -> laravel::Result<()> {
     let viewer = User::factory().viewer().create().await?;
     let (source, _) = source().await?;
