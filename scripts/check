@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Runs every check: scripts/check [--all]
 #
-# The checks run at once, the cheap ones alongside Clippy and the Rust tests. When only docs, copy
-# or images changed since origin/main, the Rust build and tests are skipped; --all runs them anyway.
-# CI runs everything. Prints a line per check and the test counts, and keeps the full output in
-# target/check.log.
+# First runs cargo fmt, rewriting any Rust file that isn't formatted and listing it (with CI set, it
+# only checks). Then the checks run at once, the cheap ones alongside Clippy and the Rust tests. When
+# only docs, copy or images changed since origin/main, the Rust build and tests are skipped; --all
+# runs them anyway. CI runs everything. Prints a line per check and the test counts, and keeps the
+# full output in target/check.log.
 
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
@@ -14,7 +15,7 @@ for arg in "$@"; do
     case $arg in
         --all) all=true ;;
         -h | --help)
-            sed -n '2,7p' "$0" | cut -c3-
+            sed -n '2,8p' "$0" | cut -c3-
             exit 0
             ;;
         *)
@@ -97,15 +98,28 @@ else
 fi
 
 # Every check started, so one that never reports back counts as failed.
-started=()
+started=(1-fmt)
 start() {
     started+=("$1")
     check "$@" &
 }
 
-start 1-fmt cargo fmt --check
 start 2-frontend bun run check
 start 3-frontend-tests bun run test
+
+# Rust formatting is fixed before Clippy and the tests start, so they build what it wrote, and a
+# formatting slip costs a fraction of a second instead of a second run of every check. In CI it only
+# checks: CI must never rewrite files.
+case ${CI:-} in
+    '' | false | 0) fix_format=true ;;
+    *) fix_format=false ;;
+esac
+if $fix_format; then
+    check 1-fmt cargo fmt -- --files-with-diff
+else
+    check 1-fmt cargo fmt --check
+fi
+
 # Clippy only checks, and the tests build, so they share little; Cargo's lock serializes the rest.
 if $rust; then
     start 4-clippy cargo clippy --all-targets -- -D warnings
@@ -152,6 +166,19 @@ for id in "${started[@]}"; do
     fi
 done
 $rust || echo "Rust build and tests: skipped"
+
+# The files cargo fmt rewrote, which it names one per line.
+if $fix_format; then
+    formatted=()
+    while IFS= read -r line; do
+        [[ -f $line ]] && formatted+=("${line#"$PWD"/}")
+    done <"$results/1-fmt.out"
+    if ((${#formatted[@]})); then
+        echo
+        echo "cargo fmt formatted ${#formatted[@]} file(s); keep the changes:"
+        printf '  %s\n' "${formatted[@]}"
+    fi
+fi
 echo
 echo "Full output: $PWD/$log"
 
