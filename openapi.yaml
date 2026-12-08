@@ -2128,7 +2128,7 @@ components:
                 filter_values:
                     type: [string, 'null']
                     maxLength: 2000
-                    description: Values to match, or `null` to send every webhook. `hidden` keeps the values of a filter on a header that holds a credential.
+                    description: Values to match, or `null` to send every webhook. `hidden` keeps the values of a filter on a header that holds a credential. Send new values when you change that filter's `filter_on` or `filter_field`.
         Connection:
             type: object
             description: A source sending to a destination.

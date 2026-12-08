@@ -11,6 +11,7 @@ use super::clients::{self, Client};
 use super::{Resource, issuer};
 use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
+use crate::actions::passwords;
 use crate::models::{AuditAction, OauthCode, OauthGrant, OauthGrantId, OauthToken, Role, Scope, User, UserId};
 
 const CODE_MINUTES: i64 = 5;
@@ -155,7 +156,7 @@ pub async fn approve(actor: &Actor, request: &AuthorizationRequest, scope: Scope
         // Takes turns with role changes, so a grant made while its person becomes a viewer is
         // limited along with the rest.
         User::lock_team().await?;
-        let user = User::find_or_fail(actor.user.id).await?;
+        let user = passwords::current(actor).await?;
         let scope = match user.role {
             Role::Viewer => Scope::Read,
             _ => scope.min(request.scope),

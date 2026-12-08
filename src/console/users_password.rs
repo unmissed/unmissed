@@ -37,6 +37,7 @@ pub async fn users_password(
     }
 
     db::transaction(async |_| {
+        User::lock_team().await?;
         passwords::sign_out_everywhere(None, &user).await?;
         update!(user { password: &password }).await?;
         audit::record(None, Entry::new(AuditAction::PasswordChanged).on(user.id, &user.email)).await

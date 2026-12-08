@@ -1,17 +1,25 @@
 use app::actions::oauth::{Resource, clients};
-use app::models::{ApiToken, AuditAction, AuditEntry, OauthGrant, OauthToken, Role, Scope, TokenKind, User};
+use app::models::{ApiToken, AuditAction, AuditEntry, OauthCode, OauthGrant, OauthToken, Role, Scope, TokenKind, User};
 use laravel::mail::{self, Message};
-use laravel::model::create;
+use laravel::model::{create, update};
+use laravel::str;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
-/// Every way in besides a password: a CLI token, and an app on each API with its refresh token.
+// From RFC 7636, appendix B.
+const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+const CALLBACK: &str = "http://127.0.0.1:53682/callback";
+
+/// Every way in besides a password: a CLI token, and an app on each API with its refresh token and
+/// a code it hasn't traded in yet.
 struct Credentials {
     cli: String,
     api: String,
     mcp: String,
-    refresh: String,
+    refreshes: Vec<String>,
+    codes: Vec<String>,
 }
 
 async fn credentials_for(user: &User) -> laravel::Result<Credentials> {
@@ -24,6 +32,7 @@ async fn credentials_for(user: &User) -> laravel::Result<Credentials> {
     .await?;
 
     let mut tokens = Vec::new();
+    let mut codes = Vec::new();
     for resource in [Resource::Api, Resource::Mcp] {
         let grant = create!(OauthGrant {
             user_id: user.id,
@@ -45,10 +54,26 @@ async fn credentials_for(user: &User) -> laravel::Result<Credentials> {
             .await?;
             tokens.push(token);
         }
+        let code = str::random(40);
+        create!(OauthCode {
+            grant_id: grant.id,
+            code_hash: OauthToken::hash(&code),
+            code_challenge: CHALLENGE,
+            redirect_uri: CALLBACK,
+            expires_at: laravel::now().timestamp().plus(10.minutes()),
+        })
+        .await?;
+        codes.push(code);
     }
-    let [api, refresh, mcp, _] = <[String; 4]>::try_from(tokens).expect("four tokens");
+    let [api, api_refresh, mcp, mcp_refresh] = <[String; 4]>::try_from(tokens).expect("four tokens");
 
-    Ok(Credentials { cli, api, mcp, refresh })
+    Ok(Credentials {
+        cli,
+        api,
+        mcp,
+        refreshes: vec![api_refresh, mcp_refresh],
+        codes,
+    })
 }
 
 async fn mcp_status(app: &Application, token: &str) -> u16 {
@@ -78,15 +103,30 @@ async fn assert_credentials_stopped(app: &Application, credentials: &Credentials
         .await
         .assert_status(401);
     assert_eq!(mcp_status(app, &credentials.mcp).await, 401);
-    app.post("/oauth/token")
-        .form([
-            ("grant_type", "refresh_token"),
-            ("refresh_token", credentials.refresh.as_str()),
-            ("client_id", clients::CLI),
-        ])
-        .await
-        .assert_status(400)
-        .assert_json_path("error", "invalid_grant");
+    for refresh in &credentials.refreshes {
+        app.post("/oauth/token")
+            .form([
+                ("grant_type", "refresh_token"),
+                ("refresh_token", refresh.as_str()),
+                ("client_id", clients::CLI),
+            ])
+            .await
+            .assert_status(400)
+            .assert_json_path("error", "invalid_grant");
+    }
+    for code in &credentials.codes {
+        app.post("/oauth/token")
+            .form([
+                ("grant_type", "authorization_code"),
+                ("code", code.as_str()),
+                ("redirect_uri", CALLBACK),
+                ("client_id", clients::CLI),
+                ("code_verifier", VERIFIER),
+            ])
+            .await
+            .assert_status(400)
+            .assert_json_path("error", "invalid_grant");
+    }
 }
 
 /// With a mail provider set up. The key never reaches Resend: each test fakes mail.
@@ -543,6 +583,58 @@ async fn changing_your_password_stops_your_cli_tokens_and_apps(app: Application)
 
     assert_credentials_stopped(&app, &theirs).await;
     assert_credentials_work(&app, &others).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_session_from_before_a_password_change_cant_make_credentials(app: Application) -> laravel::Result<()> {
+    let user = create!(User::factory() { password: "old-password" }).await?;
+    let stale = user.clone();
+    let mut changed = user.clone();
+    update!(changed {
+        password: "new-password-1"
+    })
+    .await?;
+
+    app.post("/tokens")
+        .acting_as(&stale)
+        .form([("name", "My laptop")])
+        .await
+        .assert_status(401);
+
+    let resource = Resource::Api.uri();
+    let authorize = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs([
+            ("response_type", "code"),
+            ("client_id", clients::CLI),
+            ("redirect_uri", CALLBACK),
+            ("code_challenge", CHALLENGE),
+            ("code_challenge_method", "S256"),
+            ("scope", "read write"),
+            ("state", "xyz"),
+            ("resource", resource.as_str()),
+        ])
+        .finish();
+    app.post(format!("/oauth/authorize?{authorize}"))
+        .acting_as(&stale)
+        .form([("decision", "allow"), ("access", "write")])
+        .await
+        .assert_status(401);
+
+    app.put("/password")
+        .acting_as(&stale)
+        .form([
+            ("current_password", "old-password"),
+            ("password", "attacker-password"),
+            ("password_confirmation", "attacker-password"),
+        ])
+        .await
+        .assert_status(401);
+
+    app.assert_database_count("api_tokens", 0).await;
+    app.assert_database_count("oauth_grants", 0).await;
+    assert_logs_in(&app, &user, "new-password-1").await;
 
     Ok(())
 }

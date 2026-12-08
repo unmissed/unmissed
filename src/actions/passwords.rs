@@ -12,8 +12,21 @@ struct Revoked<Id> {
     name: String,
 }
 
-/// Call in the same transaction as a password change. Whoever had the old password could have made
-/// a CLI token or connected an app with it, so those stop working along with any reset link.
+/// Call under [`User::lock_team`] before making a credential or changing the password: the person as
+/// they are now. A request from a session signed in before their password changed is refused, so
+/// it can't make a credential that outlives [`sign_out_everywhere`].
+pub async fn current(actor: &Actor) -> laravel::Result<User> {
+    let user = User::find_or_fail(actor.user.id).await?;
+    if user.password != actor.user.password {
+        return Err(laravel::abort_with(401, "Your password changed. Sign in again."));
+    }
+
+    Ok(user)
+}
+
+/// Call under [`User::lock_team`], in the same transaction as a password change. Whoever had the
+/// old password could have made a CLI token or connected an app with it, so those stop working
+/// along with any reset link.
 pub async fn sign_out_everywhere(actor: Option<&Actor>, user: &User) -> laravel::Result<()> {
     reset_links::revoke(user.id).await?;
 

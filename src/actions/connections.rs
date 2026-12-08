@@ -198,12 +198,22 @@ pub async fn update(
         let destination = locked(destination).await?;
         let mut connection = connection(source, &destination).await?;
         let mut input = changes.over(&connection);
-        // The API shows a secret filter's values as hidden, so sending that back keeps them.
-        if input.filter_values.as_deref() == Some(webhooks::HIDDEN)
-            && (input.filter_on, input.filter_field.as_ref())
-                == (connection.filter_on, connection.filter_field.as_ref())
-            && agent_safe::filters_on_secret(&connection, source)
-        {
+        // The API shows a secret filter's values as hidden, so sending that back, or nothing, keeps
+        // them. They can't follow the filter to another field, where they'd show.
+        let keeps_values = match &changes.filter_values {
+            Sometimes::Missing => true,
+            Sometimes::Present(values) => values.as_deref() == Some(webhooks::HIDDEN),
+        };
+        if keeps_values && connection.filter_values.is_some() && agent_safe::filters_on_secret(&connection, source) {
+            let same_field = input.filter_on.unwrap_or(FilterOn::Body) == connection.filter_on.unwrap_or(FilterOn::Body)
+                && input
+                    .filter_field
+                    .as_deref()
+                    .zip(connection.filter_field.as_deref())
+                    .is_some_and(|(sent, saved)| sent.eq_ignore_ascii_case(saved));
+            if !same_field {
+                invalid!(filter_values => "Enter new values to match. The saved ones are hidden and can't move to another field.");
+            }
             input.filter_values = connection.filter_values.clone();
         }
         input.validate().await?;

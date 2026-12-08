@@ -106,6 +106,8 @@ pub async fn update(
     Valid(form): Valid<NewPassword>,
 ) -> laravel::Result<Redirect> {
     let user = db::transaction(async |_| {
+        // Before the reset locks the user's row, the order role changes take.
+        User::lock_team().await?;
         let user = match passwords.reset(&link.email, &link.token, &form.password).await {
             Err(error) if error.is::<InvalidInput>() => {
                 invalid!(email => "This reset link no longer works. Ask for a new one.")

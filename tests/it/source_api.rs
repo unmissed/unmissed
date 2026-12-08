@@ -635,3 +635,56 @@ async fn sending_a_hidden_filter_back_keeps_it(app: Application) -> laravel::Res
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_hidden_filter_cant_move_to_another_field(app: Application) -> laravel::Result<()> {
+    let (_admin, token) = admin_token().await?;
+    let (stripe, destination) = credential_filter().await?;
+    let path = format!("/api/v1/sources/{}/destinations/{}", stripe.id, destination.id);
+    let saved = async || {
+        Connection::query()
+            .filter(Connection::source_id.eq(stripe.id))
+            .first_or_fail()
+            .await
+    };
+
+    for moved in [
+        json!({ "filter_on": "body", "filter_field": "type" }),
+        json!({ "filter_field": "X-Shop", "filter_values": "hidden" }),
+        json!({ "filter_on": null }),
+    ] {
+        let response = app.patch(&path).token(&token).json(moved.clone()).await;
+        response.assert_status(422).assert_json_path(
+            "errors.filter_values.0",
+            "Enter new values to match. The saved ones are hidden and can't move to another field.",
+        );
+        assert!(!response.text().contains("sk_live_123"), "{moved}");
+    }
+    assert_eq!(saved().await?.filter_field.as_deref(), Some("Authorization"));
+    assert!(
+        AuditEntry::query()
+            .get()
+            .await?
+            .iter()
+            .all(|entry| !entry.sentence().contains("sk_live_123"))
+    );
+
+    app.patch(&path)
+        .token(&token)
+        .json(json!({ "filter_field": "authorization" }))
+        .await
+        .assert_ok()
+        .assert_json_path("filter_values", "hidden");
+    let renamed = saved().await?;
+    assert_eq!(renamed.filter_field.as_deref(), Some("authorization"));
+    assert_eq!(renamed.filter_values.as_deref(), Some("Bearer sk_live_123"));
+
+    app.patch(&path)
+        .token(&token)
+        .json(json!({ "filter_on": "body", "filter_field": "type", "filter_values": "invoice.*" }))
+        .await
+        .assert_ok()
+        .assert_json_path("filter_values", "invoice.*");
+
+    Ok(())
+}

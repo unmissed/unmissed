@@ -54,6 +54,8 @@ pub async fn edit(me: Actor) -> laravel::Result<Page> {
 
 pub async fn update(auth: Auth<User>, me: Actor, Valid(form): Valid<UpdatePassword>) -> laravel::Result<Redirect> {
     db::transaction(async |_| {
+        User::lock_team().await?;
+        passwords::current(&me).await?;
         passwords::sign_out_everywhere(Some(&me), &me).await?;
         auth.update_password(&form.password).await?;
         audit::record(Some(&me), Entry::new(AuditAction::PasswordChanged).on(me.id, &me.email)).await
