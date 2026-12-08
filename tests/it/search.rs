@@ -173,7 +173,7 @@ async fn older_pages_keep_the_filters(app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test]
-async fn a_resent_rejected_webhook_is_filed_under_its_delivery(app: Application) -> laravel::Result<()> {
+async fn a_resent_rejected_webhook_stays_rejected_and_shows_its_delivery(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let mut source = Source::factory()
         .forwarding_to("https://app.test/webhooks")
@@ -197,16 +197,26 @@ async fn a_resent_rejected_webhook_is_filed_under_its_delivery(app: Application)
         .await
         .assert_redirect();
 
-    app.get(format!("/sources/{}?status=rejected", source.id))
-        .acting_as(&user)
+    for status in ["rejected", "pending"] {
+        app.get(format!("/sources/{}?status={status}", source.id))
+            .acting_as(&user)
+            .await
+            .assert_inertia()
+            .has_count("events", 1);
+    }
+    let token = ApiToken::new_token();
+    create!(ApiToken {
+        user_id: user.id,
+        name: "My laptop",
+        token_hash: ApiToken::hash(&token),
+    })
+    .await?;
+    app.get("/api/v1/webhooks?status=rejected")
+        .token(&token)
         .await
-        .assert_inertia()
-        .has_count("events", 0);
-    app.get(format!("/sources/{}?status=pending", source.id))
-        .acting_as(&user)
-        .await
-        .assert_inertia()
-        .has_count("events", 1);
+        .assert_ok()
+        .assert_json_count_at("webhooks", 1)
+        .assert_json_path("webhooks.0.id", forged.id);
 
     Ok(())
 }

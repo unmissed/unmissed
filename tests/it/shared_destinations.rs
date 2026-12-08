@@ -1,6 +1,8 @@
 use app::actions::alerts::{self, AlertMessage};
 use app::actions::{deliveries, webhooks};
-use app::models::{Alert, AlertKind, Connection, Delivery, DeliveryStatus, Destination, RatePer, Source, User};
+use app::models::{
+    Alert, AlertKind, ApiToken, Connection, Delivery, DeliveryStatus, Destination, RatePer, Source, User,
+};
 use laravel::http::client;
 use laravel::mail;
 use laravel::model::{create, update};
@@ -389,6 +391,8 @@ async fn the_destinations_tab_offers_destinations_this_source_doesnt_use_yet(app
     let (stripe, _github, shared) = sharing("https://app.test/webhooks").await?;
     let other = create!(Source::factory() { name: "Polar" }).await?;
     let elsewhere = other.add_destination("https://polar.test/webhooks").await?;
+    // Polar's own copy of Stripe's address isn't offered, since Stripe would send there twice.
+    other.add_destination("https://app.test/webhooks").await?;
 
     app.get(format!("/sources/{}/destinations", stripe.id))
         .acting_as(&user)
@@ -542,6 +546,88 @@ async fn members_cant_connect_destinations(app: Application) -> laravel::Result<
         .assert_forbidden();
 
     assert_eq!(Connection::query().count().await?, 2);
+
+    Ok(())
+}
+
+async fn api_token(user: &User) -> laravel::Result<String> {
+    let token = ApiToken::new_token();
+    create!(ApiToken {
+        user_id: user.id,
+        name: "My laptop",
+        token_hash: ApiToken::hash(&token),
+    })
+    .await?;
+
+    Ok(token)
+}
+
+#[laravel::test]
+async fn a_source_cant_connect_a_second_destination_at_the_same_address(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let stripe = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    let twin = create!(Destination {
+        url: "https://app.test/webhooks"
+    })
+    .await?;
+
+    app.post(format!("/sources/{}/connections", stripe.id))
+        .acting_as(&user)
+        .form([("destination_id", twin.id.to_string())])
+        .await
+        .assert_invalid(&["destination_id"]);
+    app.post(format!("/api/v1/sources/{}/destinations", stripe.id))
+        .token(&api_token(&user).await?)
+        .json(json!({ "destination_id": twin.id }))
+        .await
+        .assert_unprocessable()
+        .assert_json_path("errors.destination_id.0", "This source already sends there.");
+
+    assert_eq!(stripe.destinations().await?.len(), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_shared_destination_cant_move_to_an_address_one_of_its_sources_sends_to(
+    app: Application,
+) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let (stripe, github, shared) = sharing("https://app.test/webhooks").await?;
+    github.add_destination("https://other.test/webhooks").await?;
+    let move_through = |source: &Source, url: &'static str| {
+        app.put(format!("/sources/{}/destinations/{}", source.id, shared.id))
+            .acting_as(&user)
+            .form([("url", url)])
+    };
+
+    move_through(&github, "https://other.test/webhooks")
+        .await
+        .assert_invalid_messages(&[("url", "This source already sends there.")]);
+    move_through(&stripe, "https://other.test/webhooks")
+        .await
+        .assert_invalid_messages(&[("url", "GitHub already sends there.")]);
+    app.patch(format!("/api/v1/destinations/{}", shared.id))
+        .token(&api_token(&user).await?)
+        .json(json!({ "url": "https://other.test/webhooks" }))
+        .await
+        .assert_unprocessable()
+        .assert_json_path("errors.url.0", "GitHub already sends there.");
+
+    assert_eq!(
+        Destination::find_or_fail(shared.id).await?.url,
+        "https://app.test/webhooks"
+    );
+    move_through(&stripe, "https://new.test/webhooks")
+        .await
+        .assert_redirect();
+    assert_eq!(
+        Destination::find_or_fail(shared.id).await?.url,
+        "https://new.test/webhooks"
+    );
 
     Ok(())
 }

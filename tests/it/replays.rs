@@ -178,6 +178,89 @@ async fn a_broad_resend_leaves_out_rejected_and_duplicate_webhooks(app: Applicat
 }
 
 #[laravel::test]
+async fn a_bulk_resend_leaves_out_rejected_and_duplicate_webhooks_sent_on_by_hand(
+    app: Application,
+) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    update!(source {
+        dedupe_by: Some(app::models::DedupeBy::Content)
+    })
+    .await?;
+    let original = receive(&source, "same").await?;
+    let copy = receive(&source, "same").await?;
+    update!(source {
+        signature_scheme: Some(SignatureScheme::Github),
+        signing_secret: Some(Source::seal("secret")?),
+    })
+    .await?;
+    let forged = receive(&source, "forged").await?;
+    for webhook in [&copy, &forged] {
+        app.post(format!("/webhooks/{}/resends", webhook.id))
+            .acting_as(&user)
+            .await
+            .assert_redirect();
+    }
+    for webhook in [&original, &copy, &forged] {
+        fail(webhook).await?;
+    }
+
+    app.post(format!("/sources/{}/replays?status=failed", source.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+
+    let pending = || async {
+        Delivery::query()
+            .filter(Delivery::status.eq(DeliveryStatus::Pending))
+            .pluck(Delivery::webhook_id)
+            .await
+    };
+    assert_eq!(pending().await?, [original.id]);
+
+    // Picking the status is how to send them again, sent on before or not.
+    for (status, webhook) in [("rejected", &forged), ("duplicate", &copy)] {
+        app.post(format!("/sources/{}/replays?status={status}", source.id))
+            .acting_as(&user)
+            .await
+            .assert_redirect();
+        assert!(pending().await?.contains(&webhook.id), "{status}");
+    }
+    assert_eq!(pending().await?.len(), 3);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn duplicates_are_resent_when_picked_on_purpose(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    update!(source {
+        dedupe_by: Some(app::models::DedupeBy::Content)
+    })
+    .await?;
+    receive(&source, "same").await?;
+    let copy = receive(&source, "same").await?;
+
+    app.post(format!("/sources/{}/replays?status=duplicate", source.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+
+    app.assert_database_count("deliveries", 2).await;
+    app.assert_database_has("deliveries", json!({ "webhook_id": copy.id.uuid() }))
+        .await;
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_bulk_resend_queues_the_oldest_webhook_first(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let source = Source::factory()

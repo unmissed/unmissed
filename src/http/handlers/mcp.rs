@@ -320,8 +320,8 @@ fn tools() -> Vec<Tool> {
             "resend_webhooks",
             "Resend webhooks",
             "Sends every webhook matching the filters again, up to 1,000 of the newest at a time: \
-             each to the destinations that didn't get it, to every destination again when status is \
-             delivered, or to one destination. Always call it with \
+             each to the destinations that didn't get it, to every destination again when all of them \
+             did, or to one destination. Always call it with \
              dry_run true first: it counts what matches without sending anything. Check the count \
              with the person you're helping, then call it again with dry_run false.",
         ),

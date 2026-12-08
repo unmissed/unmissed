@@ -520,7 +520,8 @@ async fn resends_are_logged_with_their_filter_and_count(app: Application) -> lar
                 "{who} forwarded webhook {} from {name} anyway, after it failed its signature check.",
                 forged.id
             ),
-            format!("{who} forwarded 1 rejected webhook from {name} anyway, after it failed its signature check."),
+            // Picking rejected takes the one forwarded already too.
+            format!("{who} forwarded 2 rejected webhooks from {name} anyway, after they failed their signature check."),
         ]
     );
 
@@ -528,7 +529,7 @@ async fn resends_are_logged_with_their_filter_and_count(app: Application) -> lar
 }
 
 #[laravel::test]
-async fn a_resend_that_mixes_in_rejected_webhooks_says_so(app: Application) -> laravel::Result<()> {
+async fn a_broad_resend_never_mixes_in_rejected_webhooks(app: Application) -> laravel::Result<()> {
     let admin = User::factory().create().await?;
     let member = User::factory().member().create().await?;
     let source = stripe().await?;
@@ -562,8 +563,26 @@ async fn a_resend_that_mixes_in_rejected_webhooks_says_so(app: Application) -> l
     let resent = last().await?;
     assert_eq!(resent.action, AuditAction::WebhooksResent);
     assert_eq!(
-        resent.lines(),
-        ["Matching status failed.", "1 of them had failed its signature check."]
+        (resent.details["count"].as_u64(), resent.details["rejected"].as_u64()),
+        (Some(1), Some(0)),
+        "admins skip them too, unless they pick rejected webhooks"
+    );
+    assert_eq!(resent.lines(), ["Matching status failed."]);
+
+    fail().await?;
+    app.post(format!("/sources/{}/replays?status=rejected", source.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
+    let resent = last().await?;
+    assert_eq!(resent.action, AuditAction::RejectedWebhooksForwarded);
+    assert_eq!(resent.details["count"].as_u64(), Some(1));
+    assert_eq!(
+        resent.sentence(),
+        format!(
+            "{} forwarded 1 rejected webhook from {} anyway, after it failed its signature check.",
+            admin.email, source.name
+        )
     );
 
     Ok(())

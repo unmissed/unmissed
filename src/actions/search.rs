@@ -252,8 +252,9 @@ pub async fn list(
 }
 
 /// Which webhooks a search is for: looking at them, or sending them again. A bulk resend leaves out
-/// rejected and duplicate webhooks unless that status is picked on purpose, rejected ones unless an
-/// admin is resending, and, with a destination picked, those whose source no longer sends there.
+/// rejected and duplicate webhooks unless that status is picked on purpose, even once one was sent
+/// on, rejected ones unless an admin is resending, and, with a destination picked, those whose
+/// source no longer sends there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Picking {
     Looking,
@@ -287,6 +288,7 @@ pub async fn matching(
     // A header's value matches only where the API shows it, so a search can't confirm a hidden secret.
     let hidden = agent_safe::sensitive_patterns();
 
+    // Rejected and duplicate are what a webhook was when it came in, so they match it after it's sent on too.
     // The worst outcome across destinations leads, so one failing destination is never hidden. With a
     // destination picked, only that destination's outcome counts...
     let webhooks = db::query!(
@@ -329,9 +331,11 @@ pub async fn matching(
                                    AND NOT lower(header.pair->>0) LIKE ANY (ARRAY[{...hidden}]::text[])
                                    AND lower(header.pair->>0) IS DISTINCT FROM lower(s.signature_header)))))
          ) events
-         WHERE ({status}::text IS NULL OR outcome = {status})
-           AND (NOT {replaying} OR {status}::text IS NOT NULL OR outcome NOT IN ('rejected', 'duplicate'))
-           AND (NOT {replaying} OR {admin} OR rejection IS NULL)
+         WHERE CASE {status}::text WHEN 'rejected' THEN rejection IS NOT NULL
+                                   WHEN 'duplicate' THEN duplicate_of IS NOT NULL
+                                   ELSE {status}::text IS NULL OR outcome = {status} END
+           AND (NOT {replaying} OR rejection IS NULL OR ({admin} AND {status}::text = 'rejected'))
+           AND (NOT {replaying} OR duplicate_of IS NULL OR {status}::text = 'duplicate')
            AND (NOT {replaying} OR {destination_id}::uuid IS NULL
                 OR EXISTS (SELECT 1 FROM connections c WHERE c.source_id = events.source_id AND c.destination_id = {destination_id}))
          ORDER BY id DESC

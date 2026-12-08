@@ -165,7 +165,7 @@ pub(crate) async fn connected_destinations(me: &Actor, source: &Source) -> larav
         .collect())
 }
 
-/// Destinations this source doesn't send to yet, for connecting.
+/// Destinations at addresses this source doesn't send to yet, for connecting.
 pub(crate) async fn destination_choices(source: &Source) -> laravel::Result<Vec<DestinationChoice>> {
     db::query!(
         "SELECT d.id, d.url,
@@ -173,7 +173,8 @@ pub(crate) async fn destination_choices(source: &Source) -> laravel::Result<Vec<
          FROM destinations d
          LEFT JOIN connections c ON c.destination_id = d.id
          LEFT JOIN sources s ON s.id = c.source_id
-         WHERE NOT EXISTS (SELECT 1 FROM connections mine WHERE mine.destination_id = d.id AND mine.source_id = {source.id})
+         WHERE NOT EXISTS (SELECT 1 FROM connections mine JOIN destinations used ON used.id = mine.destination_id
+                           WHERE mine.source_id = {source.id} AND used.url = d.url)
          GROUP BY d.id
          ORDER BY d.url, d.id"
     )
