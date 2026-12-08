@@ -16,11 +16,12 @@ pub fn masked(url: &str) -> String {
     };
 
     let port = parsed.port().map(|port| format!(":{port}")).unwrap_or_default();
-    let rest = if parsed.path() != "/" || parsed.query().is_some() {
-        "/…"
-    } else {
-        ""
-    };
+    let cut = parsed.path() != "/"
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some();
+    let rest = if cut { "/…" } else { "" };
 
     format!(
         "{}://{}{port}{rest}",
@@ -40,6 +41,8 @@ mod tests {
             "https://app.test:8443/…"
         );
         assert_eq!(masked("https://app.test/?secret-token"), "https://app.test/…");
+        assert_eq!(masked("https://user:secret@app.test/"), "https://app.test/…");
+        assert_eq!(masked("https://app.test/#private"), "https://app.test/…");
         assert_eq!(masked("https://app.test"), "https://app.test");
         assert_eq!(masked("not a url"), "(not a valid URL)");
     }

@@ -157,8 +157,8 @@ pub fn error(text: &str) -> String {
     text.split(' ')
         .map(|word| {
             let trimmed = word
-                .trim_start_matches(['(', '<', '"'])
-                .trim_end_matches([':', ',', '.', ')', '>', '"']);
+                .trim_start_matches(['(', '<', '"', '\'', '`'])
+                .trim_end_matches([':', ',', '.', ')', '>', '"', '\'', '`']);
             if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
                 word.replacen(trimmed, &links::masked(trimmed), 1)
             } else {
@@ -233,6 +233,10 @@ mod tests {
         assert_eq!(
             error("error sending request for url (https://app.test/hooks/secret): refused"),
             "error sending request for url (https://app.test/…): refused"
+        );
+        assert_eq!(
+            error("builder error for url `https://app.test:99999/hooks/secret`"),
+            "builder error for url `(not a valid URL)`"
         );
         assert_eq!(error("connection refused"), "connection refused");
     }

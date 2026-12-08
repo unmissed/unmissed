@@ -24,7 +24,8 @@ function Health({ destination }: { destination: DestinationHealth }) {
 // Down first, then the ones still working through webhooks, so trouble is never below the fold.
 const rank = (destination: DestinationHealth) => (destination.down_since ? 0 : destination.waiting > 0 ? 1 : 2);
 
-function Row({ destination }: { destination: DestinationHealth }) {
+/** `repeated` when another destination shows the same address, as two on one host do for a viewer. */
+function Row({ destination, repeated }: { destination: DestinationHealth; repeated: boolean }) {
     const sources = destination.sources.map((source) => source.name);
 
     return (
@@ -44,6 +45,7 @@ function Row({ destination }: { destination: DestinationHealth }) {
                                 className="outline-hidden after:absolute after:inset-0 group-hover:text-accent focus-visible:after:ring-2 focus-visible:after:ring-focus focus-visible:after:ring-inset"
                             >
                                 {destination.url}
+                                {repeated && <span className="ml-2 font-normal text-fg-subtle">{destination.id}</span>}
                             </Link>
                         </h2>
                         <Health destination={destination} />
@@ -105,7 +107,13 @@ export default function Index({ destinations }: { destinations: DestinationHealt
                         {[...destinations]
                             .sort((a, b) => rank(a) - rank(b))
                             .map((destination) => (
-                                <Row key={destination.id} destination={destination} />
+                                <Row
+                                    key={destination.id}
+                                    destination={destination}
+                                    repeated={destinations.some(
+                                        (other) => other.id !== destination.id && other.url === destination.url,
+                                    )}
+                                />
                             ))}
                     </ul>
                 </Card>
