@@ -8,6 +8,7 @@ use laravel::{Application, inertia, model};
 use serde_json::json;
 
 use crate::actions::metrics::{self, PendingCounts};
+use crate::actions::setup;
 use crate::http::handlers::{invites, joins};
 use crate::http::middleware::{HandleInertiaRequests, page_headers};
 use crate::models::{TeamPolicy, User};
@@ -42,6 +43,11 @@ pub fn configure() -> ApplicationBuilder {
                 .every(1.seconds(), metrics::flush)
                 .name("unmissed:flush-metrics")
                 .run_on_shutdown();
+            ticks
+                .every(1.hours(), setup::announce)
+                .name("unmissed:setup-code")
+                .immediately()
+                .when(|host| host.is_server());
         })
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
@@ -58,7 +64,7 @@ pub fn configure() -> ApplicationBuilder {
                 .health("/up");
         })
         .with_errors(|errors, _| {
-            errors.dont_flash(["signing_secret"]);
+            errors.dont_flash(["signing_secret", "setup_code"]);
             errors.render(|error: &TooManyAttempts, request, status| {
                 let seconds = error.retry_after().as_millis().div_ceil(1_000).max(1);
                 if request.path().starts_with("/api/") || request.path() == "/mcp" {

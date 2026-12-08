@@ -27,9 +27,11 @@ async fn a_fresh_install_asks_for_an_admin_account(app: Application) {
 
 #[laravel::test]
 async fn setup_creates_the_admin_and_logs_them_in(app: Application) -> laravel::Result<()> {
+    let code = app::actions::setup::code()?;
     let response = app
         .post("/setup")
         .form([
+            ("setup_code", code.as_str()),
             ("email", "Admin@Example.com"),
             ("password", "correct-horse"),
             ("password_confirmation", "correct-horse"),
@@ -47,10 +49,12 @@ async fn setup_creates_the_admin_and_logs_them_in(app: Application) -> laravel::
 async fn setup_is_closed_once_an_admin_exists(app: Application) -> laravel::Result<()> {
     User::factory().create().await?;
 
+    let code = app::actions::setup::code()?;
     app.get("/setup").await.assert_redirect_contains("/login");
 
     app.post("/setup")
         .form([
+            ("setup_code", code.as_str()),
             ("email", "intruder@example.com"),
             ("password", "correct-horse"),
             ("password_confirmation", "correct-horse"),
