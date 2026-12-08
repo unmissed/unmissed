@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::actions::links;
 use crate::actions::webhooks::HIDDEN;
+use crate::models::{Connection, FilterOn, Source};
 
 /// How much of a body comes back unless the full body is asked for.
 pub const SHORT_BODY: usize = 4 * 1024;
@@ -88,6 +89,43 @@ pub fn is_sensitive(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
 
     SENSITIVE.iter().any(|part| name.contains(part)) || name.ends_with("-sig")
+}
+
+/// [`is_sensitive`] as SQL `LIKE` patterns for a lowercased header name.
+pub fn sensitive_patterns() -> Vec<String> {
+    SENSITIVE
+        .iter()
+        .map(|part| format!("%{part}%"))
+        .chain(["%-sig".to_owned()])
+        .collect()
+}
+
+/// Whether a connection's filter matches a header holding a credential, so its values stay hidden
+/// in the API, to agents and in the audit log. Broader than for headers, since any key counts:
+/// a hidden value costs little, a leaked secret a lot.
+pub fn filters_on_secret(connection: &Connection, source: &Source) -> bool {
+    let Some(field) = connection.filter_field.as_deref() else {
+        return false;
+    };
+
+    connection.filter_on == Some(FilterOn::Header)
+        && (is_sensitive(field)
+            || field.to_ascii_lowercase().contains("key")
+            || source
+                .signature_header
+                .as_deref()
+                .is_some_and(|header| header.eq_ignore_ascii_case(field)))
+}
+
+/// A connection's filter values as the API shows them: [`HIDDEN`] when they're a credential.
+pub fn filter_values(connection: &Connection, source: &Source) -> Option<String> {
+    let values = connection.filter_values.as_ref()?;
+
+    Some(if filters_on_secret(connection, source) {
+        HIDDEN.to_owned()
+    } else {
+        values.clone()
+    })
 }
 
 /// A destination's URL as agents see it: the host only, as the audit log keeps it. Paths and

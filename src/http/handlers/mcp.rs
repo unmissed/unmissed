@@ -419,7 +419,9 @@ fn tools() -> Vec<Tool> {
             "update_filter",
             "Change a filter",
             "Changes which of a source's webhooks go to a destination. Settings you leave out keep \
-             their value. Send filter_values null to send every webhook. Only admins can change filters.",
+             their value. Send filter_values null to send every webhook. A filter on a header that \
+             holds a credential shows its values as hidden; send hidden to keep them. Only admins \
+             can change filters.",
         ),
         tool::<destinations::DisconnectDestination>(
             Kind::Removes,

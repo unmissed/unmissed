@@ -2,6 +2,7 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::actions::actor::Actor;
+use crate::actions::agent_safe;
 use crate::actions::connections::{self, ConnectionInput, FilterChanges};
 use crate::models::{Connection, Destination, DestinationId, FilterOn, Source, SourceId};
 
@@ -12,17 +13,18 @@ pub struct ConnectionView {
     pub destination_id: DestinationId,
     pub filter_on: Option<FilterOn>,
     pub filter_field: Option<String>,
+    /// `hidden` when the filter is on a header that holds a credential.
     pub filter_values: Option<String>,
 }
 
-impl From<Connection> for ConnectionView {
-    fn from(connection: Connection) -> Self {
+impl ConnectionView {
+    pub fn new(connection: Connection, source: &Source) -> Self {
         Self {
+            filter_values: agent_safe::filter_values(&connection, source),
             source_id: connection.source_id,
             destination_id: connection.destination_id,
             filter_on: connection.filter_on,
             filter_field: connection.filter_field,
-            filter_values: connection.filter_values,
         }
     }
 }
@@ -45,7 +47,7 @@ pub async fn store(
 ) -> laravel::Result<(StatusCode, Json<ConnectionView>)> {
     let connection = connections::connect(&me, &source, input).await?;
 
-    Ok((StatusCode::CREATED, Json(connection.into())))
+    Ok((StatusCode::CREATED, Json(ConnectionView::new(connection, &source))))
 }
 
 pub async fn update(
@@ -56,7 +58,7 @@ pub async fn update(
 ) -> laravel::Result<Json<ConnectionView>> {
     let connection = connections::update(&me, &source, &destination, changes).await?;
 
-    Ok(Json(connection.into()))
+    Ok(Json(ConnectionView::new(connection, &source)))
 }
 
 pub async fn destroy(me: Actor, source: Source, destination: Destination) -> laravel::Result<Json<Disconnected>> {

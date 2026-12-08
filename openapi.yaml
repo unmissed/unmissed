@@ -1593,7 +1593,7 @@ components:
             name: q
             in: query
             required: false
-            description: Text in the body or headers, or a webhook's ID like `wh_01m8tg8fsmeegv9dm2v41zzgs0`. Up to 200 characters.
+            description: Text in the body or headers, or a webhook's ID like `wh_01m8tg8fsmeegv9dm2v41zzgs0`. Header values that the API hides, like credentials and signatures, don't match. Up to 200 characters.
             schema:
                 type: string
                 maxLength: 200
@@ -2092,7 +2092,7 @@ components:
                     type: [string, 'null']
                 filter_values:
                     type: [string, 'null']
-                    description: The values that go there, like `invoice.*`, or `null` for every webhook.
+                    description: The values that go there, like `invoice.*`, or `null` for every webhook. `hidden` when the filter is on a header that holds a credential.
             additionalProperties: false
         ConnectionInput:
             type: object
@@ -2128,7 +2128,7 @@ components:
                 filter_values:
                     type: [string, 'null']
                     maxLength: 2000
-                    description: Values to match, or `null` to send every webhook.
+                    description: Values to match, or `null` to send every webhook. `hidden` keeps the values of a filter on a header that holds a credential.
         Connection:
             type: object
             description: A source sending to a destination.
@@ -2145,6 +2145,7 @@ components:
                     type: [string, 'null']
                 filter_values:
                     type: [string, 'null']
+                    description: The values that go there, or `null` for every webhook. `hidden` when the filter is on a header that holds a credential.
             additionalProperties: false
         Disconnected:
             type: object
@@ -2244,6 +2245,7 @@ components:
                     type: [string, 'null']
                 filter_values:
                     type: [string, 'null']
+                    description: The values that go there, or `null` for every webhook. `hidden` when the filter is on a header that holds a credential.
             additionalProperties: false
         DestinationInput:
             type: object

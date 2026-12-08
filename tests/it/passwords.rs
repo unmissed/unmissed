@@ -1,9 +1,93 @@
-use app::models::{Role, User};
+use app::actions::oauth::{Resource, clients};
+use app::models::{ApiToken, AuditAction, AuditEntry, OauthGrant, OauthToken, Role, Scope, TokenKind, User};
 use laravel::mail::{self, Message};
 use laravel::model::create;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use serde_json::Value;
+
+/// Every way in besides a password: a CLI token, and an app on each API with its refresh token.
+struct Credentials {
+    cli: String,
+    api: String,
+    mcp: String,
+    refresh: String,
+}
+
+async fn credentials_for(user: &User) -> laravel::Result<Credentials> {
+    let cli = ApiToken::new_token();
+    create!(ApiToken {
+        user_id: user.id,
+        name: "My laptop",
+        token_hash: ApiToken::hash(&cli),
+    })
+    .await?;
+
+    let mut tokens = Vec::new();
+    for resource in [Resource::Api, Resource::Mcp] {
+        let grant = create!(OauthGrant {
+            user_id: user.id,
+            client_id: clients::CLI,
+            client_name: "Unmissed CLI",
+            redirect_host: "localhost",
+            scope: Scope::Write,
+            resource: resource.uri(),
+        })
+        .await?;
+        for kind in [TokenKind::Access, TokenKind::Refresh] {
+            let token = OauthToken::new_token(kind);
+            create!(OauthToken {
+                grant_id: grant.id,
+                kind: kind,
+                token_hash: OauthToken::hash(&token),
+                expires_at: laravel::now().timestamp().plus(1.hours()),
+            })
+            .await?;
+            tokens.push(token);
+        }
+    }
+    let [api, refresh, mcp, _] = <[String; 4]>::try_from(tokens).expect("four tokens");
+
+    Ok(Credentials { cli, api, mcp, refresh })
+}
+
+async fn mcp_status(app: &Application, token: &str) -> u16 {
+    app.post("/mcp")
+        .token(token)
+        .header("content-type", "application/json")
+        .header("accept", "application/json, text/event-stream")
+        .body(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#)
+        .await
+        .status()
+        .as_u16()
+}
+
+async fn assert_credentials_work(app: &Application, credentials: &Credentials) {
+    app.get("/api/v1/webhooks").token(&credentials.cli).await.assert_ok();
+    app.get("/api/v1/webhooks").token(&credentials.api).await.assert_ok();
+    assert_eq!(mcp_status(app, &credentials.mcp).await, 200);
+}
+
+async fn assert_credentials_stopped(app: &Application, credentials: &Credentials) {
+    app.get("/api/v1/webhooks")
+        .token(&credentials.cli)
+        .await
+        .assert_status(401);
+    app.get("/api/v1/webhooks")
+        .token(&credentials.api)
+        .await
+        .assert_status(401);
+    assert_eq!(mcp_status(app, &credentials.mcp).await, 401);
+    app.post("/oauth/token")
+        .form([
+            ("grant_type", "refresh_token"),
+            ("refresh_token", credentials.refresh.as_str()),
+            ("client_id", clients::CLI),
+        ])
+        .await
+        .assert_status(400)
+        .assert_json_path("error", "invalid_grant");
+}
 
 /// With a mail provider set up. The key never reaches Resend: each test fakes mail.
 fn app_with_mail() -> Application {
@@ -361,6 +445,104 @@ async fn the_server_command_cancels_any_reset_link(app: Application) -> laravel:
         .assert_successful();
 
     app.get(&path).await.assert_inertia().equals("email", Value::Null);
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_mail)]
+async fn a_reset_link_stops_cli_tokens_and_apps(app: Application) -> laravel::Result<()> {
+    let mail = mail::fake();
+    let user = create!(User::factory() { password: "old-password" }).await?;
+    let teammate = User::factory().create().await?;
+    let theirs = credentials_for(&user).await?;
+    let others = credentials_for(&teammate).await?;
+    assert_credentials_work(&app, &theirs).await;
+
+    app.post("/forgot-password")
+        .form([("email", user.email.as_str())])
+        .await;
+    let path = path_of(mail.sent::<Message>()[0].text().unwrap_or_default());
+    reset(&app, &path, "new-password-1")
+        .await
+        .assert_authenticated_as(&user);
+
+    assert_credentials_stopped(&app, &theirs).await;
+    assert_credentials_work(&app, &others).await;
+    let sentences: Vec<String> = AuditEntry::query()
+        .filter(AuditEntry::action.is_in([AuditAction::TokenRevoked, AuditAction::AppDisconnected]))
+        .order_by(AuditEntry::id)
+        .get()
+        .await?
+        .iter()
+        .map(AuditEntry::sentence)
+        .collect();
+    let email = &user.email;
+    assert_eq!(
+        sentences,
+        [
+            format!("{email} revoked {email}'s CLI token My laptop, since the password changed."),
+            format!("{email} disconnected {email}'s app Unmissed CLI, since the password changed."),
+            format!("{email} disconnected {email}'s app Unmissed CLI, since the password changed."),
+        ]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_server_command_stops_cli_tokens_and_apps(app: Application) -> laravel::Result<()> {
+    let user = create!(User::factory() { email: "kim@example.com" }).await?;
+    let teammate = User::factory().create().await?;
+    let theirs = credentials_for(&user).await?;
+    let others = credentials_for(&teammate).await?;
+
+    app.command("users:password kim@example.com")
+        .expects_password("New password for kim@example.com", "new-password-1")
+        .expects_password("Type it again", "new-password-1")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("including CLI tokens and connected apps");
+
+    assert_credentials_stopped(&app, &theirs).await;
+    assert_credentials_work(&app, &others).await;
+    let revoked = AuditEntry::query()
+        .filter(AuditEntry::action.eq(AuditAction::TokenRevoked))
+        .first()
+        .await?
+        .expect("an entry");
+    assert_eq!(
+        revoked.sentence(),
+        "A command on the server revoked kim@example.com's CLI token My laptop, since the password changed."
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn changing_your_password_stops_your_cli_tokens_and_apps(app: Application) -> laravel::Result<()> {
+    let user = create!(User::factory() { password: "old-password" }).await?;
+    let teammate = User::factory().create().await?;
+    let theirs = credentials_for(&user).await?;
+    let others = credentials_for(&teammate).await?;
+
+    app.put("/password")
+        .acting_as(&user)
+        .form([
+            ("current_password", "old-password"),
+            ("password", "new-password-1"),
+            ("password_confirmation", "new-password-1"),
+        ])
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash(
+            "toast",
+            "Password changed. You're signed out everywhere else, including CLI tokens and connected apps.",
+        )
+        .has_count("apps", 0);
+
+    assert_credentials_stopped(&app, &theirs).await;
+    assert_credentials_work(&app, &others).await;
 
     Ok(())
 }

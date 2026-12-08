@@ -1,6 +1,6 @@
 use app::actions::webhooks;
-use app::models::{Delivery, DeliveryStatus, SignatureScheme, Source, User, Webhook};
-use laravel::model::update;
+use app::models::{ApiToken, Delivery, DeliveryStatus, Role, SignatureScheme, Source, User, Webhook};
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 
 async fn receive(source: &Source, headers: Vec<(&str, &str)>, body: &str) -> laravel::Result<Webhook> {
@@ -207,6 +207,77 @@ async fn a_resent_rejected_webhook_is_filed_under_its_delivery(app: Application)
         .await
         .assert_inertia()
         .has_count("events", 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn header_values_the_api_hides_dont_match_for_anyone(app: Application) -> laravel::Result<()> {
+    let mut source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    update!(source {
+        signature_scheme: Some(SignatureScheme::Hmac),
+        signature_header: Some("X-Verify".to_owned()),
+    })
+    .await?;
+    let webhook = receive(
+        &source,
+        vec![
+            ("authorization", "Bearer sk_live_123"),
+            ("x-hub-sig", "sha1=f00d"),
+            ("x-verify", "v1=deadbeef"),
+            ("x-shop", "acme.myshopify.com"),
+        ],
+        "{}",
+    )
+    .await?;
+
+    for role in [Role::Admin, Role::Member, Role::Viewer] {
+        let user = create!(User::factory() { role: role }).await?;
+        let token = ApiToken::new_token();
+        create!(ApiToken {
+            user_id: user.id,
+            name: "My laptop",
+            token_hash: ApiToken::hash(&token),
+        })
+        .await?;
+
+        for (q, found) in [
+            ("sk_live_123", 0),
+            ("Bearer", 0),
+            ("f00d", 0),
+            ("deadbeef", 0),
+            ("authorization", 1),
+            ("x-verify", 1),
+            ("acme", 1),
+        ] {
+            app.get(format!("/sources/{}?q={}", source.id, urlencoding(q)))
+                .acting_as(&user)
+                .await
+                .assert_inertia()
+                .has_count("events", found);
+            let listed = app
+                .get(format!("/api/v1/webhooks?q={}", urlencoding(q)))
+                .token(&token)
+                .await
+                .assert_ok()
+                .json();
+            let ids: Vec<&str> = listed["webhooks"]
+                .as_array()
+                .expect("webhooks")
+                .iter()
+                .filter_map(|webhook| webhook["id"].as_str())
+                .collect();
+            let expected = if found == 1 {
+                vec![webhook.id.to_string()]
+            } else {
+                vec![]
+            };
+            assert_eq!(ids, expected, "{role:?} searching the API for {q}");
+        }
+    }
 
     Ok(())
 }

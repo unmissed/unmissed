@@ -1,8 +1,8 @@
 use app::actions::oauth::{self, Resource};
 use app::actions::{deliveries, webhooks};
 use app::models::{
-    ApiToken, AuditAction, AuditEntry, Connection, Delivery, DeliveryStatus, Destination, DestinationId, OauthGrant,
-    OauthToken, Role, Scope, SignatureScheme, Source, SourceId, TokenKind, User, Webhook, WebhookId,
+    ApiToken, AuditAction, AuditEntry, Connection, Delivery, DeliveryStatus, Destination, DestinationId, FilterOn,
+    OauthGrant, OauthToken, Role, Scope, SignatureScheme, Source, SourceId, TokenKind, User, Webhook, WebhookId,
 };
 use laravel::http::client;
 use laravel::model::{create, update};
@@ -1157,6 +1157,56 @@ async fn a_read_only_member_isnt_asked_for_access_their_role_lacks(app: Applicat
     )
     .await;
     assert_eq!(message, "Only admins can do that. Ask an admin on your team.");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_filter_on_a_credential_comes_back_hidden_for_every_role(app: Application) -> laravel::Result<()> {
+    let source = Source::factory().create().await?;
+    let destination = source.add_destination("https://app.test/hooks").await?;
+    let mut connection = Connection::query()
+        .filter(Connection::source_id.eq(source.id))
+        .first_or_fail()
+        .await?;
+    update!(connection {
+        filter_on: Some(FilterOn::Header),
+        filter_field: Some("x-api-key".to_owned()),
+        filter_values: Some("key_live_123".to_owned()),
+    })
+    .await?;
+    receive(&source, b"{}").await?;
+
+    for role in [Role::Admin, Role::Member, Role::Viewer] {
+        let (_, token) = token_for(role).await?;
+        for (tool, arguments) in [
+            ("list_sources", json!({})),
+            ("show_source", json!({ "source": source.id })),
+            ("list_destinations", json!({})),
+            ("show_destination", json!({ "destination": destination.id })),
+        ] {
+            let shown = structured(&app, &token, tool, arguments).await;
+            assert!(
+                shown.to_string().contains(r#""filter_values":"hidden""#),
+                "{role:?} {tool}: {shown}"
+            );
+            assert!(!shown.to_string().contains("key_live_123"), "{role:?} {tool}: {shown}");
+        }
+        let found = structured(&app, &token, "list_webhooks", json!({ "q": "sk_live_123" })).await;
+        assert_eq!(found["webhooks"], json!([]), "{role:?}");
+    }
+
+    let (_, token) = token_for(Role::Admin).await?;
+    let kept = structured(
+        &app,
+        &token,
+        "update_filter",
+        json!({ "source": source.id, "destination": destination.id, "filter_values": "hidden" }),
+    )
+    .await;
+    assert_eq!(kept["filter_values"], "hidden");
+    let saved = Connection::find(connection.id).await?.expect("the connection");
+    assert_eq!(saved.filter_values.as_deref(), Some("key_live_123"));
 
     Ok(())
 }

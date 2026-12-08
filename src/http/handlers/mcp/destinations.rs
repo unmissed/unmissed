@@ -164,7 +164,7 @@ pub async fn connect(actor: &Actor, arguments: ConnectDestination) -> Result<Val
     };
     let connection = connections::connect(actor, &source, input).await?;
 
-    Ok(serde_json::to_value(ConnectionView::from(connection))?)
+    Ok(serde_json::to_value(ConnectionView::new(connection, &source))?)
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -198,7 +198,7 @@ pub async fn refilter(actor: &Actor, arguments: UpdateFilter) -> Result<Value, T
     };
     let connection = connections::update(actor, &source, &destination, changes).await?;
 
-    Ok(serde_json::to_value(ConnectionView::from(connection))?)
+    Ok(serde_json::to_value(ConnectionView::new(connection, &source))?)
 }
 
 #[derive(Deserialize, JsonSchema)]

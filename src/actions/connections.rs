@@ -10,7 +10,7 @@ use serde_json::json;
 use crate::actions::actor::{self, Actor};
 use crate::actions::audit::{self, Entry};
 use crate::actions::destinations::{connection, locked};
-use crate::actions::filters;
+use crate::actions::{agent_safe, filters, webhooks};
 use crate::models::{AuditAction, Connection, Destination, DestinationId, FilterOn, Source, TeamPolicy};
 
 #[laravel::input]
@@ -197,7 +197,15 @@ pub async fn update(
     db::transaction(async |_| {
         let destination = locked(destination).await?;
         let mut connection = connection(source, &destination).await?;
-        let input = changes.over(&connection);
+        let mut input = changes.over(&connection);
+        // The API shows a secret filter's values as hidden, so sending that back keeps them.
+        if input.filter_values.as_deref() == Some(webhooks::HIDDEN)
+            && (input.filter_on, input.filter_field.as_ref())
+                == (connection.filter_on, connection.filter_field.as_ref())
+            && agent_safe::filters_on_secret(&connection, source)
+        {
+            input.filter_values = connection.filter_values.clone();
+        }
         input.validate().await?;
         let filter = Filter::new(input.filter_on, input.filter_field, input.filter_values)?;
 

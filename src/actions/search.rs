@@ -8,6 +8,7 @@ use laravel::validation::invalid;
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::actions::actor::Actor;
+use crate::actions::agent_safe;
 use crate::models::{DeliveryStatus, Destination, DestinationId, Source, SourceId, TeamPolicy, WebhookId, id};
 
 const MAX_SEARCH_CHARS: usize = 200;
@@ -283,6 +284,8 @@ pub async fn matching(
     let until = filters.until.as_ref().map(Moment::timestamp);
     let replaying = picking != Picking::Looking;
     let admin = picking == (Picking::Resending { admin: true });
+    // A header's value matches only where the API shows it, so a search can't confirm a hidden secret.
+    let hidden = agent_safe::sensitive_patterns();
 
     // The worst outcome across destinations leads, so one failing destination is never hidden. With a
     // destination picked, only that destination's outcome counts...
@@ -318,7 +321,13 @@ pub async fn matching(
                     OR w.id = {id}
                     OR position(convert_to({search}, 'UTF8') in w.body) > 0
                     OR encode(w.body, 'escape') ILIKE {pattern}
-                    OR w.headers::text ILIKE {pattern})
+                    OR EXISTS (
+                        SELECT 1 FROM jsonb_array_elements(w.headers) AS header(pair), sources s
+                        WHERE s.id = w.source_id
+                          AND (header.pair->>0 ILIKE {pattern}
+                               OR (header.pair->>1 ILIKE {pattern}
+                                   AND NOT lower(header.pair->>0) LIKE ANY (ARRAY[{...hidden}]::text[])
+                                   AND lower(header.pair->>0) IS DISTINCT FROM lower(s.signature_header)))))
          ) events
          WHERE ({status}::text IS NULL OR outcome = {status})
            AND (NOT {replaying} OR {status}::text IS NOT NULL OR outcome NOT IN ('rejected', 'duplicate'))

@@ -13,6 +13,7 @@ pub mod links;
 pub mod mailer;
 pub mod metrics;
 pub mod oauth;
+pub mod passwords;
 pub mod resends;
 pub mod reset_links;
 pub mod retention;

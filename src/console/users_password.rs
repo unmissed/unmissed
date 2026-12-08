@@ -3,7 +3,7 @@ use laravel::db;
 use laravel::model::update;
 
 use crate::actions::audit::{self, Entry};
-use crate::actions::reset_links;
+use crate::actions::passwords;
 use crate::models::{AuditAction, User};
 
 /// Set a teammate's password, such as when the only admin is locked out. Signs them out everywhere.
@@ -37,14 +37,14 @@ pub async fn users_password(
     }
 
     db::transaction(async |_| {
-        reset_links::revoke(user.id).await?;
+        passwords::sign_out_everywhere(None, &user).await?;
         update!(user { password: &password }).await?;
         audit::record(None, Entry::new(AuditAction::PasswordChanged).on(user.id, &user.email)).await
     })
     .await?;
 
     console.success(format!(
-        "Password changed. {email} is signed out everywhere and can sign in with it now."
+        "Password changed. {email} is signed out everywhere, including CLI tokens and connected apps, and can sign in with it now."
     ));
 
     Ok(0)
