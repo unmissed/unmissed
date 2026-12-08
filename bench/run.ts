@@ -30,6 +30,8 @@ type Step = {
     seconds: number;
     load: Load;
     sendsPerSecond: number;
+    /** Deliveries due when the step began, left by the one before if the worker hadn't caught up. */
+    startBacklog: number;
     maxBacklog: number;
     endBacklog: number;
     /** Backlog growth over the second half of the step, in deliveries a second. */
@@ -115,19 +117,22 @@ async function runScenario(name: string, scenario: Scenario): Promise<Result> {
         const step = async (kind: Step['kind'], target: number, seconds: number) => {
             const hostBegin = Date.now() / 1000;
             const dbBegin = await dbNow(env);
+            const startBacklog = sampler!.backlog.at(-1)?.due ?? 0;
             const load = await generate(seed, scenario, kind, target, seconds, env);
             const hostEnd = Date.now() / 1000;
             // From the first webhook stored to the last, so k6 starting up doesn't count as idle time.
             const [first, last] = await arrivals(dbBegin, await dbNow(env), env);
             const result = judge(kind, target, seconds, load, sampler!, first, last, scenario, perWebhook);
             result.resources = sampler!.resources(hostBegin, hostEnd);
+            result.startBacklog = startBacklog;
             result.sendsPerSecond = await sendsPerSecond(first, last, env);
             log(result);
 
             return result;
         };
-        // A backlog left by a step the worker couldn't keep up with would count against the next one.
-        const settle = () => sampler!.waitForBacklog(Math.max(scenario.workerConcurrency * 2, 20), 120);
+        // A backlog left by a step the worker couldn't keep up with would count against the next one,
+        // and a long backlog slows the worker down, so each step waits for it to clear first.
+        const settle = () => sampler!.waitForBacklog(Math.max(scenario.workerConcurrency * 2, 20), 300);
 
         // Warms up connections and caches; not counted.
         await generate(seed, scenario, 'probe', scenario.startRate, 5, env);
@@ -171,7 +176,7 @@ async function runScenario(name: string, scenario: Scenario): Promise<Result> {
         // The probes are short, so a small shortfall only shows over the long hold.
         for (
             let rate = passed?.target ?? 0, tries = 0;
-            rate >= 1 && tries < 2;
+            rate >= 1 && tries < 4;
             rate = Math.floor(rate * 0.8), tries++
         ) {
             const hold = await step('hold', rate, options.hold);
@@ -299,6 +304,7 @@ function judge(
         seconds,
         load,
         sendsPerSecond: 0,
+        startBacklog: 0,
         maxBacklog: Math.max(0, ...samples.map((sample) => sample.due)),
         endBacklog,
         growth,
@@ -521,7 +527,7 @@ function log(step: Step) {
     console.log(
         `  ${label.padEnd(24)} ${step.load.rate.toFixed(0).padStart(6)} req/s  p99 ${step.load.p99.toFixed(1).padStart(7)} ms  ` +
             `errors ${step.load.failed}  dropped ${step.load.dropped}  sends ${step.sendsPerSecond.toFixed(0)}/s  ` +
-            `backlog max ${step.maxBacklog} end ${step.endBacklog} (${step.growth >= 0 ? '+' : ''}${step.growth.toFixed(1)}/s)  ` +
+            `backlog start ${step.startBacklog} max ${step.maxBacklog} end ${step.endBacklog} (${step.growth >= 0 ? '+' : ''}${step.growth.toFixed(1)}/s)  ` +
             `${step.kind === 'burst' ? '' : step.pass ? 'held' : "didn't hold"}`,
     );
 }

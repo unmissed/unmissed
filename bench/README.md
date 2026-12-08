@@ -28,7 +28,7 @@ Each run builds the image from this checkout (`unmissed-bench:local`; `--no-buil
 1. starts a stack of its own: Postgres, the app (`web`), the worker (`deliveries:work`) and a sink that stands in for your app,
 2. creates the admin with the setup code from the server log, makes an API token, and adds a source and its destinations through the API,
 3. searches for the sustained rate: holds a rate for a short probe, doubles it until the backlog stops being flat or requests fail, then narrows the gap between the last rate that held and the first that didn't,
-4. holds the best rate for the full hold to confirm it, stepping down by a fifth if it doesn't hold,
+4. holds the best rate for the full hold to confirm it, stepping down by a fifth up to three times if it doesn't hold,
 5. sends a burst as fast as 64 connections can, then times the worker draining what it left,
 6. removes the stack and its volume.
 
@@ -65,6 +65,8 @@ Each service has CPU and memory limits, so a run doesn't take over the machine a
 
 ## Reading the results
 
+Before each step, the run waits up to five minutes for the backlog the last step left to clear; each step's log line shows what was still there when it began (`backlog start`).
+
 The run prints a table and saves it, with every step and a per-second sample file for each scenario, under `bench/results/<time>/`. That folder isn't committed.
 
 | Column | Meaning |
@@ -77,7 +79,7 @@ The run prints a table and saves it, with every step and a per-second sample fil
 | Max backlog | The most deliveries due and not yet sent at once during the hold. |
 | Flat | Over the hold's second half, the backlog grew by less than 2% of the deliveries coming in each second, or ended within two seconds' work. |
 | Burst/s (p99 ms) | Webhooks a second taken in by 64 connections sending as fast as they can, and that burst's p99. Ingest alone: the worker falls behind and catches up afterwards. |
-| Drain sends/s | Sends a second while the worker works through the burst's backlog with nothing else coming in: the most it gets out. |
+| Drain sends/s | Sends a second over the first minute after the burst, while the worker works through its backlog with nothing else coming in. Compare it with Sends/s: if it's lower, the worker slows down as its backlog grows, so a backlog won't clear by itself under steady load. |
 
 The second table shows peak CPU (100% is one core) and memory per container during the hold, and Postgres connections. Use it to see what limits a scenario: a container near its CPU limit, Postgres connections at the pool size, or k6 itself. If k6 is near its limit, or the run reports dropped requests while the app is idle, the load generator is the bottleneck rather than Unmissed.
 

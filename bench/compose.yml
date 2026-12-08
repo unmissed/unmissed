@@ -50,7 +50,7 @@ services:
         mem_limit: ${BENCH_WORKER_MEMORY:-512m}
 
     sink:
-        image: oven/bun:1.4.5
+        image: oven/bun:1.4.5-slim
         command: ['bun', '/bench/sink.ts']
         environment:
             SINK_DELAY_MS: ${BENCH_SINK_DELAY_MS:-0}
@@ -63,7 +63,7 @@ services:
     # One-off containers bench/run starts with `compose run`.
     seed:
         profiles: [tools]
-        image: oven/bun:1.4.5
+        image: oven/bun:1.4.5-slim
         command: ['bun', '/bench/seed.ts']
         volumes:
             - ./:/bench:ro
