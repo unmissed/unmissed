@@ -2,6 +2,7 @@ use app::actions::oauth::{Resource, clients, issuer};
 use app::actions::{deliveries, webhooks};
 use app::models::{AuditAction, AuditEntry, AuditVia, OauthGrant, Scope, Source, User};
 use laravel::http::client;
+use laravel::model::update;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
@@ -668,6 +669,129 @@ async fn people_see_and_disconnect_their_apps(app: Application) -> laravel::Resu
         .expect("an entry");
     assert_eq!(entry.action, AuditAction::AppDisconnected);
     assert_eq!(entry.sentence(), format!("{} disconnected Unmissed CLI.", user.email));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_app_on_several_computers_shows_once_and_disconnects_everywhere(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let laptop = connect(&app, &user, Resource::Api, "write").await;
+    let desktop = connect(&app, &user, Resource::Api, "write").await;
+    let agent = connect(&app, &user, Resource::Mcp, "read").await;
+    let grants = OauthGrant::query()
+        .filter(OauthGrant::user_id.eq(user.id))
+        .filter(OauthGrant::resource.eq(Resource::Api.uri()))
+        .order_by(OauthGrant::id.asc())
+        .get()
+        .await?;
+    let used = laravel::now().timestamp().minus(2.hours());
+    update!(OauthGrant::query().filter(OauthGrant::id.eq(grants[0].id)) { last_used_at: Some(used) }).await?;
+    update!(OauthGrant::query().filter(OauthGrant::id.eq(grants[1].id)) { last_used_at: None::<laravel::time::Timestamp> })
+        .await?;
+
+    app.get("/password/edit")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("apps", 2)
+        .equals("apps.0.api", "mcp")
+        .equals("apps.0.computers", 1)
+        .equals("apps.1.id", grants[1].id.to_string())
+        .equals("apps.1.api", "api")
+        .equals("apps.1.scope", "write")
+        .equals("apps.1.computers", 2)
+        .equals("apps.1.last_used_at", serde_json::to_value(used)?);
+
+    app.delete(format!("/connected-apps/{}", grants[1].id))
+        .acting_as(&user)
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash(
+            "toast",
+            "Disconnected on 2 computers. Unmissed CLI can no longer reach Unmissed.",
+        )
+        .has_count("apps", 1)
+        .equals("apps.0.api", "mcp");
+
+    for signed_out in [&laptop, &desktop] {
+        app.get("/api/v1/me").token(access(signed_out)).await.assert_status(401);
+        app.post("/oauth/token")
+            .form(refresh_form(
+                signed_out["refresh_token"].as_str().expect("a refresh token"),
+            ))
+            .await
+            .assert_status(400);
+    }
+    app.get("/mcp")
+        .token(access(&agent))
+        .await
+        .assert_header_missing("www-authenticate");
+    let entries = AuditEntry::query()
+        .filter(AuditEntry::action.eq(AuditAction::AppDisconnected))
+        .get()
+        .await?;
+    assert_eq!(entries.len(), 2);
+    for entry in entries {
+        assert_eq!(entry.sentence(), format!("{} disconnected Unmissed CLI.", user.email));
+    }
+
+    Ok(())
+}
+
+// A test's queries share one connection, so the requests in these two interleave rather than
+// truly race. Each refresh locks its grant's row before rotating the token, which is what keeps
+// them apart on separate connections.
+#[laravel::test]
+async fn two_refreshes_of_one_token_get_new_tokens_once(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let first = connect(&app, &user, Resource::Api, "write").await;
+    let refresh_token = first["refresh_token"].as_str().expect("a refresh token");
+
+    let (one, two) = tokio::join!(
+        app.post("/oauth/token").form(refresh_form(refresh_token)),
+        app.post("/oauth/token").form(refresh_form(refresh_token)),
+    );
+
+    let statuses = [one.status().as_u16(), two.status().as_u16()];
+    assert!(statuses.contains(&200) && statuses.contains(&400), "{statuses:?}");
+    // The loser presented a used refresh token, so the app is disconnected, as for any reuse.
+    let winner = if statuses[0] == 200 { one } else { two };
+    let winner: Value = serde_json::from_str(&winner.text()).expect("JSON");
+    app.get("/api/v1/me").token(access(&winner)).await.assert_status(401);
+    app.assert_database_count("oauth_grants", 0).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_refresh_racing_a_disconnect_never_gets_working_tokens(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let first = connect(&app, &user, Resource::Api, "write").await;
+    let refresh_token = first["refresh_token"].as_str().expect("a refresh token");
+    let grant = OauthGrant::first_where(OauthGrant::user_id.eq(user.id))
+        .await?
+        .expect("a grant");
+
+    let (refreshed, disconnected) = tokio::join!(
+        app.post("/oauth/token").form(refresh_form(refresh_token)),
+        app.delete(format!("/connected-apps/{}", grant.id)).acting_as(&user),
+    );
+
+    disconnected.assert_redirect();
+    if refreshed.status().as_u16() == 200 {
+        let tokens: Value = serde_json::from_str(&refreshed.text()).expect("JSON");
+        app.get("/api/v1/me").token(access(&tokens)).await.assert_status(401);
+        app.post("/oauth/token")
+            .form(refresh_form(tokens["refresh_token"].as_str().expect("a refresh token")))
+            .await
+            .assert_status(400);
+    } else {
+        refreshed.assert_status(400).assert_json_path("error", "invalid_grant");
+    }
+    app.assert_database_count("oauth_grants", 0).await;
+    app.assert_database_count("oauth_tokens", 0).await;
 
     Ok(())
 }

@@ -9,12 +9,13 @@ pub mod tokens;
 
 use laravel::db;
 use laravel::model::update;
+use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
-use crate::models::{AuditAction, OauthGrant, Scope, User};
+use crate::models::{AuditAction, OauthGrant, Scope, User, UserId};
 
 /// What `scopes_supported` lists. `write` is full access and includes `read`.
 pub const SCOPES: [&str; 2] = ["read", "write"];
@@ -121,32 +122,85 @@ pub fn is_insufficient_scope(error: &laravel::Error) -> bool {
     error.status().as_u16() == 403 && error.to_string() == READ_ONLY_REFUSAL
 }
 
-/// The person's grants that still work, newest first.
-pub async fn connected(user: &User) -> laravel::Result<Vec<OauthGrant>> {
+/// One app in the person's Connected apps, however many computers it's signed in on. Each
+/// computer keeps a grant of its own, so its refresh tokens keep working.
+pub struct ConnectedApp {
+    /// The newest of its grants.
+    pub grant: OauthGrant,
+    pub computers: usize,
+    pub last_used_at: Option<Timestamp>,
+}
+
+/// The person's apps that still work, newest first.
+pub async fn connected(user: &User) -> laravel::Result<Vec<ConnectedApp>> {
+    let grants = working_grants(user.id).await?;
+    let mut apps: Vec<ConnectedApp> = Vec::new();
+
+    for grant in grants {
+        match apps.iter_mut().find(|app| app.grant.is_same_app(&grant)) {
+            Some(app) => {
+                app.computers += 1;
+                app.last_used_at = app.last_used_at.max(grant.last_used_at);
+            }
+            None => apps.push(ConnectedApp {
+                last_used_at: grant.last_used_at,
+                computers: 1,
+                grant,
+            }),
+        }
+    }
+
+    Ok(apps)
+}
+
+async fn working_grants(user_id: UserId) -> laravel::Result<Vec<OauthGrant>> {
     OauthGrant::query()
-        .filter(OauthGrant::user_id.eq(user.id))
+        .filter(OauthGrant::user_id.eq(user_id))
         .order_by(OauthGrant::id.desc())
         .get()
         .await
         .map(|grants| grants.into_iter().filter(|grant| !grant.is_idle()).collect())
 }
 
-/// Disconnects an app. Its tokens stop working at once.
-pub async fn revoke(actor: &Actor, grant: &OauthGrant) -> laravel::Result<()> {
+/// Disconnects an app on every computer it's signed in on with `grant`'s access. Their tokens
+/// stop working at once. Returns how many computers were signed out.
+pub async fn revoke(actor: &Actor, grant: &OauthGrant) -> laravel::Result<usize> {
+    if grant.user_id != actor.user.id {
+        laravel::abort!(404);
+    }
+
+    db::transaction(async |_| {
+        let mut signed_out = 0;
+        for same in working_grants(grant.user_id).await? {
+            if same.is_same_app(grant) && sign_out(actor, &same).await? {
+                signed_out += 1;
+            }
+        }
+
+        Ok(signed_out)
+    })
+    .await
+}
+
+/// Disconnects the app on the one computer `grant` is for, as when the app gives back its token.
+/// False when it was already disconnected.
+pub async fn sign_out(actor: &Actor, grant: &OauthGrant) -> laravel::Result<bool> {
     if grant.user_id != actor.user.id {
         laravel::abort!(404);
     }
 
     db::transaction(async |_| {
         if OauthGrant::query().filter(OauthGrant::id.eq(grant.id)).delete().await? == 0 {
-            return Ok(());
+            return Ok(false);
         }
 
         audit::record(
             Some(actor),
             Entry::new(AuditAction::AppDisconnected).on(grant.id, &grant.client_name),
         )
-        .await
+        .await?;
+
+        Ok(true)
     })
     .await
 }

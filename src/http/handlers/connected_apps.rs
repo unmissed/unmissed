@@ -7,11 +7,15 @@ use crate::http::handlers::password;
 use crate::models::OauthGrant;
 
 pub async fn destroy(me: Actor, grant: OauthGrant) -> laravel::Result<Redirect> {
-    oauth::revoke(&me, &grant).await?;
+    let computers = oauth::revoke(&me, &grant).await?;
+    let disconnected = match computers {
+        0 | 1 => "Disconnected.".to_owned(),
+        computers => format!("Disconnected on {computers} computers."),
+    };
 
     inertia::flash(
         "toast",
-        format!("Disconnected. {} can no longer reach Unmissed.", grant.client_name),
+        format!("{disconnected} {} can no longer reach Unmissed.", grant.client_name),
     )?;
 
     Ok(redirect!(password::edit))
