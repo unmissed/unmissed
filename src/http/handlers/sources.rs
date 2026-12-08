@@ -10,6 +10,7 @@ pub mod destinations;
 pub mod replays;
 
 use crate::actions::actor::Actor;
+use crate::actions::connections::filter_values_for;
 use crate::actions::resends;
 pub use crate::actions::search::EventStatus;
 use crate::actions::search::{self, Filters, Moment};
@@ -128,7 +129,7 @@ pub(crate) struct DestinationChoice {
     sources: Vec<String>,
 }
 
-pub(crate) async fn connected_destinations(source: &Source) -> laravel::Result<Vec<ConnectedDestination>> {
+pub(crate) async fn connected_destinations(me: &Actor, source: &Source) -> laravel::Result<Vec<ConnectedDestination>> {
     let connected = source.connected().await?;
     let ids: Vec<DestinationId> = connected.iter().map(|(_, destination)| destination.id).collect();
     let others = Connection::query()
@@ -156,9 +157,9 @@ pub(crate) async fn connected_destinations(source: &Source) -> laravel::Result<V
                 .map(|other| other.name.clone())
                 .collect(),
             rate: destination.rate(),
+            filter_values: filter_values_for(me, &connection, source),
             filter_on: connection.filter_on,
             filter_field: connection.filter_field,
-            filter_values: connection.filter_values,
             destination,
         })
         .collect())
@@ -348,7 +349,7 @@ pub async fn show(me: Actor, source: Source, Query(filters): Query<EventFilters>
     let older = page.next_before;
 
     let receiving_url = sources::receiving_url(&me, &source)?;
-    let destinations = connected_destinations(&source).await?;
+    let destinations = connected_destinations(&me, &source).await?;
     let paged = filters.before.is_some();
     let matching_filters = filters.on(&source);
     let filtered = matching_filters.any();
@@ -384,7 +385,7 @@ pub async fn edit(me: Actor, source: Source) -> laravel::Result<Page> {
         Secret::Readable(_) => (true, false),
         Secret::Unreadable => (false, true),
     };
-    let destinations = connected_destinations(&source).await?;
+    let destinations = connected_destinations(&me, &source).await?;
 
     Ok(inertia::render(
         "Sources/Edit",
