@@ -103,7 +103,7 @@ function SidebarToggle() {
                         type="button"
                         aria-label={label}
                         onClick={() => setSidebarCollapsed(!folded)}
-                        className="grid size-8 shrink-0 place-items-center rounded-control text-fg-subtle transition-colors duration-150 hover:bg-sidebar-hover hover:text-fg collapsed:size-9 pointer-coarse:size-11"
+                        className="absolute top-0 right-0 grid size-8 place-items-center rounded-control text-fg-subtle transition-[top,width,height,color,background-color] duration-200 ease-out hover:bg-sidebar-hover hover:text-fg collapsed:top-9 collapsed:size-9 motion-reduce:transition-none pointer-coarse:size-11 pointer-coarse:collapsed:top-12"
                     />
                 }
             >
@@ -203,12 +203,12 @@ export default function AppLayout({ title, children }: { title?: string; childre
 
             <aside className="sticky top-0 hidden h-dvh flex-col overflow-hidden px-3 pt-5 pb-3 lg:flex">
                 <Tooltip.Provider delay={200}>
-                    {/* As tall as the folded kingfisher and toggle stacked, so folding never moves the nav. */}
-                    <div className="mb-4 h-18 pointer-coarse:h-25">
-                        <div className="flex items-center justify-between gap-2 pl-2.5 collapsed:flex-col collapsed:gap-3 collapsed:pl-0">
+                    {/* Folding slides the toggle under the kingfisher, in step with the sidebar's width. */}
+                    <div className="relative mb-6 h-8 transition-[height] duration-200 ease-out collapsed:h-18 motion-reduce:transition-none pointer-coarse:h-11 pointer-coarse:collapsed:h-23">
+                        <div className="flex h-8 items-center pl-2.5 collapsed:justify-center collapsed:pl-0 pointer-coarse:h-11">
                             <Home className="h-5.5 w-auto" rail />
-                            <SidebarToggle />
                         </div>
+                        <SidebarToggle />
                     </div>
                     <Navigation path={path} role={role} rail />
                 </Tooltip.Provider>
