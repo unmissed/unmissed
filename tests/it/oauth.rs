@@ -699,6 +699,11 @@ async fn an_app_on_several_computers_shows_once_and_disconnects_everywhere(app: 
     update!(OauthGrant::query().filter(OauthGrant::id.eq(grants[0].id)) { last_used_at: Some(used) }).await?;
     update!(OauthGrant::query().filter(OauthGrant::id.eq(grants[1].id)) { last_used_at: None::<laravel::time::Timestamp> })
         .await?;
+    // As stored, since the database keeps microseconds and the clock may have nanoseconds.
+    let used = OauthGrant::find(grants[0].id)
+        .await?
+        .and_then(|grant| grant.last_used_at)
+        .expect("a last use");
 
     app.get("/password/edit")
         .acting_as(&user)
