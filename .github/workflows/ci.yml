@@ -26,8 +26,9 @@ jobs:
               with:
                   persist-credentials: false
 
-            - name: Install the latest stable Rust
-              run: rustup toolchain install stable --profile minimal --component rustfmt --no-self-update && rustup default stable
+            - uses: ./.github/actions/setup-rust
+              with:
+                  components: rustfmt
 
             - run: cargo fmt --check
 
@@ -58,19 +59,29 @@ jobs:
         permissions:
             contents: read
         steps:
+            # A pull request checks out its merge commit, and the parent it merges into, to see what changed.
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
+                  fetch-depth: 2
 
-            - name: Install the latest stable Rust
-              run: rustup toolchain install stable --profile minimal --component clippy --no-self-update && rustup default stable
+            # Only docs, copy or images changed: the job passes without running the Rust steps.
+            - id: changes
+              uses: ./.github/actions/rust-changes
+
+            - if: steps.changes.outputs.rust != 'false'
+              uses: ./.github/actions/setup-rust
+              with:
+                  components: clippy
 
             # Only main saves the cache, so a pull request can't change what later runs restore.
-            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+            - if: steps.changes.outputs.rust != 'false'
+              uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
               with:
                   save-if: ${{ github.ref == 'refs/heads/main' }}
 
-            - run: cargo clippy --all-targets -- -D warnings
+            - if: steps.changes.outputs.rust != 'false'
+              run: cargo clippy --all-targets -- -D warnings
 
     test:
         name: Rust tests
@@ -94,18 +105,26 @@ jobs:
         env:
             DATABASE_URL: postgres://unmissed:unmissed@127.0.0.1:5432/unmissed_test
         steps:
+            # A pull request checks out its merge commit, and the parent it merges into, to see what changed.
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
+                  fetch-depth: 2
 
-            - name: Install the latest stable Rust
-              run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+            # Only docs, copy or images changed: the job passes without running the Rust steps.
+            - id: changes
+              uses: ./.github/actions/rust-changes
 
-            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+            - if: steps.changes.outputs.rust != 'false'
+              uses: ./.github/actions/setup-rust
+
+            - if: steps.changes.outputs.rust != 'false'
+              uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
               with:
                   save-if: ${{ github.ref == 'refs/heads/main' }}
 
-            - run: cargo test --no-fail-fast
+            - if: steps.changes.outputs.rust != 'false'
+              run: cargo test --no-fail-fast
 
     checks:
         name: All checks
@@ -114,9 +133,12 @@ jobs:
         runs-on: blacksmith-2vcpu-ubuntu-2604
         permissions: {}
         steps:
+            # Names each job, so one dropped from needs reads as empty and fails rather than going unchecked.
             - name: Fail unless every check passed
               env:
-                  RESULTS: ${{ join(needs.*.result, ' ') }}
+                  FRONTEND: ${{ needs.frontend.result }}
+                  CLIPPY: ${{ needs.clippy.result }}
+                  TEST: ${{ needs.test.result }}
               run: |
-                  echo "Results: $RESULTS"
-                  [[ ! $RESULTS =~ failure|cancelled|skipped ]]
+                  echo "Format and frontend: $FRONTEND, Clippy: $CLIPPY, Rust tests: $TEST"
+                  [[ $FRONTEND == success && $CLIPPY == success && $TEST == success ]]
