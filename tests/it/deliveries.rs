@@ -171,6 +171,63 @@ async fn a_webhook_held_by_a_killed_worker_is_sent_after_its_lease(app: Applicat
 }
 
 #[laravel::test]
+async fn a_worker_whose_lease_was_taken_leaves_the_delivery_to_the_new_one(app: Application) -> laravel::Result<()> {
+    let http = client::fake().with("app.test/*", client::sequence().push(500).push(200));
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    let webhook = receive(&source).await?;
+
+    let slow = deliveries::claim(10).await?.remove(0);
+    app.travel(61.seconds());
+    let current = deliveries::claim(10).await?.remove(0);
+
+    // The slow worker's send comes back after the other worker took the delivery over.
+    deliveries::deliver(slow).await?;
+    let delivery = delivery_for(&webhook).await?;
+    assert_eq!(delivery.status, DeliveryStatus::Pending);
+    assert_eq!(delivery.attempts_count, 0);
+    assert_eq!(delivery.locked_until, current.locked_until);
+    app.assert_database_missing("delivery_attempts", json!({ "delivery_id": delivery.id.uuid() }))
+        .await;
+
+    deliveries::deliver(current).await?;
+    let delivery = delivery_for(&webhook).await?;
+    assert_eq!(delivery.status, DeliveryStatus::Delivered);
+    assert_eq!(delivery.attempts_count, 1);
+    app.assert_database_count("delivery_attempts", 1).await;
+    http.assert_sent_count(2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_worker_whose_lease_was_taken_cant_undo_a_finished_send(app: Application) -> laravel::Result<()> {
+    let http = client::fake().with("app.test/*", client::sequence().push(200).push(500));
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    let webhook = receive(&source).await?;
+
+    let slow = deliveries::claim(10).await?.remove(0);
+    app.travel(61.seconds());
+    assert_eq!(deliveries::work(10, 1).await?, 1);
+
+    deliveries::deliver(slow).await?;
+
+    let delivery = delivery_for(&webhook).await?;
+    assert_eq!(delivery.status, DeliveryStatus::Delivered);
+    assert_eq!(delivery.attempts_count, 1);
+    assert_eq!(delivery.last_status_code, Some(200));
+    app.assert_database_count("delivery_attempts", 1).await;
+    http.assert_sent_count(2);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_delivered_webhook_can_be_sent_again(_app: Application) -> laravel::Result<()> {
     let http = client::fake().with("app.test/*", 200);
     let source = Source::factory()
@@ -285,7 +342,12 @@ async fn deliveries_are_claimed_oldest_due_first(app: Application) -> laravel::R
         .await?;
     app.travel(1.seconds());
 
-    assert_eq!(deliveries::claim(10).await?, vec![third.id, first.id, second.id]);
+    let claimed: Vec<_> = deliveries::claim(10)
+        .await?
+        .iter()
+        .map(|delivery| delivery.id)
+        .collect();
+    assert_eq!(claimed, vec![third.id, first.id, second.id]);
 
     Ok(())
 }
