@@ -171,6 +171,24 @@ describe('UserMenu', () => {
         expect(localStorage.getItem('theme')).toBeNull();
     });
 
+    it('moves between the themes with Left and Right, and picks one with Enter', async () => {
+        await open();
+        themes()[0].focus();
+        await press('ArrowRight');
+
+        expect(document.activeElement).toBe(themes()[1]);
+
+        await press('ArrowLeft');
+        await press('ArrowLeft');
+
+        expect(document.activeElement).toBe(themes()[2]);
+
+        await press('Enter');
+
+        expect(checkedTheme()).toBe('Dark');
+        expect(document.documentElement.dataset.theme).toBe('dark');
+    });
+
     it('shows the theme picked earlier', async () => {
         localStorage.setItem('theme', 'light');
         await open();

@@ -35,7 +35,7 @@ const items: NavItem[] = [
 ];
 
 const navLinkClass =
-    'group/nav flex min-h-9 items-center gap-2.5 rounded-control px-2.25 text-sm font-medium whitespace-nowrap text-fg transition-colors duration-150 ease-out hover:bg-sidebar-hover aria-[current=page]:bg-sidebar-current pointer-coarse:min-h-11';
+    'group/nav flex min-h-9 items-center gap-2.5 rounded-control px-2.25 text-sm font-medium whitespace-nowrap text-fg transition-colors duration-150 ease-out hover:bg-sidebar-hover aria-[current=page]:bg-sidebar-current pointer-coarse:min-h-11 pointer-coarse:px-3.25';
 
 /** Names an icon-only control in the folded sidebar. */
 function RailTip({ children }: { children: ReactNode }) {
@@ -71,7 +71,10 @@ function Navigation({ path, role, rail = false }: { path: string; role: Role; ra
                                         <Link
                                             href={item.href}
                                             aria-current={current(item)}
-                                            className={cn(navLinkClass, rail && 'collapsed:w-9')}
+                                            className={cn(
+                                                navLinkClass,
+                                                rail && 'collapsed:w-9 pointer-coarse:collapsed:w-11',
+                                            )}
                                         />
                                     }
                                 >
@@ -103,7 +106,7 @@ function SidebarToggle() {
                         type="button"
                         aria-label={label}
                         onClick={() => setSidebarCollapsed(!folded)}
-                        className="absolute top-0 right-0 grid size-8 place-items-center rounded-control text-fg-subtle transition-[top,width,height,color,background-color] duration-200 ease-out hover:bg-sidebar-hover hover:text-fg collapsed:top-9 collapsed:size-9 motion-reduce:transition-none pointer-coarse:size-11 pointer-coarse:collapsed:top-12"
+                        className="absolute top-0 right-0 grid size-8 place-items-center rounded-control text-fg-subtle transition-[top,width,height,color,background-color] duration-200 ease-out hover:bg-sidebar-hover hover:text-fg collapsed:top-9 collapsed:size-9 motion-reduce:transition-none pointer-coarse:size-11 pointer-coarse:collapsed:top-12 pointer-coarse:collapsed:size-11"
                     />
                 }
             >
@@ -190,7 +193,7 @@ export default function AppLayout({ title, children }: { title?: string; childre
     const role = user?.role ?? 'viewer';
 
     return (
-        <div className="min-h-dvh lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:bg-sidebar lg:transition-[grid-template-columns] lg:duration-200 lg:ease-out lg:collapsed:grid-cols-[3.75rem_minmax(0,1fr)] motion-reduce:transition-none">
+        <div className="min-h-dvh lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:bg-sidebar lg:transition-[grid-template-columns] lg:duration-200 lg:ease-out lg:collapsed:grid-cols-[3.75rem_minmax(0,1fr)] lg:pointer-coarse:collapsed:grid-cols-[4.25rem_minmax(0,1fr)] motion-reduce:transition-none">
             <Head title={title ? `${title} · Unmissed` : 'Unmissed'} />
 
             <header className="sticky top-0 z-40 flex h-14 items-center justify-between border-b border-sidebar-line bg-sidebar px-4 lg:hidden">
@@ -201,10 +204,10 @@ export default function AppLayout({ title, children }: { title?: string; childre
                 </div>
             </header>
 
-            <aside className="sticky top-0 hidden h-dvh flex-col overflow-hidden px-3 pt-5 pb-3 lg:flex">
+            <aside className="sticky top-0 hidden h-dvh flex-col overflow-x-hidden overflow-y-auto px-3 pt-5 pb-3 lg:flex">
                 <Tooltip.Provider delay={200}>
                     {/* Folding slides the toggle under the kingfisher, in step with the sidebar's width. */}
-                    <div className="relative mb-6 h-8 transition-[height,margin-bottom] duration-200 ease-out collapsed:mb-0.5 collapsed:h-18 motion-reduce:transition-none pointer-coarse:h-11 pointer-coarse:collapsed:h-23">
+                    <div className="relative mb-6 h-8 shrink-0 transition-[height,margin-bottom] duration-200 ease-out collapsed:mb-0.5 collapsed:h-18 motion-reduce:transition-none pointer-coarse:h-11 pointer-coarse:collapsed:h-23">
                         <div className="flex h-8 items-center pl-2.5 collapsed:justify-center collapsed:pl-0 pointer-coarse:h-11">
                             <Home className="h-5.5 w-auto" rail />
                         </div>

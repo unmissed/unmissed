@@ -82,7 +82,9 @@ export default function UserMenu({
                 aria-label="Account menu"
                 className={cn(
                     'flex min-w-0 shrink-0 items-center gap-2.5 text-fg-muted transition-colors duration-150 hover:bg-sidebar-hover hover:text-fg data-popup-open:bg-sidebar-hover data-popup-open:text-fg',
-                    compact ? 'rounded-full p-1.5' : 'w-full rounded-full p-0.5 pr-2.5 collapsed:w-9 collapsed:pr-0.5',
+                    compact
+                        ? 'rounded-full p-1.5'
+                        : 'w-full rounded-full p-0.5 pr-2.5 collapsed:w-9 collapsed:pr-0.5 pointer-coarse:p-1.5 pointer-coarse:collapsed:w-11 pointer-coarse:collapsed:p-1.5',
                 )}
             >
                 <span
@@ -145,6 +147,18 @@ export default function UserMenu({
                                     pickTheme(value);
                                     setTheme(value);
                                 }}
+                                // The options sit in a row, so Left and Right move between them as well as Up and Down.
+                                onKeyDown={(event) => {
+                                    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                                    const options = Array.from(
+                                        event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
+                                    );
+                                    const at = options.indexOf(document.activeElement as HTMLElement);
+                                    if (at < 0) return;
+                                    event.preventDefault();
+                                    const step = event.key === 'ArrowRight' ? 1 : -1;
+                                    options[(at + step + options.length) % options.length].focus();
+                                }}
                                 className="ml-auto flex gap-0.5 rounded-control bg-wash p-0.5"
                             >
                                 {themes.map((option) => (
@@ -152,7 +166,7 @@ export default function UserMenu({
                                         key={option.value}
                                         value={option.value}
                                         title={option.label}
-                                        className="grid h-6 w-7 place-items-center rounded-[0.5rem] text-fg-subtle transition-colors duration-100 select-none data-checked:bg-raised data-checked:text-fg data-checked:ring-1 data-checked:ring-line-strong data-highlighted:text-fg pointer-coarse:h-9 pointer-coarse:w-10"
+                                        className="grid h-6 w-7 place-items-center rounded-[0.5rem] text-fg-subtle transition-colors duration-100 select-none data-checked:bg-raised data-checked:text-accent data-checked:ring-1 data-checked:ring-line-strong data-highlighted:text-fg pointer-coarse:size-11"
                                     >
                                         <option.icon aria-hidden className="size-3.5" />
                                         <span className="sr-only">{option.label}</span>
