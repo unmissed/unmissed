@@ -36,15 +36,16 @@ pub async fn edit(me: Actor) -> laravel::Result<Page> {
     let apps: Vec<_> = oauth::connected(&me)
         .await?
         .into_iter()
-        .map(|grant| {
+        .map(|app| {
             json!({
-                "id": grant.id,
-                "name": grant.client_name,
-                "scope": grant.scope,
-                "api": Resource::of(&grant).map(Resource::audit_name),
-                "sends_back_to": grant.redirect_host,
-                "last_used_at": grant.last_used_at,
-                "created_at": grant.created_at,
+                "id": app.grant.id,
+                "name": app.grant.client_name,
+                "scope": app.grant.scope,
+                "api": Resource::of(&app.grant).map(Resource::audit_name),
+                "sends_back_to": app.grant.redirect_host,
+                "computers": app.computers,
+                "last_used_at": app.last_used_at,
+                "created_at": app.grant.created_at,
             })
         })
         .collect();

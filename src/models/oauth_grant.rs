@@ -55,6 +55,15 @@ impl OauthGrant {
     pub fn is_idle(&self) -> bool {
         self.last_used_at.unwrap_or(self.created_at) < Self::idle_cutoff()
     }
+
+    /// The same person letting the same app use the same API with the same access, usually from
+    /// another computer.
+    pub fn is_same_app(&self, other: &Self) -> bool {
+        self.user_id == other.user_id
+            && self.client_id == other.client_id
+            && self.resource == other.resource
+            && self.scope == other.scope
+    }
 }
 
 /// A one-time code from the consent screen, which the app trades for tokens.

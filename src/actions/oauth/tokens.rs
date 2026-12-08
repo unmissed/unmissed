@@ -119,7 +119,7 @@ pub async fn revoke(token: &str, client_id: &str) -> laravel::Result<()> {
         },
     );
 
-    super::revoke(&actor, &grant).await
+    super::sign_out(&actor, &grant).await.map(drop)
 }
 
 async fn from_code(params: &TokenParams) -> laravel::Result<Result<Tokens, TokenError>> {
@@ -165,9 +165,9 @@ async fn from_code(params: &TokenParams) -> laravel::Result<Result<Tokens, Token
     }
 
     db::transaction(async |_| {
-        if !lock(&grant).await? {
+        let Some(grant) = lock(grant.id).await? else {
             return refused("invalid_grant", "This code doesn't work. Connect again.");
-        }
+        };
         let claimed = update!(
             OauthCode::query()
                 .filter(OauthCode::id.eq(code.id))
@@ -223,8 +223,13 @@ async fn refresh(params: &TokenParams) -> laravel::Result<Result<Tokens, TokenEr
     }
 
     db::transaction(async |_| {
-        if !lock(&grant).await? {
+        // Checked again on the row as it is now: the app may have been disconnected, or made
+        // read-only, since it was read above.
+        let Some(grant) = lock(grant.id).await? else {
             return refused("invalid_grant", "This app was disconnected. Connect again.");
+        };
+        if grant.is_idle() || refresh.expires_at <= laravel::now().timestamp() {
+            return refused("invalid_grant", "This app went unused too long. Connect again.");
         }
         let rotated = update!(
             OauthToken::query()
@@ -251,13 +256,14 @@ async fn refresh(params: &TokenParams) -> laravel::Result<Result<Tokens, TokenEr
 }
 
 /// Locks the grant before its codes and tokens, the order disconnecting it takes, so the two can't
-/// deadlock. False when it was disconnected meanwhile, such as by a password change.
-async fn lock(grant: &OauthGrant) -> laravel::Result<bool> {
-    let locked = db::query!("SELECT id FROM oauth_grants WHERE id = {grant.id} FOR UPDATE")
-        .scalar::<OauthGrantId>()
-        .await?;
-
-    Ok(locked.is_some())
+/// deadlock. Returns the grant as it is once locked, or none when it was disconnected meanwhile,
+/// such as by a password change, Disconnect, or connecting again with other access.
+async fn lock(id: OauthGrantId) -> laravel::Result<Option<OauthGrant>> {
+    OauthGrant::query()
+        .filter(OauthGrant::id.eq(id))
+        .lock_for_update()
+        .first()
+        .await
 }
 
 /// A used code or rotated-out refresh token came back, so someone may have copied it.

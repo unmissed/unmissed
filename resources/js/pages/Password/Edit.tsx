@@ -9,6 +9,7 @@ interface ConnectedApp {
     scope: 'read' | 'write';
     api: 'mcp' | 'api' | null;
     sends_back_to: string;
+    computers: number;
     last_used_at: string | null;
     created_at: string;
 }
@@ -123,17 +124,26 @@ export default function Edit({ apps }: { apps: ConnectedApp[] }) {
                                                     app.scope === 'write' ? 'Full access' : 'Read-only',
                                                     app.api === 'mcp' ? 'MCP server' : 'API',
                                                     `sends you back to ${app.sends_back_to}`,
+                                                    app.computers > 1
+                                                        ? `signed in on ${app.computers} computers`
+                                                        : null,
                                                     app.last_used_at
                                                         ? `last used ${timeAgo(app.last_used_at)}`
                                                         : 'not used yet',
-                                                ].join(' · ')}
+                                                ]
+                                                    .filter(Boolean)
+                                                    .join(' · ')}
                                             </span>
                                         </span>
                                         <ConfirmDialog
                                             destructive
                                             size="sm"
                                             title={`Disconnect ${app.name}?`}
-                                            description="It stops working right away. To use it again, connect it again."
+                                            description={
+                                                app.computers > 1
+                                                    ? "It stops working right away on every computer it's signed in on. To use it again, connect it again."
+                                                    : 'It stops working right away. To use it again, connect it again.'
+                                            }
                                             action="Disconnect"
                                             onConfirm={(visit) =>
                                                 router.delete(`/connected-apps/${app.id}`, {
