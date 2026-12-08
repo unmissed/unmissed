@@ -18,9 +18,8 @@ pub struct TokenForm {
     pub name: String,
 }
 
+/// Viewers see it too: they can sign in to the CLI and look, just not listen or make tokens.
 pub async fn index(me: Actor) -> laravel::Result<Page> {
-    me.authorize(TeamPolicy::resend, ()).await?;
-
     page(&me).await
 }
 

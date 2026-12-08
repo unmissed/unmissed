@@ -277,9 +277,16 @@ pub async fn bulk(
     })
 }
 
-/// The filters as the audit log shows them, with the destination by its address.
+/// The filters as the audit log shows them, with the destination by its address. The search text
+/// isn't kept, only that there was one: people search webhook bodies for token values.
 async fn audited_filters(filters: &Filters) -> laravel::Result<serde_json::Value> {
     let mut audited = serde_json::to_value(filters)?;
+    if let Some(fields) = audited.as_object_mut() {
+        fields.remove("q");
+        if filters.search().is_some() {
+            fields.insert("searched".to_owned(), json!(true));
+        }
+    }
     if let Some(id) = filters.destination_id
         && let Some(destination) = Destination::find(id).await?
     {

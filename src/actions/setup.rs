@@ -3,6 +3,7 @@
 //! restarts with nothing to store, and setup closes for good once the admin exists.
 
 use hmac::{Hmac, KeyInit, Mac};
+use laravel::config::logging::LogFormat;
 use sha2::Sha256;
 
 use crate::models::User;
@@ -51,17 +52,30 @@ pub fn matches(entered: &str) -> laravel::Result<bool> {
             == 0)
 }
 
-/// What the server logs while no account exists, or `None` once setup is done.
+/// The line the server logs while no account exists, or `None` once setup is done. With
+/// `LOG_FORMAT=json` it's a JSON line like the rest of the log, so aggregators still keep it.
 pub async fn announcement() -> laravel::Result<Option<String>> {
     if User::query().exists().await? {
         return Ok(None);
     }
 
-    let url = laravel::config().app.url.trim_end_matches('/').to_owned();
-    Ok(Some(format!(
-        "Setup code: {}. Open {url} and enter it to create the admin account.",
-        code()?
-    )))
+    let config = laravel::config();
+    let message = format!(
+        "Setup code: {}. Open {} and enter it to create the admin account.",
+        code()?,
+        config.app.url.trim_end_matches('/')
+    );
+
+    Ok(Some(match config.logging.format {
+        LogFormat::Text => message,
+        LogFormat::Json => serde_json::json!({
+            "time": laravel::now().timestamp().to_string(),
+            "level": "info",
+            "message": message,
+            "target": module_path!(),
+        })
+        .to_string(),
+    }))
 }
 
 /// Prints the setup code when the server starts, and every hour until someone uses it.

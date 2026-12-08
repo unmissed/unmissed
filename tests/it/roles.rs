@@ -795,11 +795,16 @@ async fn only_admins_see_credential_headers_on_a_webhook(app: Application) -> la
 }
 
 #[laravel::test]
-async fn viewers_cant_use_the_cli(app: Application) -> laravel::Result<()> {
+async fn viewers_see_how_to_sign_in_to_the_cli_but_cant_make_tokens_or_listen(app: Application) -> laravel::Result<()> {
     let viewer = User::factory().viewer().create().await?;
     let (source, _) = source().await?;
 
-    app.get("/tokens").acting_as(&viewer).await.assert_forbidden();
+    app.get("/tokens")
+        .acting_as(&viewer)
+        .await
+        .assert_inertia()
+        .component("Tokens/Index")
+        .has_count("tokens", 0);
     app.post("/tokens")
         .acting_as(&viewer)
         .form([("name", "My laptop")])

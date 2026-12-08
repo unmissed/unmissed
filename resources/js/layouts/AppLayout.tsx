@@ -33,7 +33,7 @@ const flow: NavItem[] = [
 
 const tools: NavItem[] = [
     { href: '/alerts', label: 'Alerts', icon: BellIcon, shown: (role) => role === 'admin' },
-    { href: '/tokens', label: 'CLI', icon: TerminalWindowIcon, shown: (role) => role !== 'viewer' },
+    { href: '/tokens', label: 'CLI', icon: TerminalWindowIcon },
     { href: '/team', label: 'Team', icon: UsersThreeIcon },
     { href: '/audit-log', label: 'Audit log', icon: ClockCounterClockwiseIcon, shown: (role) => role === 'admin' },
 ];

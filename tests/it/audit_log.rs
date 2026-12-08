@@ -444,6 +444,21 @@ async fn sign_ins_and_password_changes_are_logged(app: Application) -> laravel::
 }
 
 #[laravel::test]
+async fn the_log_refuses_a_resends_search_text_from_older_code(app: Application) -> laravel::Result<()> {
+    let resend = |q: serde_json::Value| {
+        Entry::new(AuditAction::WebhooksResent)
+            .named("every source")
+            .details(json!({ "count": 1, "rejected": 0, "filters": { "status": "failed", "q": q } }))
+    };
+
+    assert!(audit::record(None, resend(json!("sk_live_0123456789"))).await.is_err());
+    audit::record(None, resend(json!(null))).await?;
+    app.assert_database_count("audit_entries", 1).await;
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn resends_are_logged_with_their_filter_and_count(app: Application) -> laravel::Result<()> {
     let admin = User::factory().create().await?;
     let member = User::factory().member().create().await?;
@@ -482,7 +497,12 @@ async fn resends_are_logged_with_their_filter_and_count(app: Application) -> lar
     assert_eq!(bulk.details["count"], 2);
     assert_eq!(
         bulk.lines(),
-        ["Matching status pending, search “type”, received in the last 24 hours."]
+        ["Matching status pending, a text search, received in the last 24 hours."]
+    );
+    assert!(
+        !bulk.details.to_string().contains("type"),
+        "search text can be a token, so it isn't kept: {}",
+        bulk.details
     );
     assert_eq!(
         AuditEntry::query()

@@ -112,3 +112,21 @@ async fn the_server_logs_the_code_only_until_setup_is_done(_app: Application) ->
 
     Ok(())
 }
+
+fn json_logs() -> Application {
+    app::testing::configure().with_env("LOG_FORMAT", "json").create()
+}
+
+#[laravel::test(app = json_logs)]
+async fn with_json_logs_the_code_is_a_json_line(_app: Application) -> laravel::Result<()> {
+    let announcement = setup::announcement().await?.expect("no account yet");
+    assert!(!announcement.contains('\n'), "{announcement}");
+
+    let line: serde_json::Value = serde_json::from_str(&announcement)?;
+    assert_eq!(line["level"], "info");
+    let message = line["message"].as_str().unwrap_or_default();
+    assert!(message.starts_with("Setup code: "), "{message}");
+    assert!(message.contains(&setup::code()?), "{message}");
+
+    Ok(())
+}
