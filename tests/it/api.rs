@@ -461,6 +461,55 @@ async fn a_dry_run_says_where_rejected_webhooks_sent_on_before_go(app: Applicati
 }
 
 #[laravel::test]
+async fn a_capped_dry_run_says_when_some_go_to_every_destination_again(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let token = token_for(&admin).await?;
+    let mut source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    update!(source {
+        signature_scheme: Some(SignatureScheme::Github),
+        signing_secret: Some(Source::seal("secret")?),
+    })
+    .await?;
+    let source_id = source.id;
+    let now = laravel::now().timestamp();
+    let ids = (0..1200)
+        .map(|_| WebhookId::new().uuid().to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    laravel::db::query!(
+        "INSERT INTO webhooks (id, source_id, method, headers, body, size, rejection, created_at, updated_at)
+         SELECT id, {source_id}, 'POST', '[]'::jsonb, ''::bytea, 0, 'bad signature', {now}, {now}
+         FROM unnest(string_to_array({ids}, ',')::uuid[]) AS id"
+    )
+    .insert()
+    .await?;
+    let forwarded = receive(&source, b"a").await?;
+    app.post(format!("/api/v1/webhooks/{}/resends", forwarded.id))
+        .token(&token)
+        .await
+        .assert_status(202);
+    let mut delivery = Delivery::query().first_or_fail().await?;
+    update!(delivery {
+        status: DeliveryStatus::Delivered
+    })
+    .await?;
+
+    app.post(format!("/api/v1/resends?source={source_id}&status=rejected&dry_run=true"))
+        .token(&token)
+        .await
+        .assert_json_path("capped", true)
+        .assert_json_path(
+            "message",
+            "Matched 1,201 webhooks. A resend sends the newest 1,000, each to the destinations that didn't get it, or to every destination again if they all did.",
+        );
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_dry_run_counts_without_sending(app: Application) -> laravel::Result<()> {
     let _http = fake_apps();
     let user = User::factory().member().create().await?;

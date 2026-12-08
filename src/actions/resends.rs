@@ -533,6 +533,11 @@ fn dry_run_message(matched: u64, capped: bool, to_one: bool, again: Again) -> St
             matched_words(matched),
             thousands(MAX_BULK as u64)
         ),
+        (_, true) if again == Again::Some && !to_one => format!(
+            "Matched {}. A resend sends the newest {}, each to the destinations that didn't get it, or to every destination again if they all did.",
+            matched_words(matched),
+            thousands(MAX_BULK as u64)
+        ),
         (_, true) => format!(
             "Matched {}. A resend sends the newest {}.",
             matched_words(matched),
