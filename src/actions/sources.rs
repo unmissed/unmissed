@@ -106,6 +106,14 @@ impl SourceInput {
     /// Senders' secrets often start with `whsec_`, so pasting just that is an easy slip. A Supabase
     /// secret is made up on the spot, so there's no reason to leave it for later.
     fn check_secret(&self, saved: Option<&Source>) -> laravel::Result<()> {
+        // The content type is saved and shown apart from the headers, so a secret there would show.
+        if self
+            .signature_header
+            .as_deref()
+            .is_some_and(|header| header.eq_ignore_ascii_case("content-type"))
+        {
+            invalid!(signature_header => "Content-Type can't be used here. Choose another header, like X-Signature.");
+        }
         if self.signing_secret.is_some() && self.signature_scheme.is_none() {
             invalid!(signing_secret => "Choose a sender too. Without one, there's no signature to check.");
         }

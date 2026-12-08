@@ -8,6 +8,8 @@ pub struct Webhook {
     pub id: WebhookId,
     pub source_id: SourceId,
     pub method: String,
+    /// Raw, as received. Pages and the API show them through `webhooks::headers_for` or `agent_safe`.
+    #[serde(skip)]
     pub headers: serde_json::Value,
     #[serde(skip)]
     pub body: Vec<u8>,

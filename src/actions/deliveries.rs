@@ -167,17 +167,23 @@ pub async fn deliver(id: DeliveryId) -> laravel::Result<()> {
     // A Supabase secret isn't saved with the webhook, so it's put back for an app that checks it too,
     // but only on a webhook that passed the check: a rejected one resent anyway could be forged.
     let passed = webhook.rejection.is_none();
-    let secret_header = Source::find(webhook.source_id)
-        .await?
-        .filter(|_| passed)
-        .and_then(|source| {
-            let name = source.secret_header()?.to_owned();
-            Some((name, source.secret().readable()?))
-        });
+    let source = Source::find(webhook.source_id).await?;
+    let secret_header = source.as_ref().filter(|_| passed).and_then(|source| {
+        let name = source.secret_header()?.to_owned();
+        Some((name, source.secret().readable()?))
+    });
+    let signature_header = source.as_ref().and_then(|source| source.signature_header.as_deref());
 
     let number = delivery.attempts_count + 1;
     let started_at = laravel::now().timestamp();
-    let outcome = send(&webhook, secret_header.as_ref(), &destination.url, number).await;
+    let outcome = send(
+        &webhook,
+        secret_header.as_ref(),
+        signature_header,
+        &destination.url,
+        number,
+    )
+    .await;
 
     create!(DeliveryAttempt {
         delivery_id: delivery.id,
@@ -327,7 +333,13 @@ pub async fn work(batch: i64, concurrency: usize) -> laravel::Result<usize> {
     Ok(count)
 }
 
-async fn send(webhook: &Webhook, secret_header: Option<&(String, String)>, url: &str, attempt: i32) -> Outcome {
+async fn send(
+    webhook: &Webhook,
+    secret_header: Option<&(String, String)>,
+    signature_header: Option<&str>,
+    url: &str,
+    attempt: i32,
+) -> Outcome {
     let content_type = webhook
         .content_type
         .clone()
@@ -378,7 +390,7 @@ async fn send(webhook: &Webhook, secret_header: Option<&(String, String)>, url: 
         }
     };
     let status = response.status();
-    let secrets = echoed_secrets(secret_header, &forwarded);
+    let secrets = echoed_secrets(secret_header, signature_header, &forwarded);
     // Enough bytes for the stored characters, and for a secret that starts among them to be hidden whole.
     let limit = MAX_STORED_RESPONSE * 4 + secrets.iter().map(|secret| secret.len()).max().unwrap_or(0);
     let (mut body, ended) = preview(response, limit).await;
@@ -455,16 +467,24 @@ fn drop_cut_secret(body: &mut Vec<u8>, secrets: &[&str]) {
 }
 
 /// What an app that echoes its request back would otherwise show the team, and agents: the
-/// source's secret and any credential the sender put in a header. Short values are left alone,
-/// since they'd match ordinary text.
-fn echoed_secrets<'a>(secret_header: Option<&'a (String, String)>, forwarded: &'a [(String, String)]) -> Vec<&'a str> {
+/// source's secret and any credential the sender put in a header, including the signature header
+/// whatever it's called. Short values are left alone, since they'd match ordinary text.
+fn echoed_secrets<'a>(
+    secret_header: Option<&'a (String, String)>,
+    signature_header: Option<&str>,
+    forwarded: &'a [(String, String)],
+) -> Vec<&'a str> {
+    let is_secret = |name: &str| {
+        agent_safe::is_sensitive(name) || signature_header.is_some_and(|header| header.eq_ignore_ascii_case(name))
+    };
+
     secret_header
         .map(|(_, secret)| secret.as_str())
         .into_iter()
         .chain(
             forwarded
                 .iter()
-                .filter(|(name, value)| agent_safe::is_sensitive(name) && value.len() >= 8 && value != webhooks::HIDDEN)
+                .filter(|(name, value)| is_secret(name) && value.len() >= 8 && value != webhooks::HIDDEN)
                 .map(|(_, value)| value.as_str()),
         )
         .filter(|secret| !secret.is_empty())

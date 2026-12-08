@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use app::actions::webhooks;
+use app::http::handlers::api::sources::stream::StreamedWebhook;
 use app::models::{
     Alert, AlertKind, ApiToken, Connection, Delivery, DeliveryStatus, Destination, FilterOn, Invite, Role,
     SignatureScheme, Source, User, Webhook,
@@ -748,6 +749,47 @@ async fn a_filter_on_a_renamed_secret_header_stays_hidden(app: Application) -> l
         .await
         .assert_ok()
         .assert_json_path("destinations.0.filter_values", "hidden");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_admins_see_credential_headers_on_a_webhook(app: Application) -> laravel::Result<()> {
+    let (source, _) = source().await?;
+    let headers = vec![
+        ("content-type".to_owned(), "application/json".to_owned()),
+        ("x-api-key".to_owned(), "sk_live_123".to_owned()),
+        ("authorization".to_owned(), "Bearer tok_456".to_owned()),
+        ("cookie".to_owned(), "session=abc789".to_owned()),
+    ];
+    let webhook = webhooks::receive(&source, "POST", headers.clone(), b"{}".to_vec()).await?;
+    let hidden = |name: &str| (name.to_owned(), "hidden".to_owned());
+    let masked = vec![
+        headers[0].clone(),
+        hidden("x-api-key"),
+        hidden("authorization"),
+        hidden("cookie"),
+    ];
+
+    let admin = User::factory().create().await?;
+    let member = User::factory().member().create().await?;
+    let viewer = User::factory().viewer().create().await?;
+    for (user, shown) in [(&admin, &headers), (&member, &masked), (&viewer, &masked)] {
+        let response = app.get(format!("/webhooks/{}", webhook.id)).acting_as(user).await;
+        if shown == &masked {
+            for secret in ["sk_live_123", "tok_456", "abc789"] {
+                assert!(!response.text().contains(secret), "{}", response.text());
+            }
+        }
+        response
+            .assert_inertia()
+            .equals("headers", shown)
+            .missing("webhook.headers");
+    }
+
+    // unmissed listen still forwards the real headers to the local app.
+    let streamed = StreamedWebhook::new(Webhook::find_or_fail(webhook.id).await?, None);
+    assert_eq!(streamed.headers, headers);
 
     Ok(())
 }

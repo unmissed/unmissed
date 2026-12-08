@@ -4,10 +4,10 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::actions::actor::Actor;
-use crate::actions::{dedupe, deliveries, filters, metrics, signatures};
+use crate::actions::{agent_safe, dedupe, deliveries, filters, metrics, signatures};
 use crate::models::{
-    Connection, Delivery, DeliveryAttempt, DeliveryStatus, Destination, DestinationId, Source, TeamPolicy, Webhook,
-    WebhookId,
+    Connection, Delivery, DeliveryAttempt, DeliveryStatus, Destination, DestinationId, Role, Source, TeamPolicy,
+    Webhook, WebhookId,
 };
 
 /// What a secret header's value is saved as, so a team member can't read the secret from a webhook.
@@ -292,4 +292,14 @@ pub async fn show(actor: &Actor, webhook: Webhook) -> laravel::Result<Details> {
         destinations,
         deliveries,
     })
+}
+
+/// A webhook's headers as the app shows them to `actor`. Admins see every value. Everyone else
+/// sees credentials hidden, as the API and agents do.
+pub fn headers_for(actor: &Actor, webhook: &Webhook, source: &Source) -> Vec<(String, String)> {
+    if actor.role() == Role::Admin {
+        webhook.header_pairs()
+    } else {
+        agent_safe::headers(webhook.header_pairs(), source.signature_header.as_deref())
+    }
 }
