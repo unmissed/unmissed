@@ -58,7 +58,7 @@ pub fn configure() -> ApplicationBuilder {
                 .health("/up");
         })
         .with_errors(|errors, _| {
-            errors.dont_flash(["signing_secret"]);
+            errors.dont_flash(["signing_secret", "setup_code"]);
             errors.render(|error: &TooManyAttempts, request, status| {
                 let seconds = error.retry_after().as_millis().div_ceil(1_000).max(1);
                 if request.path().starts_with("/api/") || request.path() == "/mcp" {

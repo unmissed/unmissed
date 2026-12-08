@@ -49,6 +49,25 @@ async fn the_code_works_however_it_was_typed(app: Application) -> laravel::Resul
 }
 
 #[laravel::test]
+async fn a_failed_form_does_not_keep_the_code_in_the_session(app: Application) -> laravel::Result<()> {
+    let code = setup::code()?;
+
+    app.post("/setup")
+        .form([
+            ("setup_code", code.as_str()),
+            ("email", "admin@example.com"),
+            ("password", "correct-horse"),
+            ("password_confirmation", "correct-horsf"),
+        ])
+        .await
+        .assert_invalid(&["password_confirmation"])
+        .assert_session_has_input("email", "admin@example.com")
+        .assert_session_missing_input("setup_code");
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn the_code_stops_working_once_the_admin_exists(app: Application) -> laravel::Result<()> {
     let code = setup::code()?;
     submit(&app, Some(&code)).await.assert_authenticated();

@@ -64,10 +64,11 @@ pub async fn announcement() -> laravel::Result<Option<String>> {
     )))
 }
 
-/// Logs the setup code when the server starts, and every hour until someone uses it.
+/// Prints the setup code when the server starts, and every hour until someone uses it.
 pub async fn announce() -> laravel::Result<()> {
     if let Some(announcement) = announcement().await? {
-        tracing::info!("{announcement}");
+        // Not tracing: a line logged in a tick is exported with its trace, and LOG_LEVEL can hide it.
+        eprintln!("{announcement}");
     }
 
     Ok(())
