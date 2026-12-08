@@ -1,4 +1,5 @@
 use laravel::db;
+use laravel::hash::{self, MAX_PASSWORD_BYTES, Password};
 use serde_json::json;
 
 use crate::actions::actor::Actor;
@@ -10,6 +11,46 @@ use crate::models::{ApiTokenId, AuditAction, OauthGrantId, User};
 struct Revoked<Id> {
     id: Id,
     name: String,
+}
+
+/// The person signing in with this email and password. Stands in for `Auth::validate`, which saves a
+/// rehashed password over whatever is stored by then: signing in with the old password while it was
+/// being reset could put it back. Here the new hash only replaces the one that was checked.
+pub async fn verify(email: &str, password: &Password) -> laravel::Result<Option<User>> {
+    if password.as_str().len() > MAX_PASSWORD_BYTES {
+        return Ok(None);
+    }
+    let Some(mut user) = User::query().filter(User::email.eq(email)).first().await? else {
+        // As slow as a real check, so the wait doesn't say who has an account.
+        hash::make(password).await?;
+        return Ok(None);
+    };
+
+    let matches = hash::check(password, &user.password).await;
+    if !hash::needs_rehash(&user.password) {
+        return Ok(matches.then_some(user));
+    }
+
+    // Made for a wrong password too, for the same reason.
+    let rehashed = hash::make(password).await?;
+    if !matches {
+        return Ok(None);
+    }
+
+    let now = laravel::now().timestamp();
+    let stored = db::query!(
+        "UPDATE users SET password = {rehashed}, updated_at = {now}
+         WHERE id = {user.id} AND password = {user.password}"
+    )
+    .update()
+    .await?;
+    if stored == 0 {
+        return Ok(None);
+    }
+    // The session is fingerprinted with the hash it's given, so it must be the one stored.
+    user.password = rehashed;
+
+    Ok(Some(user))
 }
 
 /// Call under [`User::lock_team`] before making a credential or changing the password: the person as

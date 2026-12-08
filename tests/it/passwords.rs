@@ -638,3 +638,40 @@ async fn a_session_from_before_a_password_change_cant_make_credentials(app: Appl
 
     Ok(())
 }
+
+#[laravel::test]
+async fn signing_in_with_an_older_hash_rehashes_it(app: Application) -> laravel::Result<()> {
+    // "password" at cost 5, while tests hash at 4.
+    let older = "$2y$05$bIdkTsfRAgoLH2y9DiHFye88jp5PgtL4mA2IQECpjLf7wlDa.CjuS";
+    assert!(laravel::hash::check("password", older).await);
+    let user = User::factory().create().await?;
+    laravel::db::query!("UPDATE users SET password = {older} WHERE id = {user.id}")
+        .update()
+        .await?;
+
+    assert_cant_log_in(&app, &user, "wrong-password").await;
+    let stored = User::find(user.id).await?.expect("the user").password;
+    assert!(
+        stored.as_str().starts_with("$2y$05$"),
+        "a wrong password changes nothing"
+    );
+
+    app.post("/login")
+        .form([("email", user.email.as_str()), ("password", "password")])
+        .await
+        .assert_authenticated_as(&user);
+    let stored = User::find(user.id).await?.expect("the user").password;
+    assert!(
+        stored.as_str().starts_with("$2y$04$"),
+        "rehashed at the current cost: {}",
+        stored.as_str()
+    );
+    assert!(laravel::hash::check("password", &stored).await);
+
+    app.post("/login")
+        .form([("email", "nobody@example.com"), ("password", "password")])
+        .await
+        .assert_invalid(&["email"]);
+
+    Ok(())
+}

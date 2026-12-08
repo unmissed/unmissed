@@ -177,6 +177,10 @@ async fn from_code(params: &TokenParams) -> laravel::Result<Result<Tokens, Token
         )
         .await?;
         if claimed == 0 {
+            // Pruned while waiting for the grant, so it expired rather than came back.
+            if OauthCode::find(code.id).await?.is_none() {
+                return refused("invalid_grant", "This code expired. Connect again.");
+            }
             revoke_reused(&grant).await?;
             return refused("invalid_grant", "This code was already used. Connect again.");
         }
@@ -231,6 +235,9 @@ async fn refresh(params: &TokenParams) -> laravel::Result<Result<Tokens, TokenEr
         )
         .await?;
         if rotated == 0 {
+            if OauthToken::find(refresh.id).await?.is_none() {
+                return refused("invalid_grant", "This app went unused too long. Connect again.");
+            }
             revoke_reused(&grant).await?;
             return refused(
                 "invalid_grant",
