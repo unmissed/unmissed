@@ -36,6 +36,7 @@ mod retention;
 mod roles;
 mod search;
 mod seed;
+mod setup;
 mod shared_destinations;
 mod signatures;
 mod source_actions;

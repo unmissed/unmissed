@@ -35,7 +35,11 @@ echo "APP_URL=https://hooks.example.com" > .env   # your public address
 docker compose up -d
 ```
 
-Put port 8080 behind HTTPS at that address, then open it and create your account. The first account created is the admin, so do it right away.
+Put port 8080 behind HTTPS at that address, then open it and create your account. It asks for a setup code, so nobody else can take the server first. Find the code in the server log:
+
+```sh
+docker compose logs app | grep "Setup code"
+```
 
 `APP_URL` must start with `https://` unless it's `localhost`, or Unmissed won't start. On a trusted network without HTTPS, like a homelab on a LAN address, add `ALLOW_HTTP_APP_URL=true` to `.env`. Sign-ins and tokens then cross your network unencrypted.
 

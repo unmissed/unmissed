@@ -4,15 +4,19 @@ use laravel::hash::Password;
 use laravel::inertia::{self, props};
 use laravel::model::create;
 use laravel::prelude::*;
+use laravel::validation::invalid;
 
 use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
+use crate::actions::setup;
 use crate::http::handlers::{sessions, sources};
 use crate::models::{AuditAction, Role, User};
 
 #[laravel::input]
 #[validate(anyone)]
 pub struct NewAdmin {
+    #[validate(required.message("Enter the setup code from the server log."))]
+    setup_code: String,
     #[transform(lowercase)]
     #[validate(
         required.message("Enter your email."),
@@ -41,6 +45,10 @@ pub async fn create() -> laravel::Result<Response> {
 }
 
 pub async fn store(auth: Auth<User>, Valid(form): Valid<NewAdmin>) -> laravel::Result<Redirect> {
+    if !setup::matches(&form.setup_code)? {
+        invalid!(setup_code => "That code doesn't match. Copy it from the server log.");
+    }
+
     // Two people opening a fresh install at once must not both become its admin.
     let user = db::transaction(async |_| {
         User::lock_team().await?;

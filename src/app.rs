@@ -8,6 +8,7 @@ use laravel::{Application, inertia, model};
 use serde_json::json;
 
 use crate::actions::metrics::{self, PendingCounts};
+use crate::actions::setup;
 use crate::http::handlers::{invites, joins};
 use crate::http::middleware::{HandleInertiaRequests, page_headers};
 use crate::models::{TeamPolicy, User};
@@ -36,6 +37,11 @@ pub fn configure() -> ApplicationBuilder {
                 .every(1.seconds(), metrics::flush)
                 .name("unmissed:flush-metrics")
                 .run_on_shutdown();
+            ticks
+                .every(1.hours(), setup::announce)
+                .name("unmissed:setup-code")
+                .immediately()
+                .when(|host| host.is_server());
         })
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();

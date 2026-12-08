@@ -17,6 +17,7 @@ pub mod resends;
 pub mod reset_links;
 pub mod retention;
 pub mod search;
+pub mod setup;
 pub mod signatures;
 pub mod sources;
 pub mod webhooks;

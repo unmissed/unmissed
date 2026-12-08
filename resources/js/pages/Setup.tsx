@@ -14,12 +14,22 @@ export default function Setup() {
                 {({ errors, processing }) => (
                     <>
                         <Field
+                            label="Setup code"
+                            name="setup_code"
+                            autoComplete="off"
+                            autoCapitalize="characters"
+                            spellCheck={false}
+                            required
+                            autoFocus
+                            hint="Find it in the server log: run docker compose logs app."
+                            error={errors.setup_code}
+                        />
+                        <Field
                             label="Email"
                             name="email"
                             type="email"
                             autoComplete="email"
                             required
-                            autoFocus
                             error={errors.email}
                         />
                         <Field

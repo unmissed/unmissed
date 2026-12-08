@@ -17,7 +17,10 @@ pub fn routes(route: &mut Router) {
 
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/setup", setup::create);
-        route.post("/setup", setup::store);
+        // Each try guesses the setup code.
+        route
+            .post("/setup", setup::store)
+            .middleware(Throttle::per_minute(10).bucket("setup"));
         route.get("/login", sessions::create);
         route.post("/login", sessions::store);
         route.get("/join", joins::create).middleware(join.clone());
