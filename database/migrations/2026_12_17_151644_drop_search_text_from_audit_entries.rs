@@ -5,7 +5,7 @@ use laravel::db::AnyTransaction;
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     tx.query(
         "UPDATE audit_entries SET details = jsonb_set(details, '{filters,searched}', 'true')
-         WHERE btrim(details #>> '{filters,q}') <> ''",
+         WHERE details #>> '{filters,q}' ~ '\\S'",
     )
     .statement()
     .await?;

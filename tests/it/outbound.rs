@@ -13,6 +13,9 @@ use tokio::net::{TcpListener, TcpStream};
 /// What a sender put in its `Authorization` header, which the receiver echoes back.
 const CREDENTIAL: &str = "Bearer sk_live_0123456789abcdefghijkl";
 
+/// The header a Supabase source's secret comes in.
+const SECRET_HEADER: &str = "x-webhook-secret";
+
 /// Answers `/redirect/{status}` with that status pointing to `/elsewhere`, `/endless` with a body
 /// that never ends, `/echo-cut` with the start of [`CREDENTIAL`] before hanging up, `/echo-endless`
 /// with [`CREDENTIAL`] over and over, `/nul` with a NUL byte, and anything else with `200`.
@@ -48,10 +51,19 @@ fn serve(listener: TcpListener, elsewhere: String) -> Arc<Mutex<Vec<String>>> {
 }
 
 async fn answer(mut stream: TcpStream, seen: Arc<Mutex<Vec<String>>>, elsewhere: String) {
-    let Some(path) = read_request(&mut stream).await else {
+    let Some((path, head)) = read_request(&mut stream).await else {
         return;
     };
-    seen.lock().unwrap().push(path.clone());
+    // A Supabase secret is noted with the path, to show where it went.
+    let secret = head.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case(SECRET_HEADER)
+            .then(|| value.trim().to_owned())
+    });
+    seen.lock().unwrap().push(match secret {
+        Some(secret) => format!("{path} with {SECRET_HEADER}: {secret}"),
+        None => path.clone(),
+    });
 
     if let Some(status) = path.strip_prefix("/redirect/") {
         let head = format!(
@@ -86,8 +98,8 @@ async fn answer(mut stream: TcpStream, seen: Arc<Mutex<Vec<String>>>, elsewhere:
     }
 }
 
-/// The request's path, once its headers and body have arrived.
-async fn read_request(stream: &mut TcpStream) -> Option<String> {
+/// The request's path and head, once its headers and body have arrived.
+async fn read_request(stream: &mut TcpStream) -> Option<(String, String)> {
     let mut request = Vec::new();
     let mut buffer = [0; 4096];
     let head_end = loop {
@@ -112,7 +124,8 @@ async fn read_request(stream: &mut TcpStream) -> Option<String> {
         request.extend_from_slice(&buffer[..read]);
     }
 
-    head.split(' ').nth(1).map(str::to_owned)
+    let path = head.split(' ').nth(1)?.to_owned();
+    Some((path, head))
 }
 
 async fn deliver_to(url: &str) -> laravel::Result<(Delivery, DeliveryAttempt)> {
@@ -176,20 +189,24 @@ async fn a_redirect_never_takes_a_supabase_secret_to_another_site(app: Applicati
     let mut source = Source::factory().create().await?;
     update!(source {
         signature_scheme: Some(SignatureScheme::Supabase),
-        signature_header: Some("x-webhook-secret".to_owned()),
+        signature_header: Some(SECRET_HEADER.to_owned()),
         signing_secret: Some(Source::seal("a-long-random-value")?),
     })
     .await?;
     source.add_destination(&format!("{address}/redirect/307")).await?;
 
     app.post(format!("/in/{}", source.token))
-        .header("x-webhook-secret", "a-long-random-value")
+        .header(SECRET_HEADER, "a-long-random-value")
         .body(r#"{"type":"INSERT"}"#)
         .await
         .assert_ok();
     deliveries::work(10, 1).await?;
 
-    assert_eq!(*paths.lock().unwrap(), ["/redirect/307"]);
+    assert_eq!(
+        *paths.lock().unwrap(),
+        [format!("/redirect/307 with {SECRET_HEADER}: a-long-random-value")],
+        "the destination itself got the secret"
+    );
     assert!(other_paths.lock().unwrap().is_empty(), "the other site got nothing");
 
     Ok(())
