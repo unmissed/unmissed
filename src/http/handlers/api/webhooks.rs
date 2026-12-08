@@ -246,7 +246,9 @@ pub async fn details(me: &Actor, webhook: Webhook, full: bool) -> laravel::Resul
                             number: attempt.number,
                             status_code: attempt.status_code,
                             error: attempt.error.as_deref().map(agent_safe::error),
-                            response_body: attempt.response_body,
+                            response_body: attempt
+                                .response_body
+                                .map(|text| agent_safe::response(&text, &attempt.url)),
                             duration_ms: attempt.duration_ms,
                             created_at: attempt.created_at,
                         })

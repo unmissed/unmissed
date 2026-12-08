@@ -11,7 +11,13 @@ const SECRETS: [&str; 3] = ["s3cr3t", "abc123q", "services"];
 
 /// A source sending to Slack, with one webhook whose delivery failed with an error naming the URL.
 async fn sending_to_slack() -> laravel::Result<(Source, Destination, Webhook)> {
-    let _http = client::fake().with("hooks.slack.test/*", client::response().status(500).body("no"));
+    // Express's 404 page echoes the path, token and all.
+    let _http = client::fake().with(
+        "hooks.slack.test/*",
+        client::response()
+            .status(500)
+            .body("Cannot POST /services/T0/B0/s3cr3t"),
+    );
     let source = Source::factory().forwarding_to(SLACK).create().await?;
     let destination = source.destinations().await?.remove(0);
     let webhook = webhooks::receive(&source, "POST", vec![], br#"{"type":"invoice.paid"}"#.to_vec()).await?;
@@ -90,7 +96,8 @@ async fn viewers_see_only_a_destinations_host_in_the_app(app: Application) -> la
         .equals(
             "deliveries.0.attempts.0.error",
             "error sending request for url (https://hooks.slack.test/…): connection refused",
-        );
+        )
+        .equals("deliveries.0.attempts.0.response_body", "Cannot POST /…");
 
     Ok(())
 }
@@ -112,7 +119,11 @@ async fn admins_and_members_see_a_destinations_whole_url_in_the_app(app: Applica
             .acting_as(user)
             .await
             .assert_inertia()
-            .satisfies("deliveries.0.attempts.0.error", |error: String| error.contains(SLACK));
+            .satisfies("deliveries.0.attempts.0.error", |error: String| error.contains(SLACK))
+            .equals(
+                "deliveries.0.attempts.0.response_body",
+                "Cannot POST /services/T0/B0/s3cr3t",
+            );
     }
 
     Ok(())

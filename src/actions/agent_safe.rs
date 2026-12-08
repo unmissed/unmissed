@@ -6,6 +6,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::Serialize;
 
+use crate::actions::deliveries::MAX_STORED_RESPONSE;
 use crate::actions::webhooks::HIDDEN;
 use crate::actions::{filters, links, signatures};
 use crate::models::{Connection, FilterOn, Source};
@@ -151,6 +152,53 @@ pub fn url(url: &str) -> String {
     links::masked(url)
 }
 
+/// What a destination answered, with the URL it was sent to cut out, since an app's error page can
+/// echo it: Express answers `Cannot POST /hooks/<token>`. A stored answer stops at
+/// [`MAX_STORED_RESPONSE`] characters, so a URL cut off at its end goes too.
+pub fn response(text: &str, url: &str) -> String {
+    let Ok(parsed) = url::Url::parse(url) else {
+        return text.to_owned();
+    };
+    let path = parsed.path();
+    let with_query = match parsed.query() {
+        Some(query) => format!("{path}?{query}"),
+        None => path.to_owned(),
+    };
+    // Each with how much of it has to be there to give something away, when it's cut off: the full
+    // URL once it reaches the path, since its host shows anyway.
+    let host_start = url.find("://").map_or(0, |at| at + 3);
+    let origin = url[host_start..]
+        .find(['/', '?', '#'])
+        .map_or(url.len(), |at| host_start + at);
+    let mut replacements = vec![(url.to_owned(), links::masked(url), origin + 2)];
+    if with_query != "/" {
+        replacements.push((with_query, "/…".to_owned(), 2));
+    }
+    if path != "/" {
+        replacements.push((path.to_owned(), "/…".to_owned(), 2));
+    }
+
+    let mut text = text.to_owned();
+    for (secret, shown, _) in &replacements {
+        text = text.replace(secret, shown);
+    }
+    if text.chars().count() >= MAX_STORED_RESPONSE {
+        for (secret, shown, least) in &replacements {
+            let cut = (*least..secret.len())
+                .rev()
+                .filter(|&end| secret.is_char_boundary(end))
+                .find(|&end| text.ends_with(&secret[..end]));
+            if let Some(end) = cut {
+                text.truncate(text.len() - end);
+                text.push_str(shown);
+                break;
+            }
+        }
+    }
+
+    text
+}
+
 /// An error from sending a webhook, with any URL in it cut down to its host, since an error like
 /// "the HTTP request to https://..." repeats the destination's whole address.
 pub fn error(text: &str) -> String {
@@ -222,6 +270,26 @@ mod tests {
             "https://hooks.slack.test/…"
         );
         assert_eq!(url("https://app.test"), "https://app.test");
+    }
+
+    #[test]
+    fn responses_lose_the_url_they_echo() {
+        let url = "https://app.test/hooks/s3cr3t?key=abc";
+
+        assert_eq!(response("Cannot POST /hooks/s3cr3t", url), "Cannot POST /…");
+        assert_eq!(
+            response("Not found: https://app.test/hooks/s3cr3t?key=abc", url),
+            "Not found: https://app.test/…"
+        );
+        assert_eq!(response("GET /hooks/s3cr3t?key=abc failed", url), "GET /… failed");
+        assert_eq!(response("Bad gateway", url), "Bad gateway");
+        assert_eq!(response("ok /", "https://app.test/"), "ok /");
+
+        let cut = format!("{}Cannot POST /hooks/s3", "x".repeat(MAX_STORED_RESPONSE - 20));
+        assert_eq!(
+            response(&cut, url),
+            format!("{}Cannot POST /…", "x".repeat(MAX_STORED_RESPONSE - 20))
+        );
     }
 
     #[test]

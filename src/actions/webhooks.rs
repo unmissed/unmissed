@@ -275,6 +275,9 @@ pub async fn show(actor: &Actor, webhook: Webhook) -> laravel::Result<Details> {
                 attempts: mine
                     .into_iter()
                     .map(|mut attempt| {
+                        attempt.response_body = attempt
+                            .response_body
+                            .map(|text| destinations::response(actor, &text, &attempt.url));
                         attempt.url = destinations::url(actor, &attempt.url);
                         attempt.error = attempt.error.map(|text| destinations::error(actor, &text));
                         attempt

@@ -158,6 +158,16 @@ pub fn error(actor: &Actor, text: &str) -> String {
     }
 }
 
+/// What a destination at `url` answered, as `actor` may see it, since an app's error page can echo
+/// the URL it was sent to.
+pub fn response(actor: &Actor, text: &str, url: &str) -> String {
+    if actor.role() == Role::Viewer {
+        agent_safe::response(text, url)
+    } else {
+        text.to_owned()
+    }
+}
+
 /// Every destination, by URL.
 pub async fn list(actor: &Actor) -> laravel::Result<Vec<Details>> {
     actor.authorize(TeamPolicy::view, ()).await?;
