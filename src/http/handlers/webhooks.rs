@@ -14,7 +14,7 @@ pub async fn show(me: Actor, webhook: Webhook) -> laravel::Result<Page> {
         deliveries,
     } = webhooks::show(&me, webhook).await?;
 
-    let headers = webhook.header_pairs();
+    let headers = webhooks::headers_for(&me, &webhook, &source);
     let body = std::str::from_utf8(&webhook.body)
         .ok()
         .map(|text| text[..text.floor_char_boundary(MAX_SHOWN_BODY)].to_owned());
