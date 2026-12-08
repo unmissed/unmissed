@@ -391,6 +391,8 @@ async fn the_destinations_tab_offers_destinations_this_source_doesnt_use_yet(app
     let (stripe, _github, shared) = sharing("https://app.test/webhooks").await?;
     let other = create!(Source::factory() { name: "Polar" }).await?;
     let elsewhere = other.add_destination("https://polar.test/webhooks").await?;
+    // Polar's own copy of Stripe's address isn't offered, since Stripe would send there twice.
+    other.add_destination("https://app.test/webhooks").await?;
 
     app.get(format!("/sources/{}/destinations", stripe.id))
         .acting_as(&user)

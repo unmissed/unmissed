@@ -350,11 +350,14 @@ pub(crate) async fn locked(destination: &Destination) -> laravel::Result<Destina
 /// Locks the source until the transaction ends, so two changes that could each give it a second
 /// destination at one address take turns, and the second finds the first's.
 pub(crate) async fn lock_source(source: &Source) -> laravel::Result<()> {
-    db::query!("SELECT id FROM sources WHERE id = {source.id} FOR NO KEY UPDATE")
-        .statement()
+    let found = db::query!("SELECT id FROM sources WHERE id = {source.id} FOR NO KEY UPDATE")
+        .scalar::<SourceId>()
         .await?;
 
-    Ok(())
+    match found {
+        Some(_) => Ok(()),
+        None => laravel::abort!(404),
+    }
 }
 
 /// Whether the source already sends to this address, through any destination. Sending to one

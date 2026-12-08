@@ -201,21 +201,6 @@ pub async fn bulk(
     };
     let to_one = filters.destination_id.is_some();
 
-    if dry_run {
-        return Ok(BulkResend {
-            dry_run,
-            matched,
-            resent: 0,
-            capped,
-            limit: MAX_BULK,
-            next_before,
-            message: dry_run_message(matched, capped, to_one, filters.status == Some(EventStatus::Delivered)),
-        });
-    }
-
-    // Queued oldest first, so apps see them roughly in order.
-    let mut ids: Vec<WebhookId> = picked.iter().map(|webhook| webhook.id).collect();
-    ids.sort_unstable();
     // Picked as delivered everywhere, so resending means sending to every destination again. The
     // rest were picked for what didn't arrive, and stay that way if a retry lands in the meantime.
     let mut everywhere: Vec<WebhookId> = picked
@@ -224,6 +209,27 @@ pub async fn bulk(
         .map(|webhook| webhook.id)
         .collect();
     everywhere.sort_unstable();
+
+    if dry_run {
+        let again = match everywhere.len() {
+            0 => Again::None,
+            all if all == picked.len() => Again::All,
+            _ => Again::Some,
+        };
+        return Ok(BulkResend {
+            dry_run,
+            matched,
+            resent: 0,
+            capped,
+            limit: MAX_BULK,
+            next_before,
+            message: dry_run_message(matched, capped, to_one, again),
+        });
+    }
+
+    // Queued oldest first, so apps see them roughly in order.
+    let mut ids: Vec<WebhookId> = picked.iter().map(|webhook| webhook.id).collect();
+    ids.sort_unstable();
 
     // One transaction, so the log's count is what actually went out.
     let resent = db::transaction(async |_| {
@@ -489,7 +495,16 @@ fn matched_words(matched: u64) -> String {
 }
 
 /// `delivered` says the webhooks were picked as delivered, so a resend sends them everywhere again.
-fn dry_run_message(matched: u64, capped: bool, to_one: bool, delivered: bool) -> String {
+/// How many of the webhooks a resend sends were delivered everywhere, and so go everywhere again.
+#[derive(Clone, Copy, PartialEq)]
+enum Again {
+    None,
+    Some,
+    All,
+}
+
+fn dry_run_message(matched: u64, capped: bool, to_one: bool, again: Again) -> String {
+    let delivered = again == Again::All;
     match (matched, capped) {
         (0, _) => "Nothing matches these filters.".to_owned(),
         (1, _) if to_one => "1 webhook matches. A resend sends it to this destination.".to_owned(),
@@ -503,6 +518,10 @@ fn dry_run_message(matched: u64, capped: bool, to_one: bool, delivered: bool) ->
         ),
         (_, false) if delivered => format!(
             "{} match. They were already delivered, so a resend sends each to every destination again.",
+            webhooks_count(matched)
+        ),
+        (_, false) if again == Again::Some => format!(
+            "{} match. A resend sends each to the destinations that didn't get it, or to every destination again if they all did.",
             webhooks_count(matched)
         ),
         (_, false) => format!(

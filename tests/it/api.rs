@@ -403,6 +403,64 @@ async fn a_bulk_resend_through_the_api_needs_a_status(app: Application) -> larav
 }
 
 #[laravel::test]
+async fn a_dry_run_says_where_rejected_webhooks_sent_on_before_go(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let token = token_for(&admin).await?;
+    let mut source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    update!(source {
+        signature_scheme: Some(SignatureScheme::Github),
+        signing_secret: Some(Source::seal("secret")?),
+    })
+    .await?;
+    let forwarded = receive(&source, b"a").await?;
+    app.post(format!("/api/v1/webhooks/{}/resends", forwarded.id))
+        .token(&token)
+        .await
+        .assert_status(202);
+    let mut delivery = Delivery::query().first_or_fail().await?;
+    update!(delivery {
+        status: DeliveryStatus::Delivered
+    })
+    .await?;
+    let dry_run = |expected: &'static str| {
+        let request = app
+            .post(format!(
+                "/api/v1/resends?source={}&status=rejected&dry_run=true",
+                source.id
+            ))
+            .token(&token);
+        async move {
+            request.await.assert_ok().assert_json_path("message", expected);
+        }
+    };
+
+    dry_run("1 webhook matches. It was already delivered, so a resend sends it to every destination again.").await;
+    receive(&source, b"b").await?;
+    dry_run(
+        "2 webhooks match. A resend sends each to the destinations that didn't get it, or to every destination again if they all did.",
+    )
+    .await;
+
+    app.post(format!("/api/v1/resends?source={}&status=rejected", source.id))
+        .token(&token)
+        .await
+        .assert_status(202)
+        .assert_json_path("resent", 2);
+    assert_eq!(
+        Delivery::query()
+            .filter(Delivery::webhook_id.eq(forwarded.id))
+            .count()
+            .await?,
+        2
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_dry_run_counts_without_sending(app: Application) -> laravel::Result<()> {
     let _http = fake_apps();
     let user = User::factory().member().create().await?;
