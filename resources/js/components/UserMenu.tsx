@@ -117,8 +117,8 @@ export default function UserMenu({
                 >
                     <Menu.Popup className="w-72 max-h-(--available-height) max-w-[calc(100vw-2rem)] origin-(--transform-origin) overflow-y-auto overscroll-contain rounded-panel bg-raised p-1.5 shadow-lg ring-1 ring-line outline-hidden transition-[opacity,scale] duration-150 ease-out data-ending-style:scale-95 data-ending-style:opacity-0 data-ending-style:duration-100 data-starting-style:scale-95 data-starting-style:opacity-0">
                         <Menu.Group>
-                            {/* The wide sidebar's button already shows the email; the phone's and the folded one show only the initial. */}
-                            {compact || folded ? (
+                            {/* The phone's top bar shows only the initial, so its menu names the account. */}
+                            {compact ? (
                                 <Menu.GroupLabel className="mb-1.5 border-b border-line px-2.5 pt-1.5 pb-2.5 text-sm wrap-anywhere text-fg-subtle">
                                     {email}
                                 </Menu.GroupLabel>

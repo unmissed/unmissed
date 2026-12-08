@@ -108,11 +108,12 @@ describe('UserMenu', () => {
         expect(emailHidden()).toBe(false);
     });
 
-    it('shows the email at the top when the folded sidebar shows only the avatar', async () => {
+    it('opens beside the folded sidebar without the email', async () => {
         document.documentElement.dataset.sidebar = 'collapsed';
         await open();
 
-        expect(emailHidden()).toBe(false);
+        expect(emailHidden()).toBe(true);
+        expect(document.querySelector('[data-side]')!.getAttribute('data-side')).toBe('right');
     });
 
     it('logs out with DELETE', async () => {
