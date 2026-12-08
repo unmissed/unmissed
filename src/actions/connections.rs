@@ -11,7 +11,9 @@ use crate::actions::actor::{self, Actor};
 use crate::actions::audit::{self, Entry};
 use crate::actions::destinations::{self, connection, locked};
 use crate::actions::{agent_safe, filters, webhooks};
-use crate::models::{AuditAction, Connection, Destination, DestinationId, FilterOn, Role, Source, TeamPolicy};
+use crate::models::{
+    AuditAction, Connection, Destination, DestinationId, FilterOn, Role, Source, StopReason, TeamPolicy,
+};
 
 #[laravel::input]
 pub struct ConnectionInput {
@@ -276,9 +278,10 @@ pub async fn disconnect(actor: &Actor, source: &Source, destination: &Destinatio
         )
         .delete()
         .await?;
+        let reason = StopReason::Disconnected.message();
         let stopped = db::query!(
             "UPDATE deliveries d SET status = 'failed', locked_until = NULL,
-                    last_error = 'Stopped when this destination was disconnected.', updated_at = {now}
+                    last_error = {reason}, updated_at = {now}
              FROM webhooks w
              WHERE w.id = d.webhook_id AND w.source_id = {source.id} AND d.destination_id = {destination.id}
                AND d.status IN ('pending', 'retrying')"

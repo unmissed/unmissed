@@ -31,6 +31,36 @@ pub struct Delivery {
     pub updated_at: Timestamp,
 }
 
+/// Why Unmissed stopped a send before it got through or gave up on it. Its last error says so, in
+/// words a worker's failed send never uses.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    Disconnected,
+    Replaced,
+}
+
+impl StopReason {
+    pub const fn message(self) -> &'static str {
+        match self {
+            StopReason::Disconnected => "Stopped when this destination was disconnected.",
+            StopReason::Replaced => "Replaced by a newer resend to this destination.",
+        }
+    }
+}
+
+impl Delivery {
+    pub fn stop_reason(&self) -> Option<StopReason> {
+        if self.status != DeliveryStatus::Failed {
+            return None;
+        }
+
+        [StopReason::Disconnected, StopReason::Replaced]
+            .into_iter()
+            .find(|reason| self.last_error.as_deref() == Some(reason.message()))
+    }
+}
+
 #[model]
 pub struct DeliveryAttempt {
     pub id: DeliveryAttemptId,
