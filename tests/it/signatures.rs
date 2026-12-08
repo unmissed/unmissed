@@ -900,6 +900,52 @@ async fn a_supabase_secret_is_hidden_on_the_webhook_but_still_forwarded(app: App
 }
 
 #[laravel::test]
+async fn an_echoed_signature_under_a_custom_header_is_hidden(app: Application) -> laravel::Result<()> {
+    let signature = hex::encode(sign(b"custom", BODY));
+    let _http = client::fake().with("app.test/*", format!("Got x-verify: {signature}"));
+    let mut source = signed_source(SignatureScheme::Hmac, "custom").await?;
+    update!(source {
+        signature_header: Some("X-Verify".to_owned())
+    })
+    .await?;
+
+    app.post(format!("/in/{}", source.token))
+        .header("x-verify", &signature)
+        .body(BODY)
+        .await
+        .assert_ok();
+    deliveries::work(10, 1).await?;
+
+    let attempt = DeliveryAttempt::query().first_or_fail().await?;
+    assert_eq!(attempt.response_body.as_deref(), Some("Got x-verify: hidden"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn content_type_cant_be_the_signature_header(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let message = "Content-Type can't be used here. Choose another header, like X-Signature.";
+
+    for (scheme, header) in [("supabase", "Content-Type"), ("hmac", "content-type")] {
+        app.post("/sources")
+            .acting_as(&user)
+            .form([
+                ("name", "Inbound"),
+                ("forward_url", "https://app.test/inbound"),
+                ("signature_scheme", scheme),
+                ("signing_secret", "a-long-random-value"),
+                ("signature_header", header),
+            ])
+            .await
+            .assert_invalid_messages(&[("signature_header", message)]);
+    }
+    app.assert_database_empty("sources").await;
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_supabase_source_needs_a_secret(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let message = "Enter a secret. Make up a long random value.";
