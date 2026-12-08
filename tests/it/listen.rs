@@ -3,6 +3,8 @@ use std::time::Duration;
 use app::actions::webhooks;
 use app::http::handlers::api::sources::stream::{Cursor, Snapshot, StreamedWebhook};
 use app::models::{ApiToken, Source, User, Webhook, WebhookId};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use laravel::str::Uuid;
 use laravel::testing::prelude::*;
 
@@ -110,7 +112,7 @@ async fn the_stream_takes_the_released_clis_after_and_newer_clis_cursor(app: App
     let source = Source::factory().create().await?;
     let token = token_for(&app, &user).await?;
     let stream = format!("/api/sources/{}/stream", source.id);
-    insert(&source, 1001, 1001).await?;
+    insert(&source, 1001).await?;
     let (sent, _) = Cursor::starting_at(snapshot("1000:1000:"))
         .next(source.id, snapshot("1002:1002:"))
         .await?;
@@ -128,11 +130,36 @@ async fn the_stream_takes_the_released_clis_after_and_newer_clis_cursor(app: App
         );
     }
 
-    app.get(format!("{stream}?cursor=nonsense"))
-        .token(&token)
-        .header("accept", "application/json")
-        .await
-        .assert_invalid(&["cursor"]);
+    // Well formed, but with a snapshot Postgres would refuse, or from transactions it hasn't reached.
+    let refused = URL_SAFE_NO_PAD.encode("1000:1000:/0:0:/1/00000000-0000-0000-0000-000000000000");
+    let ahead = URL_SAFE_NO_PAD.encode(format!("{}:{}:", u64::MAX - 1, u64::MAX - 1));
+    for cursor in ["nonsense", &refused, &ahead] {
+        app.get(format!("{stream}?cursor={cursor}"))
+            .token(&token)
+            .header("accept", "application/json")
+            .await
+            .assert_invalid(&["cursor"]);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_received_webhook_records_the_transaction_that_saved_it(_app: Application) -> laravel::Result<()> {
+    let source = Source::factory().create().await?;
+    let webhook = webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
+
+    let id = webhook.id;
+    let recorded = laravel::db::query!(
+        "SELECT txid = pg_current_xact_id() AND snapshot IS NOT NULL FROM webhooks WHERE id = {id}"
+    )
+    .scalar::<bool>()
+    .await?;
+    assert_eq!(
+        recorded,
+        Some(true),
+        "a webhook with no transaction would never be streamed"
+    );
 
     Ok(())
 }
@@ -143,16 +170,21 @@ fn snapshot(text: &str) -> Snapshot {
     text.parse().expect("a valid snapshot")
 }
 
-/// Saves a webhook as if transaction `txid` inserted it while `oldest` was the oldest one still
-/// open. Whether it has committed yet is up to the snapshots the cursor is given.
-async fn insert(source: &Source, txid: u64, oldest: u64) -> laravel::Result<WebhookId> {
+/// Saves a webhook as if transaction `txid` inserted it once every earlier one had committed.
+/// Whether it has committed yet is up to the snapshots the cursor is given.
+async fn insert(source: &Source, txid: u64) -> laravel::Result<WebhookId> {
+    insert_seeing(source, txid, &format!("{txid}:{txid}:")).await
+}
+
+/// Saves a webhook as if transaction `txid` inserted it when Postgres's snapshot was `seeing`.
+async fn insert_seeing(source: &Source, txid: u64, seeing: &str) -> laravel::Result<WebhookId> {
     let id = WebhookId::new();
     let source_id = source.id;
-    let (txid, oldest) = (txid.to_string(), oldest.to_string());
+    let txid = txid.to_string();
     let now = laravel::now().timestamp();
     laravel::db::query!(
-        "INSERT INTO webhooks (id, source_id, method, headers, body, size, txid, oldest_txid, created_at, updated_at)
-         VALUES ({id}, {source_id}, 'POST', '[]'::jsonb, ''::bytea, 0, {txid}::text::xid8, {oldest}::text::xid8, {now}, {now})"
+        "INSERT INTO webhooks (id, source_id, method, headers, body, size, txid, snapshot, created_at, updated_at)
+         VALUES ({id}, {source_id}, 'POST', '[]'::jsonb, ''::bytea, 0, {txid}::text::xid8, {seeing}::text::pg_snapshot, {now}, {now})"
     )
     .insert()
     .await?;
@@ -179,9 +211,9 @@ async fn the_stream_sends_each_new_webhook_once_in_order(_app: Application) -> l
     let other = Source::factory().create().await?;
     let mut cursor = Cursor::starting_at(snapshot("1000:1000:"));
 
-    let first = insert(&source, 1001, 1001).await?;
-    insert(&other, 1002, 1002).await?;
-    let second = insert(&source, 1003, 1003).await?;
+    let first = insert(&source, 1001).await?;
+    insert(&other, 1002).await?;
+    let second = insert(&source, 1003).await?;
 
     let (sent, more) = cursor.next(source.id, snapshot("1004:1004:")).await?;
     assert_eq!(ids(&sent), [first, second]);
@@ -214,8 +246,8 @@ async fn a_webhook_that_commits_after_a_later_one_is_still_streamed(app: Applica
     let mut cursor = Cursor::starting_at(snapshot("1000:1000:"));
 
     // 1001 inserted first, but 1002 committed while it was still open.
-    let slow = insert(&source, 1001, 1000).await?;
-    let fast = insert(&source, 1002, 1001).await?;
+    let slow = insert(&source, 1001).await?;
+    let fast = insert_seeing(&source, 1002, "1001:1002:1001").await?;
     let (sent, _) = cursor.next(source.id, snapshot("1001:1003:1001")).await?;
     assert_eq!(ids(&sent), [fast]);
 
@@ -224,9 +256,9 @@ async fn a_webhook_that_commits_after_a_later_one_is_still_streamed(app: Applica
     let source_id = source.id;
     let now = laravel::now().timestamp();
     laravel::db::query!(
-        "INSERT INTO webhooks (id, source_id, method, headers, body, size, txid, oldest_txid, created_at, updated_at)
+        "INSERT INTO webhooks (id, source_id, method, headers, body, size, txid, created_at, updated_at)
          SELECT gen_random_uuid(), {source_id}, 'POST', '[]'::jsonb, ''::bytea, 0, (1002 + n)::text::xid8,
-                '1001'::xid8, {now}, {now}
+                {now}, {now}
          FROM generate_series(1, 600) AS n"
     )
     .insert()
@@ -257,20 +289,20 @@ async fn reconnecting_with_the_cursor_never_sends_webhooks_from_before_listening
     _app: Application,
 ) -> laravel::Result<()> {
     let source = Source::factory().create().await?;
-    let before = insert(&source, 1001, 1001).await?;
-    let open_at_start = insert(&source, 1002, 1001).await?;
+    let before = insert(&source, 1001).await?;
+    let open_at_start = insert(&source, 1002).await?;
     // Listening began after 1001 committed, while 1002 was still open.
     let mut cursor = Cursor::starting_at(snapshot("1002:1003:1002"));
     let ready = cursor.started_id();
 
-    let a = insert(&source, 1003, 1002).await?;
-    let b = insert(&source, 1004, 1002).await?;
+    let a = insert_seeing(&source, 1003, "1002:1003:1002").await?;
+    let b = insert_seeing(&source, 1004, "1002:1004:1002").await?;
     let (sent, _) = cursor.next(source.id, snapshot("1005:1005:")).await?;
     assert_eq!(ids(&sent), [open_at_start, a, b]);
 
     // The CLI got the first, then lost the connection.
     let mut resumed = resume(&sent[0].1);
-    let c = insert(&source, 1005, 1005).await?;
+    let c = insert(&source, 1005).await?;
     let mut again = Vec::new();
     for _ in 0..3 {
         again.extend(ids(&resumed.next(source.id, snapshot("1006:1006:")).await?.0));
@@ -282,11 +314,30 @@ async fn reconnecting_with_the_cursor_never_sends_webhooks_from_before_listening
     let mut resumed = Cursor::resume_after(source.id, ready, snapshot("1006:1006:")).await?;
     assert_eq!(ids(&all(&mut resumed, &source, "1006:1006:").await?), [a, b, c]);
 
-    // Nor does the released CLI's `?after=`, from the highest webhook it got. Those that were open
-    // when `b` was inserted come again, and it skips the ones it has.
+    // Nor does the released CLI's `?after=`, from the highest webhook it got. One that was still
+    // open when `b` was inserted comes again, and it skips the ones it has.
     let mut resumed = Cursor::resume_after(source.id, b, snapshot("1006:1006:")).await?;
     let sent = all(&mut resumed, &source, "1006:1006:").await?;
-    assert_eq!(ids(&sent), [open_at_start, a, c]);
+    assert_eq!(ids(&sent), [open_at_start, c]);
+    assert!(!ids(&sent).contains(&before));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_released_cli_never_gets_one_that_committed_before_listening_began(
+    _app: Application,
+) -> laravel::Result<()> {
+    let source = Source::factory().create().await?;
+    // 1002 committed before listening began, while some unrelated transaction, 1001, stayed open.
+    let before = insert_seeing(&source, 1002, "1001:1002:1001").await?;
+    let mut cursor = Cursor::starting_at(snapshot("1001:1003:1001"));
+    let had = insert_seeing(&source, 1003, "1001:1003:1001").await?;
+    let (sent, _) = cursor.next(source.id, snapshot("1004:1004:")).await?;
+    assert_eq!(ids(&sent), [had]);
+
+    let mut resumed = Cursor::resume_after(source.id, had, snapshot("1004:1004:")).await?;
+    let sent = all(&mut resumed, &source, "1004:1004:").await?;
     assert!(!ids(&sent).contains(&before));
 
     Ok(())
@@ -310,7 +361,7 @@ async fn a_backlog_goes_out_in_batches_and_resumes_mid_batch(_app: Application) 
     let mut cursor = Cursor::starting_at(snapshot("1000:1000:"));
     let mut backlog = Vec::new();
     for txid in 1001..1013 {
-        backlog.push(insert(&source, txid, txid).await?);
+        backlog.push(insert(&source, txid).await?);
     }
 
     let (first, more) = cursor.next(source.id, snapshot("1013:1013:")).await?;
@@ -318,7 +369,7 @@ async fn a_backlog_goes_out_in_batches_and_resumes_mid_batch(_app: Application) 
     assert!(more);
 
     // One that commits during the backlog waits for the next round.
-    let later = insert(&source, 1013, 1013).await?;
+    let later = insert(&source, 1013).await?;
     let mut resumed = resume(&first[4].1);
     let mut rest = Vec::new();
     for _ in 0..3 {
@@ -333,14 +384,15 @@ async fn a_backlog_goes_out_in_batches_and_resumes_mid_batch(_app: Application) 
 #[laravel::test]
 async fn the_released_cli_resuming_from_ready_gets_nothing_older(_app: Application) -> laravel::Result<()> {
     let source = Source::factory().create().await?;
-    insert(&source, 1001, 1001).await?;
+    insert(&source, 1001).await?;
+    // An ID made a moment before the stream started, for a webhook it still sends.
+    let earlier = WebhookId::new();
     let ready = Cursor::starting_at(snapshot("1002:1002:")).started_id();
     assert!(ready.to_string().starts_with("wh_"));
+    assert!(earlier > ready, "the CLI moves on from it once it sees a webhook");
 
-    // A new millisecond, so the webhook's ID is sure to sort after `ready`.
-    tokio::time::sleep(Duration::from_millis(2)).await;
-    let after = insert(&source, 1002, 1002).await?;
-    assert!(after > ready, "the CLI moves on from it once it sees a webhook");
+    let after = insert(&source, 1002).await?;
+    assert!(after > ready);
 
     let mut resumed = Cursor::resume_after(source.id, ready, snapshot("1003:1003:")).await?;
     let (sent, _) = resumed.next(source.id, snapshot("1003:1003:")).await?;
@@ -354,12 +406,12 @@ async fn the_released_cli_resuming_after_a_webhook_gets_only_ones_it_may_have_mi
     app: Application,
 ) -> laravel::Result<()> {
     let source = Source::factory().create().await?;
-    let old = insert(&source, 1001, 1001).await?;
+    let old = insert(&source, 1001).await?;
     app.travel(5.minutes());
-    let before = insert(&source, 1002, 1002).await?;
-    let slow = insert(&source, 1003, 1002).await?;
+    let before = insert(&source, 1002).await?;
+    let slow = insert(&source, 1003).await?;
     // Inserted while `slow` was open; the old stream sent it, then dropped before `slow` committed.
-    let had = insert(&source, 1004, 1003).await?;
+    let had = insert_seeing(&source, 1004, "1003:1004:1003").await?;
 
     let mut resumed = Cursor::resume_after(source.id, had, snapshot("1005:1005:")).await?;
     let sent = all(&mut resumed, &source, "1005:1005:").await?;
@@ -370,7 +422,7 @@ async fn the_released_cli_resuming_after_a_webhook_gets_only_ones_it_may_have_mi
         "the CLI skips these by ID, so they carry no cursor"
     );
 
-    let new = insert(&source, 1005, 1005).await?;
+    let new = insert(&source, 1005).await?;
     let (sent, _) = resumed.next(source.id, snapshot("1006:1006:")).await?;
     assert_eq!(ids(&sent), [new]);
     assert!(sent[0].1.is_some());
@@ -383,11 +435,11 @@ async fn the_released_cli_back_from_a_long_sleep_gets_every_webhook_after_its_la
     app: Application,
 ) -> laravel::Result<()> {
     let source = Source::factory().create().await?;
-    let had = insert(&source, 1001, 1001).await?;
+    let had = insert(&source, 1001).await?;
     app.travel(30.minutes());
-    let first = insert(&source, 1002, 1002).await?;
+    let first = insert(&source, 1002).await?;
     app.travel(30.minutes());
-    let second = insert(&source, 1003, 1003).await?;
+    let second = insert(&source, 1003).await?;
     app.travel(5.minutes());
 
     let mut resumed = Cursor::resume_after(source.id, had, snapshot("1004:1004:")).await?;

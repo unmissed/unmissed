@@ -31,6 +31,10 @@ const MAX_OPEN: usize = 5_000;
 /// Marks the ID `ready` names as where a stream started, rather than a webhook's.
 const STARTED_MARK: u128 = 0x2e57;
 const STARTED_XMAX: u128 = (1 << 48) - 1;
+/// How far before the stream started that ID sorts, so a webhook whose ID was made a moment
+/// before the start but that the stream still sends sorts after it.
+const STARTED_EARLY_MS: u128 = 60_000;
+const INVALID_CURSOR: &str = "That isn't a cursor this server gave out. Leave it out to listen from now on.";
 
 #[laravel::query]
 pub struct StreamFrom {
@@ -129,7 +133,8 @@ impl FromStr for Snapshot {
         };
         let in_order = open.windows(2).all(|pair| pair[0] < pair[1]);
         let in_range = open.iter().all(|xid| (xmin..xmax).contains(xid));
-        if xmin > xmax || !in_order || !in_range || open.len() > MAX_OPEN {
+        // Postgres takes no snapshot with an `xmin` of 0.
+        if xmin == 0 || xmin > xmax || !in_order || !in_range || open.len() > MAX_OPEN {
             return Err(());
         }
 
@@ -155,7 +160,7 @@ pub struct Cursor {
     catch_up: Option<CatchUp>,
 }
 
-/// The webhooks `target` sees and `seen` doesn't, sent in commit order, up to `last`.
+/// The webhooks `target` sees and `seen` doesn't, sent in transaction order, up to `last`.
 struct Round {
     target: Snapshot,
     last: Option<(u64, WebhookId)>,
@@ -174,11 +179,6 @@ struct Pending {
     txid: String,
 }
 
-#[derive(db::FromRow)]
-struct Txid {
-    txid: Option<String>,
-}
-
 impl Cursor {
     /// A stream that sends every webhook committed after `now`.
     pub fn starting_at(now: Snapshot) -> Self {
@@ -191,31 +191,27 @@ impl Cursor {
 
     /// Picks up for a CLI that only says the highest webhook ID it has seen, `after`.
     ///
-    /// A webhook below `after` that the CLI never got committed after `after` was inserted, so its
-    /// transaction is no older than the oldest one open then. The recent ones from there on are
-    /// sent again, and the CLI skips the ones it has. The ID `ready` named says exactly where that
+    /// A webhook below `after` that the CLI never got hadn't committed when `after` was inserted,
+    /// or came after it in the same round. The recent ones like that are sent again, and the CLI
+    /// skips the ones it has. Only one already committed when `after`'s insert began and yet from
+    /// before the stream started can't be told apart. The ID `ready` named says exactly where that
     /// stream started instead.
     pub async fn resume_after(source_id: SourceId, after: WebhookId, now: Snapshot) -> laravel::Result<Self> {
-        if let Some(xmax) = started_from(after).filter(|xmax| *xmax <= now.xmax) {
+        if let Some(xmax) = started_from(after).filter(|xmax| (1..=now.xmax).contains(xmax)) {
             return Ok(Self::starting_at(Snapshot::before(xmax)));
         }
 
-        // A webhook from before commits were tracked, or one deleted since, gives no floor.
-        let floor =
-            db::query!("SELECT oldest_txid::text AS txid FROM webhooks WHERE source_id = {source_id} AND id = {after}")
-                .select_one_as::<Txid>()
-                .await?
-                .and_then(|row| row.txid);
-        let floored = floor.is_some();
-        let floor = floor.unwrap_or_else(|| "0".to_owned());
+        // A webhook from before commits were tracked, or one deleted since, has no snapshot, so
+        // every recent one below it goes again.
         let since = laravel::now().timestamp().minus(RESEND_SECONDS.seconds());
         let seen = now.to_string();
         let late = db::query!(
-            "SELECT id FROM webhooks
-             WHERE source_id = {source_id} AND created_at > {since} AND id < {after}
-               AND (NOT {floored} OR txid >= {floor}::text::xid8)
-               AND (txid IS NULL OR pg_visible_in_snapshot(txid, {seen}::text::pg_snapshot))
-             ORDER BY id"
+            "SELECT w.id FROM webhooks w
+             LEFT JOIN webhooks had ON had.source_id = {source_id} AND had.id = {after}
+             WHERE w.source_id = {source_id} AND w.created_at > {since} AND w.id < {after}
+               AND (had.snapshot IS NULL OR w.txid > had.txid OR NOT pg_visible_in_snapshot(w.txid, had.snapshot))
+               AND (w.txid IS NULL OR pg_visible_in_snapshot(w.txid, {seen}::text::pg_snapshot))
+             ORDER BY w.id"
         )
         .select_as::<WebhookId>()
         .await?;
@@ -230,11 +226,22 @@ impl Cursor {
         })
     }
 
+    /// Whether this cursor is from transactions Postgres hasn't reached, like one given out before
+    /// the database was restored from a dump. It would send nothing until they were.
+    pub fn is_ahead_of(&self, now: &Snapshot) -> bool {
+        let target = self.round.as_ref().map(|round| &round.target);
+
+        [Some(&self.seen), target]
+            .into_iter()
+            .flatten()
+            .any(|snapshot| snapshot.xmax > now.xmax)
+    }
+
     /// An ID for `ready` that a CLI can send back as `?after=` until it sees a webhook with a higher
-    /// one. It sorts below the webhooks received from now on, and holds where this stream started,
-    /// so resuming from it sends nothing older.
+    /// one. It sorts below the webhooks this stream sends, and holds where this stream started, so
+    /// resuming from it sends nothing older.
     pub fn started_id(&self) -> WebhookId {
-        let millis = str::uuid7().as_u128() >> 80;
+        let millis = (str::uuid7().as_u128() >> 80).saturating_sub(STARTED_EARLY_MS);
         let started =
             millis << 80 | 0x7 << 76 | 0b10 << 62 | STARTED_MARK << 48 | (self.seen.xmax as u128 & STARTED_XMAX);
 
@@ -339,7 +346,7 @@ impl FromStr for Cursor {
     type Err = &'static str;
 
     fn from_str(cursor: &str) -> Result<Self, Self::Err> {
-        const INVALID: &str = "That isn't a cursor this server gave out. Leave it out to listen from now on.";
+        const INVALID: &str = INVALID_CURSOR;
 
         let text = (cursor.len() <= 256 * 1024)
             .then(|| URL_SAFE_NO_PAD.decode(cursor).ok())
@@ -462,11 +469,11 @@ pub async fn show(
     let now = Snapshot::now().await?;
     let (mut cursor, ready) = match (given(from.cursor), given(from.after)) {
         (Some(cursor), _) => match cursor.parse::<Cursor>() {
-            Ok(cursor) => {
+            Ok(cursor) if !cursor.is_ahead_of(&now) => {
                 let ready = cursor.started_id();
                 (cursor, ready)
             }
-            Err(error) => invalid!(cursor => error.to_string()),
+            _ => invalid!(cursor => INVALID_CURSOR.to_owned()),
         },
         (None, Some(after)) => match after.parse::<WebhookId>() {
             Ok(after) => (Cursor::resume_after(source_id, after, now).await?, after),
