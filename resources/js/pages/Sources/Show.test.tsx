@@ -157,6 +157,54 @@ describe('a new source', () => {
         expect(text()).toContain('1 new webhook arrived.');
     });
 
+    it('keeps an open destination form in place when the first webhook lands', async () => {
+        await render();
+        await act(async () => button('Add a destination now')!.click());
+        await render({ events: [event('wh_1')] });
+
+        expect(text()).toContain('Your first webhook arrived.');
+        expect(text()).not.toContain('It works.');
+        expect(container.querySelector('input[type="url"]')).not.toBeNull();
+    });
+
+    it('says when the first webhook was rejected, and how to fix it', async () => {
+        await render({ source: { ...source, signature_scheme: 'stripe' } });
+        await render({
+            source: { ...source, signature_scheme: 'stripe' },
+            events: [{ ...event('wh_1'), rejection: 'signature' }],
+        });
+
+        expect(text()).toContain('Your first webhook arrived, but was rejected');
+        expect(text()).not.toContain('It works.');
+        expect(container.querySelector('a[href="/sources/src_1/edit"]')).not.toBeNull();
+    });
+
+    it('announces each arrival, even one worded like the last', async () => {
+        vi.useFakeTimers();
+        try {
+            await render({ events: [event('wh_1')] });
+            await render({ events: [event('wh_2'), event('wh_1')] });
+            const status = () => container.querySelector('p[role="status"]')!.textContent;
+            expect(status()).toBe('1 new webhook arrived.');
+
+            await act(async () => vi.advanceTimersByTime(3000));
+            expect(status()).toBe('');
+
+            await render({ events: [event('wh_3'), event('wh_2'), event('wh_1')] });
+            expect(status()).toBe('1 new webhook arrived.');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('does not count a new page or filter as an arrival', async () => {
+        await render({ events: [event('wh_1')], destinations: [destination] });
+        url = '/sources/src_1?before=wh_1';
+        await render({ events: [event('wh_0')], destinations: [destination], paged: true });
+
+        expect(container.querySelector('.animate-land')).toBeNull();
+    });
+
     it('lists webhooks already there without an arrival', async () => {
         await render({ events: [event('wh_1'), event('wh_2')] });
 

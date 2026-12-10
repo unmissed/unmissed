@@ -3,6 +3,7 @@ import { CheckIcon } from '@phosphor-icons/react/dist/ssr/Check';
 import { MagnifyingGlassIcon } from '@phosphor-icons/react/dist/ssr/MagnifyingGlass';
 import { PaperPlaneTiltIcon } from '@phosphor-icons/react/dist/ssr/PaperPlaneTilt';
 import { PlusIcon } from '@phosphor-icons/react/dist/ssr/Plus';
+import { WarningCircleIcon } from '@phosphor-icons/react/dist/ssr/WarningCircle';
 import { cn } from 'cn';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import AddDestination from '@/components/AddDestination';
@@ -107,14 +108,19 @@ function Listening({
 
     return (
         <Card className="mt-4 overflow-hidden">
-            <div className="flex items-center gap-3 border-b border-line bg-wash px-4 py-3 sm:px-5" role="status">
+            <div
+                id="listening"
+                tabIndex={-1}
+                role="status"
+                className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-line bg-wash px-4 py-3 outline-hidden sm:px-5"
+            >
                 <span aria-hidden className="relative grid size-4 place-items-center">
                     <span className="size-2.5 animate-arrive rounded-full bg-amber" />
                 </span>
                 <span className="text-sm font-semibold text-fg">
                     {arrived ? 'Your first webhook arrived.' : `Listening for ${source.name}’s first webhook`}
                 </span>
-                <span className="ml-auto hidden text-[13px] text-fg-subtle sm:inline">
+                <span className="text-[13px] text-fg-subtle max-sm:basis-full max-sm:pl-7 sm:ml-auto">
                     {arrived ? 'Add a destination below to send it on.' : 'It shows up here by itself.'}
                 </span>
             </div>
@@ -166,10 +172,18 @@ function SetupGuide({
     // Before the first webhook, the test is the thing to do, so the destination form waits behind a button.
     const [adding, setAdding] = useState(arrived);
     const addButton = useRef<HTMLButtonElement>(null);
+    const open = adding && admin && !connected;
+
+    // An open form holds the guide, even before a URL is typed, so a webhook arriving never swaps it away.
+    useEffect(() => {
+        onDraft(open);
+    }, [onDraft, open]);
+    useEffect(() => () => onDraft(false), [onDraft]);
 
     function stopAdding() {
         setAdding(false);
-        setTimeout(() => addButton.current?.focus());
+        // Once connected the button is gone, so focus goes to the test, the next thing to do.
+        setTimeout(() => (addButton.current ?? document.getElementById('listening'))?.focus());
     }
 
     return (
@@ -217,7 +231,6 @@ function SetupGuide({
                                     others={others}
                                     first
                                     autoFocus={!arrived}
-                                    onDraft={onDraft}
                                     onCancel={arrived ? undefined : stopAdding}
                                 />
                             </Card>
@@ -242,8 +255,50 @@ function SetupGuide({
 }
 
 /** Webhooks are arriving but go nowhere yet: say it worked, and put the next step right here. */
-function NextStep({ source, others, first }: { source: Source; others: DestinationChoice[]; first: boolean }) {
+function NextStep({
+    source,
+    others,
+    first,
+    rejected,
+}: {
+    source: Source;
+    others: DestinationChoice[];
+    first: boolean;
+    /** Every webhook so far failed its signature check, so a destination wouldn't help yet. */
+    rejected: boolean;
+}) {
     const admin = usePage().props.auth.user?.role === 'admin';
+
+    if (rejected) {
+        return (
+            <section
+                aria-labelledby="next-step"
+                className="mt-6 flex animate-rise flex-wrap items-start gap-3 rounded-panel bg-surface p-4 ring-1 ring-line sm:p-6"
+            >
+                <span
+                    aria-hidden
+                    className="grid size-8 shrink-0 place-items-center rounded-full bg-danger/10 text-danger"
+                >
+                    <WarningCircleIcon weight="bold" className="size-4" />
+                </span>
+                <div className="min-w-0 flex-1 basis-60 pt-0.5">
+                    <h2 id="next-step" tabIndex={-1} className="text-base font-semibold text-fg outline-hidden">
+                        {first ? 'Your first webhook arrived, but was rejected' : 'Webhooks are arriving, but rejected'}
+                    </h2>
+                    <p className="mt-1 text-sm text-pretty text-fg-muted">
+                        {admin
+                            ? `Its signature didn’t match. Check the signing secret matches the one ${senderName(source.signature_scheme)} shows.`
+                            : 'Its signature didn’t match. Ask an admin to check the signing secret.'}
+                    </p>
+                </div>
+                {admin && (
+                    <Link href={`/sources/${source.id}/edit`} className={cn(buttonClass(), 'sm:self-center')}>
+                        Check signing secret
+                    </Link>
+                )}
+            </section>
+        );
+    }
 
     return (
         <section
@@ -285,6 +340,10 @@ function useArrivals(events: EventRow[]) {
     const { url } = usePage();
     const seen = useRef<{ url: string; ids: Set<string> } | null>(null);
     const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
+    const [announcement, setAnnouncement] = useState('');
+    const quiet = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+    useEffect(() => () => clearTimeout(quiet.current), []);
 
     useEffect(() => {
         const ids = events.map((event) => event.id);
@@ -301,9 +360,13 @@ function useArrivals(events: EventRow[]) {
 
         arrived.forEach((id) => known.add(id));
         setFresh(new Set(arrived));
+        // Cleared again soon, so the next arrival is a change a screen reader announces, even with the same words.
+        clearTimeout(quiet.current);
+        setAnnouncement(`${count(arrived.length, 'new webhook')} arrived.`);
+        quiet.current = setTimeout(() => setAnnouncement(''), 2500);
     }, [events, url]);
 
-    return fresh;
+    return { fresh, announcement };
 }
 
 const MAX_REPLAY = 1000;
@@ -589,14 +652,14 @@ export default function Show({
     // Typing a destination holds the guide, so a webhook arriving meanwhile doesn't throw the draft away.
     const [drafting, setDrafting] = useState(false);
     const settingUp = !filtered && !paged && (events.length === 0 || drafting);
-    const fresh = useArrivals(events);
+    const { fresh, announcement } = useArrivals(events);
     // The guide goes once the first webhook lands, taking focus with it, so focus moves to the next step.
     const guide = useRef(settingUp);
     useEffect(() => {
         const left = guide.current && !settingUp;
         guide.current = settingUp;
         if (left && (document.activeElement === null || document.activeElement === document.body)) {
-            document.getElementById('next-step')?.focus();
+            (document.getElementById('next-step') ?? document.getElementById('webhooks'))?.focus();
         }
     }, [settingUp]);
     const landed = (event: EventRow) => fresh.has(event.id) && 'animate-land';
@@ -609,6 +672,10 @@ export default function Show({
                 destinations={destinations.map((destination) => destination.url)}
                 tab="webhooks"
             />
+
+            <p role="status" className="sr-only">
+                {announcement}
+            </p>
 
             {signatures_unchecked && <UncheckedBanner source={source} admin={admin} />}
 
@@ -625,7 +692,12 @@ export default function Show({
             ) : (
                 <>
                     {destinations.length === 0 && !filtered && !paged && (
-                        <NextStep source={source} others={others} first={events.length === 1 && older === null} />
+                        <NextStep
+                            source={source}
+                            others={others}
+                            first={events.length === 1 && older === null}
+                            rejected={older === null && events.every((event) => event.rejection !== null)}
+                        />
                     )}
 
                     {!filtered && !paged && <Backlog source={source} waiting={backlog} className="mt-6" />}
@@ -687,12 +759,12 @@ export default function Show({
                         </FilterBar>
                     )}
 
-                    <p role="status" className="sr-only">
-                        {fresh.size > 0 && `${count(fresh.size, 'new webhook')} arrived.`}
-                    </p>
                     <div
+                        id="webhooks"
+                        tabIndex={-1}
+                        aria-label="Webhooks"
                         aria-busy={(busy && !failed) || undefined}
-                        className="transition-opacity duration-200 ease-out aria-busy:opacity-50 aria-busy:delay-150"
+                        className="outline-hidden transition-opacity duration-200 ease-out aria-busy:opacity-50 aria-busy:delay-150"
                     >
                         {events.length === 0 && filtered ? (
                             <Card className="mt-4 px-6 py-12 text-center">

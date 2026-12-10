@@ -112,9 +112,7 @@ function GettingStarted({ sources, role }: { sources: SourceSummary[]; role: Rol
                                 </p>
                                 {source && next === 1 && role !== 'viewer' && (
                                     <Link href={`/sources/${source.id}`} className={cn(buttonClass(), 'mt-4')}>
-                                        {source.signature_scheme === null || source.signatures_unchecked
-                                            ? 'Send a test webhook'
-                                            : `Open ${source.name}`}
+                                        Open {source.name}
                                     </Link>
                                 )}
                             </>

@@ -200,9 +200,11 @@ function RightNow({ outages: all, watching }: { outages: Outage[]; watching: boo
 
     if (outages.length === 0 && !watching) {
         return (
-            <Card className="flex flex-wrap items-center gap-x-3 gap-y-1 px-6 py-5 text-sm text-fg-muted">
-                <Dot tone="neutral" className="size-2" />
-                <span className="min-w-0 flex-1">No apps to watch yet. Add a destination and it shows here.</span>
+            <Card className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-6 py-5 text-sm text-fg-muted">
+                <Dot tone="neutral" className="size-2 self-center max-sm:hidden" />
+                <span className="min-w-0 flex-1 basis-56">
+                    No apps to watch yet. Add a destination and it shows here.
+                </span>
                 <Link href="/sources" className={cn(linkClass, 'pointer-coarse:-my-3 pointer-coarse:py-3')}>
                     Go to sources
                 </Link>
