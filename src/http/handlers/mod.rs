@@ -1,3 +1,4 @@
+pub mod alert_tests;
 pub mod alerts;
 pub mod api;
 pub mod audit_log;

@@ -417,6 +417,7 @@ async fn the_destinations_tab_offers_destinations_this_source_doesnt_use_yet(app
 async fn a_down_alert_names_the_sources_with_webhooks_held(_app: Application) -> laravel::Result<()> {
     let mail = mail::fake();
     create!(Alert {
+        name: "Ops",
         kind: AlertKind::Email,
         target: "ops@example.com"
     })

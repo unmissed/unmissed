@@ -9,10 +9,10 @@ use serde_json::{Value, json};
 
 use crate::actions::actor::Actor;
 use crate::actions::retention::Pruned;
-use crate::actions::{agent_safe, links};
+use crate::actions::{agent_safe, alerts, links};
 use crate::models::{
-    AuditAction, AuditEntry, AuditVia, Change, Connection, DedupeBy, Destination, FilterOn, Id, RatePer, Role, Secret,
-    SignatureScheme, Source,
+    Alert, AlertKind, AuditAction, AuditEntry, AuditVia, Change, Connection, DedupeBy, Destination, FilterOn, Id,
+    RatePer, Role, Secret, SignatureScheme, Source,
 };
 
 const PRUNE_BATCH: i64 = 1000;
@@ -220,6 +220,50 @@ pub fn destination_changes(before: &Destination, after: &Destination) -> Vec<Cha
     differ(&mut changes, "rate_limit", Some(rate(before)), Some(rate(after)));
 
     changes
+}
+
+/// What an alert edit changed. A URL is kept as its host only, so a new secret in the same
+/// Slack or Discord host reads as "changed the address".
+pub fn alert_changes(before: &Alert, after: &Alert) -> Vec<Change> {
+    let mut changes = Vec::new();
+
+    differ(
+        &mut changes,
+        "name",
+        Some(before.name.clone()),
+        Some(after.name.clone()),
+    );
+    differ(
+        &mut changes,
+        "kind",
+        Some(alert_kind(before.kind).to_owned()),
+        Some(alert_kind(after.kind).to_owned()),
+    );
+    let (from, to) = (
+        alerts::shown_target(before.kind, &before.target),
+        alerts::shown_target(after.kind, &after.target),
+    );
+    if from == to && before.target != after.target {
+        changes.push(Change {
+            field: "target".to_owned(),
+            from: Some("set".to_owned()),
+            to: Some("set".to_owned()),
+            secret: true,
+        });
+    } else {
+        differ(&mut changes, "target", Some(from), Some(to));
+    }
+
+    changes
+}
+
+fn alert_kind(kind: AlertKind) -> &'static str {
+    match kind {
+        AlertKind::Email => "email",
+        AlertKind::Slack => "Slack",
+        AlertKind::Discord => "Discord",
+        AlertKind::Webhook => "webhook",
+    }
 }
 
 /// How one source's filter for a destination changed, if it did.

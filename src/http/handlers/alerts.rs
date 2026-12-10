@@ -1,22 +1,27 @@
 use laravel::db;
 use laravel::inertia::{self, Page, props};
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::invalid;
+use serde::Serialize;
 
-pub mod pings;
+pub mod pause;
 
 use serde_json::json;
 
 use crate::actions;
 use crate::actions::actor::Actor;
+use crate::actions::alerts::CatchUp;
 use crate::actions::audit::{self, Entry};
-use crate::models::{Alert, AlertKind, AuditAction, TeamPolicy};
+use crate::models::{Alert, AlertId, AlertKind, AuditAction, TeamPolicy};
 
 #[laravel::input(fills = Alert)]
 #[validate(authorize(TeamPolicy::manage))]
 pub struct AlertForm {
-    #[validate(invalid = "Choose email or webhook.")]
+    #[fill(skip)]
+    #[validate(max_length(80).message("Keep the name under :max characters."))]
+    pub name: Option<String>,
+    #[validate(invalid = "Choose email, Slack, Discord or webhook.")]
     pub kind: AlertKind,
     #[validate(
         required.message("Enter an email address or URL."),
@@ -26,30 +31,107 @@ pub struct AlertForm {
 }
 
 impl AlertForm {
-    fn checked(mut self) -> laravel::Result<Self> {
+    /// Trims what was typed, names an unnamed alert after its type, and checks the target fits
+    /// the type, so a Slack URL can't be saved as a Discord alert.
+    pub fn checked(mut self) -> laravel::Result<Self> {
+        let name = self.name.as_deref().map(str::trim).unwrap_or_default();
+        self.name = Some(match name {
+            "" => self.kind.label().to_owned(),
+            name => name.to_owned(),
+        });
         self.target = self.target.trim().to_owned();
 
-        let valid = match self.kind {
-            AlertKind::Email => self.target.contains('@') && !self.target.contains(char::is_whitespace),
-            AlertKind::Webhook => self.target.starts_with("https://") || self.target.starts_with("http://"),
-        };
-
-        if !valid {
-            match self.kind {
-                AlertKind::Email => invalid!(target => "Enter an email address, like you@example.com."),
-                AlertKind::Webhook => invalid!(target => "Enter a URL starting with https://."),
-            }
+        if let Some(problem) = target_problem(self.kind, &self.target) {
+            invalid!(target => problem);
         }
 
         Ok(self)
     }
+
+    /// The name to save, once [`checked`](Self::checked) has filled in a default.
+    pub fn name(&self) -> String {
+        self.name.clone().unwrap_or_else(|| self.kind.label().to_owned())
+    }
+}
+
+const SLACK_EXAMPLE: &str = "https://hooks.slack.com/services/…";
+const DISCORD_EXAMPLE: &str = "https://discord.com/api/webhooks/…";
+
+fn target_problem(kind: AlertKind, target: &str) -> Option<String> {
+    let slack = is_slack(target);
+    let discord = is_discord(target);
+
+    match kind {
+        AlertKind::Email if target.contains('@') && !target.contains(char::is_whitespace) => None,
+        AlertKind::Email => Some("Enter an email address, like you@example.com.".to_owned()),
+        AlertKind::Slack if slack => None,
+        AlertKind::Slack if discord => Some(format!(
+            "That's a Discord URL. Choose Discord, or paste a Slack incoming webhook URL, like {SLACK_EXAMPLE}"
+        )),
+        AlertKind::Slack => Some(format!("Paste a Slack incoming webhook URL, like {SLACK_EXAMPLE}")),
+        AlertKind::Discord if discord => None,
+        AlertKind::Discord if slack => Some(format!(
+            "That's a Slack URL. Choose Slack, or paste a Discord webhook URL, like {DISCORD_EXAMPLE}"
+        )),
+        AlertKind::Discord => Some(format!("Paste a Discord webhook URL, like {DISCORD_EXAMPLE}")),
+        AlertKind::Webhook if is_web_url(target) => None,
+        AlertKind::Webhook => Some("Enter a full URL, like https://your-app.com/alerts.".to_owned()),
+    }
+}
+
+fn is_web_url(target: &str) -> bool {
+    url::Url::parse(target).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https") && url.host_str().is_some_and(|host| !host.is_empty())
+    })
+}
+
+fn is_slack(target: &str) -> bool {
+    url::Url::parse(target).is_ok_and(|url| {
+        url.scheme() == "https" && url.host_str() == Some("hooks.slack.com") && url.path().starts_with("/services/")
+    })
+}
+
+fn is_discord(target: &str) -> bool {
+    url::Url::parse(target).is_ok_and(|url| {
+        url.scheme() == "https"
+            && matches!(
+                url.host_str(),
+                Some("discord.com" | "discordapp.com" | "ptb.discord.com" | "canary.discord.com")
+            )
+            && url.path().starts_with("/api/webhooks/")
+    })
+}
+
+/// An alert as the list shows it. The page is for admins only, who may see the full target to
+/// edit it; the row itself shows only `to`.
+#[derive(Serialize)]
+struct AlertRow {
+    id: AlertId,
+    name: String,
+    kind: AlertKind,
+    target: String,
+    to: String,
+    enabled: bool,
 }
 
 /// Admins only, since a webhook alert's URL can be a secret.
 pub async fn index(me: Actor) -> laravel::Result<Page> {
     me.authorize(TeamPolicy::manage, ()).await?;
 
-    let alerts = Alert::query().order_by(Alert::id).get().await?;
+    let alerts: Vec<AlertRow> = Alert::query()
+        .order_by(Alert::id)
+        .get()
+        .await?
+        .into_iter()
+        .map(|alert| AlertRow {
+            to: actions::alerts::shown_target(alert.kind, &alert.target),
+            id: alert.id,
+            name: alert.name,
+            kind: alert.kind,
+            target: alert.target,
+            enabled: alert.enabled,
+        })
+        .collect();
     let outages = actions::alerts::outages().await?;
     let email_ready = actions::mailer::delivers();
 
@@ -60,7 +142,11 @@ pub async fn store(me: Actor, Valid(form): Valid<AlertForm>) -> laravel::Result<
     let form = form.checked()?;
 
     let alert = db::transaction(async |_| {
-        let alert = create!(Alert { ..&form }).await?;
+        let alert = create!(Alert {
+            name: form.name(),
+            ..&form
+        })
+        .await?;
         audit::record(Some(&me), alert_entry(AuditAction::AlertAdded, &alert)).await?;
 
         Ok(alert)
@@ -68,14 +154,41 @@ pub async fn store(me: Actor, Valid(form): Valid<AlertForm>) -> laravel::Result<
     .await?;
     let caught_up = actions::alerts::catch_up(&alert).await;
 
-    let toast = match (caught_up.down, caught_up.reached.as_slice()) {
-        (0, _) => "Alert added. Send a test to check it arrives.".to_owned(),
-        (_, []) => "Alert added, but it couldn't be reached. Send a test to check it.".to_owned(),
-        (_, [host]) => format!("Alert added. {host} is down right now, so we just sent it."),
-        (_, hosts) => format!(
-            "Alert added. {} apps are down right now, so we just sent those alerts.",
-            hosts.len()
-        ),
+    inertia::flash("toast", caught_up_toast("Alert added", &caught_up))?;
+
+    Ok(redirect!(index))
+}
+
+/// A new address hasn't heard about apps already down, so it's caught up like a new alert.
+pub async fn update(me: Actor, alert: Alert, Valid(form): Valid<AlertForm>) -> laravel::Result<Redirect> {
+    let form = form.checked()?;
+    let before = alert.clone();
+
+    let alert = db::transaction(async |_| {
+        let mut alert = alert;
+        update!(alert {
+            name: form.name(),
+            ..&form
+        })
+        .await?;
+
+        let changes = audit::alert_changes(&before, &alert);
+        if !changes.is_empty() {
+            let entry = alert_entry(AuditAction::AlertUpdated, &alert)
+                .on(alert.id, before.name.clone())
+                .changes(changes);
+            audit::record(Some(&me), entry).await?;
+        }
+
+        Ok(alert)
+    })
+    .await?;
+
+    let moved = (alert.kind, &alert.target) != (before.kind, &before.target);
+    let toast = if moved && alert.enabled {
+        caught_up_toast("Alert saved", &actions::alerts::catch_up(&alert).await)
+    } else {
+        "Alert saved.".to_owned()
     };
     inertia::flash("toast", toast)?;
 
@@ -97,15 +210,22 @@ pub async fn destroy(me: Actor, alert: Alert) -> laravel::Result<Redirect> {
     Ok(redirect!(index))
 }
 
-/// A webhook alert's URL is often a secret, like a Slack incoming webhook, so the log keeps only
-/// where it goes.
-fn alert_entry(action: AuditAction, alert: &Alert) -> Entry {
-    let target = match alert.kind {
-        AlertKind::Email => alert.target.clone(),
-        AlertKind::Webhook => actions::links::masked(&alert.target),
-    };
+pub(crate) fn caught_up_toast(done: &str, caught_up: &CatchUp) -> String {
+    match (caught_up.down, caught_up.reached.as_slice()) {
+        (0, _) => format!("{done}. Send a test to check it arrives."),
+        (_, []) => format!("{done}, but it couldn't be reached. Send a test to check it."),
+        (_, [host]) => format!("{done}. {host} is down right now, so we just sent it."),
+        (_, hosts) => format!(
+            "{done}. {} apps are down right now, so we just sent those alerts.",
+            hosts.len()
+        ),
+    }
+}
 
+/// The log keeps the alert's name and where it goes, with only the host of a URL, since Slack
+/// and Discord keep their secret in the path.
+pub(crate) fn alert_entry(action: AuditAction, alert: &Alert) -> Entry {
     Entry::new(action)
-        .on(alert.id, target)
-        .details(json!({ "kind": alert.kind }))
+        .on(alert.id, alert.name.clone())
+        .details(json!({ "kind": alert.kind, "to": actions::alerts::shown_target(alert.kind, &alert.target) }))
 }

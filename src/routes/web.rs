@@ -5,8 +5,8 @@ use laravel::rate_limit::Limit;
 use laravel::routing::{Action, resource};
 
 use crate::http::handlers::{
-    alerts, audit_log, connected_apps, destinations, invites, joins, oauth, overview, password, password_resets,
-    sessions, setup, sources, team, tokens, users, webhook_resends, webhooks,
+    alert_tests, alerts, audit_log, connected_apps, destinations, invites, joins, oauth, overview, password,
+    password_resets, sessions, setup, sources, team, tokens, users, webhook_resends, webhooks,
 };
 
 pub fn routes(route: &mut Router) {
@@ -45,7 +45,10 @@ pub fn routes(route: &mut Router) {
         resource!(destinations::{index, show, destroy});
         resource!(sources::replays::{store});
         resource!(sources::backlog::{store});
-        resource!(alerts::{index, store, destroy});
+        resource!(alerts::{index, store, update, destroy});
+        resource!(alerts::pause::{store, destroy}).single();
+        // Each test calls out to whatever URL was typed.
+        resource!(alert_tests::{store}).middleware(Throttle::per_minute(10).bucket("alert-tests"));
         route.get("/team", team::index);
         route.get("/audit-log", audit_log::index);
         resource!(invites::{store, destroy}).middleware_for(
@@ -71,7 +74,6 @@ pub fn routes(route: &mut Router) {
         route
             .post("/oauth/authorize", oauth::authorizations::store)
             .middleware(consent);
-        resource!(alerts::pings::{store}).shallow();
         route.get("/webhooks/{webhook}", webhooks::show);
         route.post("/webhooks/{webhook}/resends", webhook_resends::store);
         route.delete("/logout", sessions::destroy);

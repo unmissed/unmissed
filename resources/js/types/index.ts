@@ -179,12 +179,17 @@ declare module '@inertiajs/core' {
     }
 }
 
-export type AlertKind = 'email' | 'webhook';
+export type AlertKind = 'email' | 'slack' | 'discord' | 'webhook';
 
 export interface Alert {
     id: string;
+    name: string;
     kind: AlertKind;
+    /** The full address, for admins editing it. Lists show `to` instead. */
     target: string;
+    /** Where it goes, safe to show: the email address, or only the host of a URL. */
+    to: string;
+    enabled: boolean;
 }
 
 export interface Outage {

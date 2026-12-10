@@ -40,6 +40,10 @@ pub enum AuditAction {
     AppLimited,
     AppAccessChanged,
     AlertAdded,
+    AlertUpdated,
+    AlertPaused,
+    AlertResumed,
+    AlertTested,
     AlertRemoved,
     SignedIn,
 }
@@ -70,7 +74,7 @@ pub enum AuditKind {
 }
 
 impl AuditAction {
-    const ALL: [AuditAction; 30] = [
+    const ALL: [AuditAction; 34] = [
         Self::SourceCreated,
         Self::SourceUpdated,
         Self::SourceDeleted,
@@ -99,6 +103,10 @@ impl AuditAction {
         Self::AppLimited,
         Self::AppAccessChanged,
         Self::AlertAdded,
+        Self::AlertUpdated,
+        Self::AlertPaused,
+        Self::AlertResumed,
+        Self::AlertTested,
         Self::AlertRemoved,
         Self::SignedIn,
     ];
@@ -127,7 +135,12 @@ impl AuditAction {
             | Self::PasswordChanged => AuditKind::Team,
             Self::TokenCreated | Self::TokenRevoked => AuditKind::Tokens,
             Self::AppConnected | Self::AppDisconnected | Self::AppLimited | Self::AppAccessChanged => AuditKind::Apps,
-            Self::AlertAdded | Self::AlertRemoved => AuditKind::Alerts,
+            Self::AlertAdded
+            | Self::AlertUpdated
+            | Self::AlertPaused
+            | Self::AlertResumed
+            | Self::AlertTested
+            | Self::AlertRemoved => AuditKind::Alerts,
             Self::SignedIn => AuditKind::SignIns,
         }
     }
@@ -308,8 +321,23 @@ impl AuditEntry {
                 access_level(self.detail("from_scope")),
                 access_level(self.detail("scope"))
             ),
-            AuditAction::AlertAdded => format!("{who} added {} alert for {name}.", with_article(self.alert_kind())),
-            AuditAction::AlertRemoved => format!("{who} removed the {} alert for {name}.", self.alert_kind()),
+            // Entries from before alerts had names keep the target as their name.
+            AuditAction::AlertAdded if self.detail("to").is_none() => {
+                format!("{who} added {} alert for {name}.", with_article(self.alert_kind()))
+            }
+            AuditAction::AlertRemoved if self.detail("to").is_none() => {
+                format!("{who} removed the {} alert for {name}.", self.alert_kind())
+            }
+            AuditAction::AlertAdded => format!("{who} added {}.", self.alert()),
+            AuditAction::AlertRemoved => format!("{who} removed {}.", self.alert()),
+            AuditAction::AlertUpdated => self.changed(&who, &format!("the {} alert {name}", self.alert_kind()), name),
+            AuditAction::AlertPaused => format!("{who} paused {}.", self.alert()),
+            AuditAction::AlertResumed => format!("{who} turned {} back on.", self.alert()),
+            AuditAction::AlertTested => format!(
+                "{who} sent a test {} alert to {}.",
+                self.alert_kind(),
+                self.detail("to").unwrap_or("somewhere")
+            ),
             AuditAction::SignedIn => format!("{who} signed in."),
         };
 
@@ -453,8 +481,20 @@ impl AuditEntry {
     fn alert_kind(&self) -> &str {
         match self.detail("kind") {
             Some("webhook") => "webhook",
+            Some("slack") => "Slack",
+            Some("discord") => "Discord",
             _ => "email",
         }
+    }
+
+    /// An alert by its name and where it goes: "the Slack alert Ops (hooks.slack.com)".
+    fn alert(&self) -> String {
+        format!(
+            "the {} alert {} ({})",
+            self.alert_kind(),
+            self.subject_name.as_deref().unwrap_or("since removed"),
+            self.detail("to").unwrap_or("somewhere")
+        )
     }
 
     /// The filters a bulk resend matched, in the words the webhook list uses.
@@ -544,6 +584,8 @@ impl AuditEntry {
             "retention_days" => "retention".to_owned(),
             "url" => "URL".to_owned(),
             "rate_limit" => "rate limit".to_owned(),
+            "kind" => "type".to_owned(),
+            "target" => "address".to_owned(),
             "filter" => match self.detail("source") {
                 Some(source) => format!("filter for {source}"),
                 None => "filter".to_owned(),

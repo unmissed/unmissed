@@ -1,10 +1,15 @@
-import { Form, Link, router } from '@inertiajs/react';
+import { Link, router } from '@inertiajs/react';
+import { Switch } from '@base-ui/react/switch';
+import { BellSimpleIcon } from '@phosphor-icons/react/dist/ssr/BellSimple';
 import { CaretRightIcon } from '@phosphor-icons/react/dist/ssr/CaretRight';
-import { useState } from 'react';
-import ConfirmDialog from '@/components/ConfirmDialog';
-import { Button, buttonClass, Card, Chip, Dot, FieldError, PageHeader, Section } from '@/components/ui';
+import { PlusIcon } from '@phosphor-icons/react/dist/ssr/Plus';
+import { cn } from 'cn';
+import { useRef, useState } from 'react';
+import AlertForm, { kinds } from '@/components/AlertForm';
+import { buttonClass, Card, Dot, PageHeader, Section } from '@/components/ui';
+import { focusHeadingLater } from '@/lib/focus';
 import { dateTime, listOf, timeAgo } from '@/lib/format';
-import type { Alert, AlertKind, Outage } from '@/types';
+import type { Alert, Outage } from '@/types';
 
 interface Props {
     alerts: Alert[];
@@ -12,13 +17,22 @@ interface Props {
     email_ready: boolean;
 }
 
-const placeholders: Record<AlertKind, string> = {
-    email: 'you@example.com',
-    webhook: 'https://hooks.slack.com/services/…',
-};
+/** Which panel is open: `'new'` for a new alert, or the id of the alert being edited. */
+type Open = string | null;
 
 export default function Index({ alerts, outages, email_ready }: Props) {
-    const [kind, setKind] = useState<AlertKind>('email');
+    const [open, setOpen] = useState<Open>(null);
+    const addButton = useRef<HTMLButtonElement>(null);
+
+    function close() {
+        const was = open;
+        setOpen(null);
+        setTimeout(() => {
+            const back = was && was !== 'new' ? document.getElementById(`alert-edit-${was}`) : addButton.current;
+            if (back) back.focus();
+            else focusHeadingLater();
+        });
+    }
 
     return (
         <>
@@ -33,107 +47,63 @@ export default function Index({ alerts, outages, email_ready }: Props) {
                 </Section>
 
                 <Section title="Where alerts go" description="One alert when an app goes down, one when it recovers.">
-                    <Card className="p-5 sm:p-6">
-                        {alerts.length > 0 && (
-                            <ul className="-mt-2 mb-5 divide-y divide-line border-b border-line pb-1">
-                                {alerts.map((alert) => (
-                                    <li key={alert.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3">
-                                        <span className="flex min-w-0 flex-1 basis-64 items-center gap-3">
-                                            <Chip tone="neutral" dot={false}>
-                                                {alert.kind === 'email' ? 'Email' : 'Webhook'}
-                                            </Chip>
-                                            <span
-                                                className="min-w-0 flex-1 truncate font-mono text-[13px] text-fg max-sm:wrap-anywhere max-sm:whitespace-normal"
-                                                title={alert.target}
-                                            >
-                                                {alert.target}
-                                            </span>
-                                        </span>
-                                        <button
-                                            type="button"
-                                            className={buttonClass('secondary', 'sm')}
-                                            onClick={() =>
-                                                router.post(`/alerts/${alert.id}/pings`, undefined, {
-                                                    preserveScroll: true,
-                                                })
-                                            }
-                                        >
-                                            Send test
-                                        </button>
-                                        <ConfirmDialog
-                                            destructive
-                                            size="sm"
-                                            title="Stop these alerts?"
-                                            description={`Alerts stop going to ${alert.target}.`}
-                                            action="Stop alerts"
-                                            onConfirm={(visit) =>
-                                                router.delete(`/alerts/${alert.id}`, { ...visit, preserveScroll: true })
-                                            }
-                                        >
-                                            Remove
-                                        </ConfirmDialog>
-                                    </li>
-                                ))}
-                            </ul>
-                        )}
-
-                        <Form
-                            action="/alerts"
-                            method="post"
-                            resetOnSuccess={['target']}
-                            options={{ preserveScroll: true }}
-                        >
-                            {({ errors, processing }) => (
-                                <>
-                                    <label className="text-sm font-semibold text-fg" htmlFor="alert-target">
-                                        {alerts.length > 0 ? 'Add another' : 'Send alerts to'}
-                                    </label>
-                                    <div className="mt-1.5 flex flex-wrap gap-2">
-                                        <select
-                                            name="kind"
-                                            value={kind}
-                                            onChange={(event) => setKind(event.target.value as AlertKind)}
-                                            aria-label="Alert by"
-                                            className="control control-select"
-                                        >
-                                            <option value="email">Email</option>
-                                            <option value="webhook">Slack, Discord or webhook</option>
-                                        </select>
-                                        <input
-                                            id="alert-target"
-                                            name="target"
-                                            type={kind === 'email' ? 'email' : 'url'}
-                                            required
-                                            placeholder={placeholders[kind]}
-                                            aria-invalid={errors.target ? true : undefined}
-                                            aria-describedby={errors.target ? 'alert-target-error' : undefined}
-                                            className="control min-w-0 flex-1 basis-56 font-mono text-[13px]"
-                                        />
-                                        <Button type="submit" disabled={processing}>
-                                            Add
-                                        </Button>
-                                    </div>
-                                    {errors.target && (
-                                        <FieldError id={'alert-target-error'}>{errors.target}</FieldError>
-                                    )}
-                                    {kind === 'email' && !email_ready ? (
-                                        <p className="mt-3 rounded-control bg-amber/12 px-3 py-2 text-[13px] leading-5 text-attention ring-1 ring-amber/30">
-                                            This server can't send email yet, so alert emails only go to its log. Set{' '}
-                                            <code className="font-mono">MAIL_MAILER=resend</code> and{' '}
-                                            <code className="font-mono">RESEND_API_KEY</code> on the server to send
-                                            them.
-                                        </p>
-                                    ) : (
-                                        <p className="mt-2 text-[13px] leading-5 text-fg-subtle">
-                                            {kind === 'email'
-                                                ? 'Sent from this server.'
-                                                : 'Paste a Slack or Discord incoming webhook URL, or any URL that accepts JSON.'}
-                                        </p>
-                                    )}
-                                </>
+                    {alerts.length === 0 && open !== 'new' ? (
+                        <Card className="flex flex-col items-start gap-4 px-6 py-6">
+                            <span className="grid size-10 place-items-center rounded-control bg-wash text-fg-muted ring-1 ring-line">
+                                <BellSimpleIcon aria-hidden className="size-5" />
+                            </span>
+                            <div>
+                                <p className="text-sm font-semibold text-fg">No alerts yet</p>
+                                <p className="mt-1 text-sm text-pretty text-fg-muted">
+                                    Add one to hear by email, Slack, Discord or webhook when an app stops accepting
+                                    webhooks.
+                                </p>
+                            </div>
+                            <button
+                                ref={addButton}
+                                type="button"
+                                onClick={() => setOpen('new')}
+                                className={buttonClass()}
+                            >
+                                <PlusIcon weight="bold" aria-hidden className="size-4" />
+                                Add alert
+                            </button>
+                        </Card>
+                    ) : (
+                        <>
+                            {open !== 'new' && (
+                                <div className="mb-3 flex justify-end">
+                                    <button
+                                        ref={addButton}
+                                        type="button"
+                                        onClick={() => setOpen('new')}
+                                        className={buttonClass('primary', 'sm')}
+                                    >
+                                        <PlusIcon weight="bold" aria-hidden className="size-3.5" />
+                                        Add alert
+                                    </button>
+                                </div>
                             )}
-                        </Form>
-                    </Card>
+                            <Card className="overflow-hidden">
+                                <ul className="divide-y divide-line">
+                                    {open === 'new' && (
+                                        <li>
+                                            <AlertForm emailReady={email_ready} onClose={close} />
+                                        </li>
+                                    )}
+                                    {alerts.map((alert) => (
+                                        <li key={alert.id}>
+                                            {open === alert.id ? (
+                                                <AlertForm alert={alert} emailReady={email_ready} onClose={close} />
+                                            ) : (
+                                                <Row alert={alert} onEdit={() => setOpen(alert.id)} />
+                                            )}
+                                        </li>
+                                    ))}
+                                </ul>
+                            </Card>
+                        </>
+                    )}
                 </Section>
             </div>
         </>
@@ -141,6 +111,61 @@ export default function Index({ alerts, outages, email_ready }: Props) {
 }
 
 Index.layout = { title: 'Alerts' };
+
+function Row({ alert, onEdit }: { alert: Alert; onEdit: () => void }) {
+    const [switching, setSwitching] = useState(false);
+    const { label, icon: Icon } = kinds[alert.kind];
+
+    function toggle(on: boolean) {
+        const visit = {
+            preserveScroll: true,
+            onStart: () => setSwitching(true),
+            onFinish: () => setSwitching(false),
+        };
+        if (on) router.delete(`/alerts/${alert.id}/pause`, visit);
+        else router.post(`/alerts/${alert.id}/pause`, undefined, visit);
+    }
+
+    return (
+        <div className="flex items-center gap-3 px-4 py-3.5 sm:px-5">
+            <span
+                className={cn(
+                    'grid size-9 shrink-0 place-items-center rounded-control bg-wash text-fg ring-1 ring-line transition-opacity duration-150',
+                    !alert.enabled && 'opacity-50',
+                )}
+            >
+                <Icon aria-hidden className="size-4.5" />
+            </span>
+            <div className={cn('min-w-0 flex-1 transition-opacity duration-150', !alert.enabled && 'opacity-60')}>
+                <p className="truncate text-sm font-semibold text-fg" title={alert.name}>
+                    {alert.name}
+                </p>
+                <p className="truncate text-[13px] text-fg-muted" title={`${label} · ${alert.to}`}>
+                    {label} · <span className="font-mono text-[12px]">{alert.to}</span>
+                    {!alert.enabled && ' · Paused'}
+                </p>
+            </div>
+            <Switch.Root
+                checked={alert.enabled}
+                disabled={switching}
+                onCheckedChange={toggle}
+                aria-label={`Send alerts to ${alert.name}`}
+                className="relative inline-flex h-6 w-10 shrink-0 cursor-pointer items-center rounded-full bg-fg/20 p-0.5 transition-colors duration-150 ease-out data-checked:bg-accent data-disabled:cursor-wait data-disabled:opacity-60 pointer-coarse:my-2.5"
+            >
+                <Switch.Thumb className="size-5 rounded-full bg-surface shadow-sm ring-1 ring-black/5 transition-transform duration-150 ease-out data-checked:translate-x-4" />
+            </Switch.Root>
+            <button
+                id={`alert-edit-${alert.id}`}
+                type="button"
+                onClick={onEdit}
+                aria-label={`Edit ${alert.name}`}
+                className={buttonClass('quiet', 'sm')}
+            >
+                Edit
+            </button>
+        </div>
+    );
+}
 
 /** One row per app: several destinations on the same host are the same outage to whoever fixes it. */
 function byApp(outages: Outage[]): Outage[] {

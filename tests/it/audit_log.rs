@@ -637,7 +637,7 @@ async fn tokens_and_alerts_are_logged(app: Application) -> laravel::Result<()> {
         [
             format!("{who} created the CLI token My laptop."),
             format!("{who} revoked the CLI token My laptop."),
-            format!("{who} added a webhook alert for https://hooks.slack.test/…"),
+            format!("{who} added the webhook alert Webhook (hooks.slack.test)."),
         ]
     );
 
