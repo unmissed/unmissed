@@ -8,12 +8,16 @@ if [ -z "$APP_KEY" ]; then
         # then moves it into place only if there's none yet, so both end up with the same one.
         (
             umask 077
-            key="$(mktemp /data/app_key.XXXXXX 2>/dev/null)" || {
+            key="$(mktemp /data/app_key.XXXXXX)" || {
                 echo "Unmissed can't write to /data to save its app key. Make /data writable by user $(id -u) (chown $(id -u):$(id -g) on the volume), or set APP_KEY." >&2
                 exit 1
             }
             trap 'rm -f "$key"' EXIT
             unmissed key:generate --show > "$key"
+            if [ ! -s "$key" ]; then
+                echo "Unmissed couldn't make an app key. Set APP_KEY." >&2
+                exit 1
+            fi
             mv -n "$key" /data/app_key 2>/dev/null || true
         )
     fi

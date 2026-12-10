@@ -11,10 +11,13 @@ export function LocalhostHint({
     url,
     onChange,
     input,
+    sharedBy,
 }: {
     url: string;
     onChange: (url: string) => void;
     input: RefObject<HTMLInputElement | null>;
+    /** A source already sending to this URL, whose own page fixes it for every source, where a swap here adds a copy. */
+    sharedBy?: string;
 }) {
     const { in_docker } = usePage().props;
 
@@ -28,10 +31,18 @@ export function LocalhostHint({
         <div role="status">
             {in_docker && isLoopback(url) && (
                 <div className="mt-2 rounded-lg bg-amber/15 px-3 py-2 text-xs text-attention">
-                    <p>
-                        Inside Docker, localhost is Unmissed itself, not your machine. Use host.docker.internal to reach
-                        an app on this computer.
-                    </p>
+                    {sharedBy ? (
+                        <p>
+                            Inside Docker, localhost is Unmissed itself, not your machine. To fix it for every source
+                            using it, edit it on {sharedBy}'s Destinations tab. Or use host.docker.internal to add a new
+                            one.
+                        </p>
+                    ) : (
+                        <p>
+                            Inside Docker, localhost is Unmissed itself, not your machine. Use host.docker.internal to
+                            reach an app on this computer.
+                        </p>
+                    )}
                     <button
                         type="button"
                         onClick={swapHost}

@@ -132,6 +132,10 @@ describe('AddDestination', () => {
         await settle();
         expect(input().value).toBe('http://localhost:4000/hooks');
         expect(container.textContent).toContain(dockerHint);
+        // Polar sends there too, so a swap here can't fix it for Polar.
+        expect(container.textContent).toContain(
+            "To fix it for every source using it, edit it on Polar's Destinations tab. Or use host.docker.internal to add a new one.",
+        );
 
         await swapHost();
         await submit();
