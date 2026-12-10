@@ -69,6 +69,25 @@ describe('the alerts list', () => {
         expect(row(alerts[1]).getAttribute('aria-expanded')).toBe('false');
     });
 
+    it('drops an unsaved edit when another row is opened, as Cancel would', async () => {
+        const name = () => container.querySelector<HTMLInputElement>('input[placeholder="Email"]');
+        const typeInto = (input: HTMLInputElement, value: string) => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+
+        await act(async () => row(alerts[0]).click());
+        await act(async () => typeInto(name()!, 'Half typed'));
+        expect(name()?.value).toBe('Half typed');
+
+        await act(async () => container.querySelector<HTMLButtonElement>('[data-alert="new"]')!.click());
+        expect(row(alerts[0]).getAttribute('aria-expanded')).toBe('false');
+
+        await act(async () => row(alerts[0]).click());
+        expect(name()?.value).toBe(alerts[0].name);
+        expect(visit).not.toHaveBeenCalled();
+    });
+
     it('adds an alert from the last row of the list', async () => {
         const add = container.querySelector<HTMLButtonElement>('[data-alert="new"]')!;
         const rows = [...container.querySelectorAll('[data-alert]')];
