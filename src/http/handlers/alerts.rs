@@ -91,14 +91,30 @@ fn is_slack(target: &str) -> bool {
     })
 }
 
+/// The hosts and paths Discord gives webhook URLs, with or without an API version like
+/// `/api/v10/webhooks/`. The migration moves the same URLs to Discord.
 fn is_discord(target: &str) -> bool {
     url::Url::parse(target).is_ok_and(|url| {
+        let Some(path) = url.path().strip_prefix("/api/") else {
+            return false;
+        };
+        let path = match path.split_once('/') {
+            Some((version, rest))
+                if version.len() > 1
+                    && version.starts_with('v')
+                    && version[1..].bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                rest
+            }
+            _ => path,
+        };
+
         url.scheme() == "https"
             && matches!(
                 url.host_str(),
-                Some("discord.com" | "discordapp.com" | "ptb.discord.com" | "canary.discord.com")
+                Some("discord.com" | "ptb.discord.com" | "canary.discord.com" | "discordapp.com")
             )
-            && url.path().starts_with("/api/webhooks/")
+            && path.starts_with("webhooks/")
     })
 }
 
@@ -184,8 +200,8 @@ pub async fn update(me: Actor, alert: Alert, Valid(form): Valid<AlertForm>) -> l
     })
     .await?;
 
-    let moved = (alert.kind, &alert.target) != (before.kind, &before.target);
-    let toast = if moved && alert.enabled {
+    // Only a new address missed the outages; a new type on the same one already heard of them.
+    let toast = if alert.target != before.target && alert.enabled {
         caught_up_toast("Alert saved", &actions::alerts::catch_up(&alert).await)
     } else {
         "Alert saved.".to_owned()

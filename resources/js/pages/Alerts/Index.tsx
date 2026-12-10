@@ -71,7 +71,8 @@ export default function Index({ alerts, outages, email_ready }: Props) {
                         </Card>
                     ) : (
                         <>
-                            {open !== 'new' && (
+                            {/* One panel at a time, so opening another never drops what was typed. */}
+                            {open === null && (
                                 <div className="mb-3 flex justify-end">
                                     <button
                                         ref={addButton}
@@ -96,7 +97,11 @@ export default function Index({ alerts, outages, email_ready }: Props) {
                                             {open === alert.id ? (
                                                 <AlertForm alert={alert} emailReady={email_ready} onClose={close} />
                                             ) : (
-                                                <Row alert={alert} onEdit={() => setOpen(alert.id)} />
+                                                <Row
+                                                    alert={alert}
+                                                    editing={open !== null}
+                                                    onEdit={() => setOpen(alert.id)}
+                                                />
                                             )}
                                         </li>
                                     ))}
@@ -112,7 +117,8 @@ export default function Index({ alerts, outages, email_ready }: Props) {
 
 Index.layout = { title: 'Alerts' };
 
-function Row({ alert, onEdit }: { alert: Alert; onEdit: () => void }) {
+/** `editing` while another alert's panel is open: its Edit waits until that one is saved or cancelled. */
+function Row({ alert, editing, onEdit }: { alert: Alert; editing: boolean; onEdit: () => void }) {
     const [switching, setSwitching] = useState(false);
     const { label, icon: Icon } = kinds[alert.kind];
 
@@ -158,6 +164,7 @@ function Row({ alert, onEdit }: { alert: Alert; onEdit: () => void }) {
                 id={`alert-edit-${alert.id}`}
                 type="button"
                 onClick={onEdit}
+                disabled={editing}
                 aria-label={`Edit ${alert.name}`}
                 className={buttonClass('quiet', 'sm')}
             >

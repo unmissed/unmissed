@@ -10,7 +10,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
          WHERE kind = 'webhook' AND target ~ '^https://hooks\\.slack\\.com/services/'",
         "UPDATE alerts SET kind = 'discord'
          WHERE kind = 'webhook'
-           AND target ~ '^https://((ptb|canary)\\.)?discord(app)?\\.com/api/webhooks/'",
+           AND target ~ '^https://(((ptb|canary)\\.)?discord\\.com|discordapp\\.com)/api/(v[0-9]+/)?webhooks/'",
         "UPDATE alerts SET name = CASE kind
              WHEN 'email' THEN 'Email'
              WHEN 'slack' THEN 'Slack'

@@ -235,7 +235,9 @@ export default function AlertForm({
                         title={`Remove ${alert.name}?`}
                         description={`Alerts stop going to ${alert.to}.`}
                         action="Remove alert"
-                        onConfirm={(visit) => router.delete(`/alerts/${alert.id}`, { ...visit, preserveScroll: true })}
+                        onConfirm={(visit) =>
+                            router.delete(`/alerts/${alert.id}`, { ...visit, preserveScroll: true, onSuccess: onClose })
+                        }
                     >
                         Remove
                     </ConfirmDialog>

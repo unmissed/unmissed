@@ -144,6 +144,10 @@ async fn members_cant_see_or_change_alerts(app: Application) -> laravel::Result<
         .acting_as(&member)
         .await
         .assert_forbidden();
+    app.delete(format!("/alerts/{}/pause", alert.id))
+        .acting_as(&member)
+        .await
+        .assert_forbidden();
     app.post("/alert-tests")
         .acting_as(&member)
         .form([("kind", "email"), ("target", "ops@example.com")])

@@ -360,7 +360,12 @@ pub fn payload(kind: AlertKind, message: &AlertMessage) -> Value {
 /// A link rather than a button, since a button on an incoming webhook shows Slack's warning
 /// icon once clicked.
 fn slack(message: &AlertMessage) -> Value {
-    let mut text = format!("*{}*\n{}", slack_escape(&message.subject), slack_escape(&message.body));
+    // Slack refuses a section over 3000 characters, and the link has to fit too.
+    let mut text = format!(
+        "*{}*\n{}",
+        slack_escape(&clip(&message.subject, 200)),
+        slack_escape(&clip(&message.body, 2400))
+    );
     if let Some(url) = &message.url {
         text.push_str(&format!("\n<{url}|Open in Unmissed>"));
     }
@@ -375,26 +380,36 @@ fn slack_escape(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-/// Mentions are off, so a source named "@everyone" can't ping a whole server.
+/// Mentions are off, so a source named "@everyone" can't ping a whole server. The link goes in
+/// the description, not the embed's own `url`, which Discord refuses for an address it doesn't
+/// think is public, like a self-hosted install on `http://localhost:8080`.
 fn discord(message: &AlertMessage) -> Value {
     let colour = match message.event {
         "destination.down" => 0xB91C1C,
         _ => 0x2E9BFF,
     };
-    let mut embed = json!({
-        "title": message.subject,
-        "description": message.body,
-        "color": colour,
-    });
-    if let Some(url) = &message.url {
-        embed["url"] = json!(url);
-        embed["description"] = json!(format!("{}\n\n[Open in Unmissed]({url})", message.body));
-    }
+    let body = clip(&message.body, 3800);
+    let description = match &message.url {
+        Some(url) => format!("{body}\n\n[Open in Unmissed]({url})"),
+        None => body,
+    };
 
     json!({
-        "embeds": [embed],
+        "embeds": [{
+            "title": clip(&message.subject, 250),
+            "description": description,
+            "color": colour,
+        }],
         "allowed_mentions": { "parse": [] },
     })
+}
+
+/// Cuts text to at most `max` characters, so a message listing many sources still posts.
+fn clip(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max.saturating_sub(1)) {
+        Some((end, _)) if text.chars().count() > max => format!("{}…", &text[..end]),
+        _ => text.to_owned(),
+    }
 }
 
 #[cfg(test)]

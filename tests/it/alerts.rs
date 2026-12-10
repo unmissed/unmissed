@@ -979,12 +979,29 @@ fn discord_gets_an_embed_that_mentions_no_one() {
             "embeds": [{
                 "title": "app.test isn't accepting webhooks",
                 "description": "app.test has failed 3 times in a row (503). Webhooks from <Stripe> & co are safe.\n\n[Open in Unmissed](https://unmissed.test/destinations/dst_1)",
-                "url": "https://unmissed.test/destinations/dst_1",
                 "color": 0xB91C1C,
             }],
             "allowed_mentions": { "parse": [] },
         })
     );
+}
+
+#[test]
+fn a_long_message_is_cut_to_fit_slack_and_discord() {
+    let message = AlertMessage {
+        body: "x".repeat(10_000),
+        ..down_message()
+    };
+
+    let slack = alerts::payload(AlertKind::Slack, &message);
+    let text = slack["blocks"][0]["text"]["text"].as_str().unwrap();
+    assert!(text.chars().count() <= 3000, "{}", text.len());
+    assert!(text.ends_with("…\n<https://unmissed.test/destinations/dst_1|Open in Unmissed>"));
+
+    let discord = alerts::payload(AlertKind::Discord, &message);
+    let description = discord["embeds"][0]["description"].as_str().unwrap();
+    assert!(description.chars().count() <= 4096);
+    assert!(description.ends_with("…\n\n[Open in Unmissed](https://unmissed.test/destinations/dst_1)"));
 }
 
 #[test]
@@ -1019,7 +1036,9 @@ async fn existing_alerts_get_a_name_their_kind_and_stay_on(_app: Application) ->
          ('00000000-0000-7000-8000-000000000002', 'webhook', 'https://hooks.slack.com/services/T/B/x'),
          ('00000000-0000-7000-8000-000000000003', 'webhook', 'https://hooks.slack.com/triggers/T/1/x'),
          ('00000000-0000-7000-8000-000000000004', 'webhook', 'https://discordapp.com/api/webhooks/1/x'),
-         ('00000000-0000-7000-8000-000000000005', 'webhook', 'https://alerts.test/hook')",
+         ('00000000-0000-7000-8000-000000000005', 'webhook', 'https://alerts.test/hook'),
+         ('00000000-0000-7000-8000-000000000006', 'webhook', 'https://ptb.discord.com/api/v10/webhooks/1/x'),
+         ('00000000-0000-7000-8000-000000000007', 'webhook', 'https://ptb.discordapp.com/api/webhooks/1/x')",
     ] {
         db::default_connection()?
             .query(AssertSqlSafe(statement.to_owned()))
@@ -1041,8 +1060,127 @@ async fn existing_alerts_get_a_name_their_kind_and_stay_on(_app: Application) ->
             "webhook Webhook t",
             "discord Discord t",
             "webhook Webhook t",
+            "discord Discord t",
+            "webhook Webhook t",
         ]
     );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_discord_url_with_an_api_version_is_accepted(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    app.post("/alerts")
+        .acting_as(&user)
+        .form([
+            ("kind", "discord"),
+            ("target", "https://ptb.discord.com/api/v10/webhooks/1/x"),
+        ])
+        .await
+        .assert_redirect_to("/alerts");
+    app.post("/alerts")
+        .acting_as(&user)
+        .form([
+            ("kind", "discord"),
+            ("target", "https://discord.com/api/vx/webhooks/1/x"),
+        ])
+        .await
+        .assert_invalid(&["target"]);
+
+    app.assert_database_count("alerts", 1).await;
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_mail)]
+async fn a_new_address_hears_about_apps_already_down_but_a_new_type_does_not(app: Application) -> laravel::Result<()> {
+    let mail = mail::fake();
+    let user = User::factory().create().await?;
+    let alert = create!(Alert {
+        name: "Ops",
+        kind: AlertKind::Email,
+        target: "ops@example.com",
+    })
+    .await?;
+    let paused = create!(Alert {
+        name: "Paused",
+        kind: AlertKind::Email,
+        target: "paused@example.com",
+        enabled: false,
+    })
+    .await?;
+    app_down("https://app.test/hooks", laravel::now().timestamp().minus(2.hours()), 1).await?;
+    let edit = |alert: &Alert, name: &'static str, target: &'static str| {
+        app.put(format!("/alerts/{}", alert.id))
+            .acting_as(&user)
+            .form([("name", name), ("kind", "email"), ("target", target)])
+            .follow_redirects()
+    };
+
+    edit(&alert, "Renamed", "ops@example.com")
+        .await
+        .assert_inertia()
+        .flash("toast", "Alert saved.");
+    mail.assert_nothing_sent();
+
+    edit(&paused, "Paused", "moved-while-paused@example.com")
+        .await
+        .assert_inertia()
+        .flash("toast", "Alert saved.");
+    mail.assert_nothing_sent();
+
+    edit(&alert, "Renamed", "new@example.com")
+        .await
+        .assert_inertia()
+        .flash("toast", "Alert saved. app.test is down right now, so we just sent it.");
+    mail.assert_sent_times::<AlertMessage>(1);
+    mail.assert_sent_where::<AlertMessage>(|sent| sent.has_to("new@example.com"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_alert_already_on_is_not_caught_up_again(app: Application) -> laravel::Result<()> {
+    let http = client::fake().with("alerts.test/*", 200);
+    let user = User::factory().create().await?;
+    let alert = create!(Alert {
+        name: "Hook",
+        kind: AlertKind::Webhook,
+        target: "https://alerts.test/hook",
+    })
+    .await?;
+    app_down("https://app.test/hooks", laravel::now().timestamp().minus(2.hours()), 1).await?;
+
+    app.delete(format!("/alerts/{}/pause", alert.id))
+        .acting_as(&user)
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash("toast", "Alert is on.");
+
+    http.assert_nothing_sent();
+    app.assert_database_count("audit_entries", 0).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_email_test_without_a_mail_provider_says_where_it_went(app: Application) -> laravel::Result<()> {
+    let _mail = mail::fake();
+    let user = User::factory().create().await?;
+
+    app.post("/alert-tests")
+        .acting_as(&user)
+        .form([("kind", "email"), ("target", "ops@example.com")])
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash(
+            "toast",
+            "This server can't send email yet, so the test went to its log.",
+        );
 
     Ok(())
 }
