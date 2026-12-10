@@ -13,3 +13,5 @@
 .env
 /.cargo/config.local.toml
 .env.testing
+# Benchmark results stay on the machine that ran them
+/bench/results
