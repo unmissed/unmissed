@@ -89,10 +89,11 @@ export function prettyBody(body: string, contentType: string | null): string {
             inString = true;
             out += char;
         } else if (char === '{' || char === '[') {
-            const rest = body.slice(i + 1).trimStart();
-            if (rest[0] === '}' || rest[0] === ']') {
-                out += char + rest[0];
-                i = body.length - rest.length;
+            let next = i + 1;
+            while (next < body.length && /\s/.test(body[next])) next++;
+            if (body[next] === '}' || body[next] === ']') {
+                out += char + body[next];
+                i = next;
             } else {
                 depth++;
                 out += char + newline();

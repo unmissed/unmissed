@@ -1,37 +1,26 @@
 import { usePage } from '@inertiajs/react';
-import { type RefObject, useEffect, useState } from 'react';
+import type { RefObject } from 'react';
 import { isLoopback, withDockerHost } from '@/lib/docker';
 import type { DeliveryAttempt } from '@/types';
 
-/** Warns, as the user types, that a localhost destination can't reach their app while Unmissed runs in Docker. */
-export function LocalhostHint({ input }: { input: RefObject<HTMLInputElement | null> }) {
+/**
+ * Warns, as the user types, that a localhost destination can't reach their app while Unmissed runs in Docker.
+ * The URL comes from the form's state, so the swap goes through `onChange` and is what gets submitted.
+ */
+export function LocalhostHint({
+    url,
+    onChange,
+    input,
+}: {
+    url: string;
+    onChange: (url: string) => void;
+    input: RefObject<HTMLInputElement | null>;
+}) {
     const { in_docker } = usePage().props;
-    const [url, setUrl] = useState('');
-
-    useEffect(() => {
-        const field = input.current;
-        const form = field?.form;
-        if (!field) return;
-
-        const sync = () => setUrl(field.value);
-        sync();
-        field.addEventListener('input', sync);
-        // Inertia's <Form> fires "reset" after it has put the field back...
-        form?.addEventListener('reset', sync);
-
-        return () => {
-            field.removeEventListener('input', sync);
-            form?.removeEventListener('reset', sync);
-        };
-    }, [input]);
 
     function swapHost() {
-        const field = input.current;
-        if (!field) return;
-
-        field.value = withDockerHost(field.value);
-        field.dispatchEvent(new Event('input', { bubbles: true }));
-        field.focus();
+        onChange(withDockerHost(url));
+        input.current?.focus();
     }
 
     // The live region stays mounted so screen readers announce the hint when it appears...

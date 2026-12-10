@@ -9,6 +9,7 @@ use serde_json::json;
 
 use crate::actions::metrics::{self, PendingCounts};
 use crate::actions::setup;
+use crate::config::proxies::Proxies;
 use crate::http::handlers::{invites, joins};
 use crate::http::middleware::{HandleInertiaRequests, page_headers};
 use crate::models::{TeamPolicy, User};
@@ -38,6 +39,7 @@ pub fn configure() -> ApplicationBuilder {
             );
         })
         .booted(async |app| crate::config::app_url::check(app.config()))
+        .booted(async |app| crate::config::proxies::check(app.config()))
         .with_ticks(|ticks, _| {
             ticks
                 .every(1.seconds(), metrics::flush)
@@ -89,14 +91,11 @@ pub fn configure() -> ApplicationBuilder {
             });
             errors.respond(plain_error_page);
         })
-        .with_middleware(|middleware, _| {
-            // Behind a proxy every visitor shares its address, so rate limits would too. Trusting it
-            // is opt-in: a trusted proxy's `X-Forwarded-For` decides who the visitor is.
-            let proxies = std::env::var("TRUSTED_PROXIES").unwrap_or_default();
-            if !proxies.trim().is_empty()
-                && let Err(error) = middleware.try_trust_proxies(proxies.split(',').map(str::trim))
-            {
-                eprintln!("TRUSTED_PROXIES is ignored: {error}");
+        .with_middleware(|middleware, config| {
+            // A list with a bad entry stops startup, in `proxies::check`, so it never runs half-trusted.
+            let proxies = config.section::<Proxies>();
+            if !proxies.list().is_empty() {
+                let _ = middleware.try_trust_proxies(proxies.list());
             }
             // A webhook's method is whatever the sender used. A `_method` field or override header
             // must never turn a signed POST into a PATCH, and the app's own forms send real methods.

@@ -42,7 +42,13 @@ COPY --from=assets /app/public/build ./public/build
 COPY public/favicon.ico public/favicon.svg public/apple-touch-icon.png ./public/
 COPY resources/views ./resources/views
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint
-RUN mkdir -p storage/app storage/logs /data && chmod +x /usr/local/bin/entrypoint
+# A fixed id, so a volume or bind mount can be given to it. A new named volume takes /data's owner from the image.
+RUN groupadd --gid 10001 unmissed \
+    && useradd --uid 10001 --gid unmissed --home-dir /app --no-create-home --shell /usr/sbin/nologin unmissed \
+    && mkdir -p storage/app storage/logs /data \
+    && chown -R unmissed:unmissed storage /data \
+    && chmod +x /usr/local/bin/entrypoint
+USER unmissed
 ENV APP_NAME=Unmissed \
     APP_ENV=production \
     APP_DEBUG=false \

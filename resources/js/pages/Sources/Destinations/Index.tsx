@@ -109,7 +109,7 @@ function Editor({
                         .join(' ')}
                     className="control mt-1.5 w-full font-mono text-[13px]"
                 />
-                <LocalhostHint input={input} />
+                <LocalhostHint url={form.data.url} onChange={(url) => set('url', url)} input={input} />
                 {errors.url && <FieldError id={`${id}-error`}>{errors.url}</FieldError>}
                 {shared.length > 0 && (
                     <p id={`${id}-shared`} className="mt-1.5 text-[13px] leading-5 text-fg-subtle">
@@ -278,7 +278,12 @@ export default function Index({ source, receiving_url, destinations, others, bac
                         </Card>
                     ) : (
                         <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-                            <button type="button" onClick={() => setAdding(true)} className={buttonClass('secondary')}>
+                            <button
+                                ref={addButton}
+                                type="button"
+                                onClick={() => setAdding(true)}
+                                className={buttonClass('secondary')}
+                            >
                                 <PlusIcon aria-hidden weight="bold" className="size-4" />
                                 Add another destination
                             </button>

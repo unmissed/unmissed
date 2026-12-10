@@ -1,7 +1,7 @@
 import { Form, Link, usePage, usePoll } from '@inertiajs/react';
 import { CaretRightIcon } from '@phosphor-icons/react/dist/ssr/CaretRight';
 import { cn } from 'cn';
-import type { ReactNode } from 'react';
+import { type ReactNode, useMemo } from 'react';
 import { LocalhostAttemptHint } from '@/components/LocalhostHint';
 import CodeBlock from '@/components/CodeBlock';
 import {
@@ -68,7 +68,12 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
     const viewer = role === 'viewer';
     // Only admins forward a webhook that failed its signature check, even once it's been forwarded.
     const canSend = !viewer && (admin || !webhook.rejection);
-    const pretty = body && webhook.content_type?.includes('json') ? prettyBody(body, webhook.content_type) : null;
+    // The poll below re-renders every few seconds, and a big body takes a while to format and colour.
+    const contentType = webhook.content_type;
+    const highlighted = useMemo(
+        () => (body && contentType?.includes('json') ? highlight(prettyBody(body, contentType)) : null),
+        [body, contentType],
+    );
 
     // Destinations too, so a disconnect or reconnect in another tab changes what the cards offer.
     usePoll(3000, { only: ['deliveries', 'destinations'] });
@@ -290,9 +295,9 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                                 code={body}
                                 label={body_truncated ? 'Copy excerpt' : 'Copy raw body'}
                                 note={body_truncated ? 'Showing the first 1 MB' : (webhook.content_type ?? undefined)}
-                                className={cn('max-h-[36rem]', pretty && 'text-paper/60')}
+                                className={cn('max-h-[36rem]', highlighted && 'text-paper/60')}
                             >
-                                {pretty ? highlight(pretty) : undefined}
+                                {highlighted ?? undefined}
                             </CodeBlock>
                         )}
                     </div>

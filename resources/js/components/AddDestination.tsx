@@ -172,7 +172,7 @@ export default function AddDestination({
                         />
                     )}
                 </div>
-                <LocalhostHint input={input} />
+                <LocalhostHint url={form.data.url} onChange={setUrl} input={input} />
                 {urlError ? (
                     <FieldError id={`${id}-error`}>{urlError}</FieldError>
                 ) : (

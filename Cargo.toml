@@ -14,6 +14,8 @@ name = "app"
 base64 = "0.22"
 hex = "0.4"
 hmac = "0.13"
+# The parser the framework checks `TRUSTED_PROXIES` networks with, so startup refuses what it would.
+ipnet = "2"
 libc = "0.2"
 laravel-rust = { version = "0.3", features = ["database-postgres", "opentelemetry", "redis", "sqs"] }
 mimalloc = "0.1"
