@@ -26,9 +26,13 @@ services:
             DATABASE_URL: postgres://unmissed:unmissed@postgres:5432/unmissed
             MAIL_MAILER: ${MAIL_MAILER:-log}
             MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-alerts@example.com}
+            MAIL_FROM_NAME: ${MAIL_FROM_NAME:-Unmissed}
             RESEND_API_KEY: ${RESEND_API_KEY:-}
+            LOG_LEVEL: ${LOG_LEVEL:-info}
+            LOG_FORMAT: ${LOG_FORMAT:-text}
             METRICS_TOKEN: ${METRICS_TOKEN:-}
             TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+            SERVER_IDLE_TIMEOUT: ${SERVER_IDLE_TIMEOUT:-0}
             API_REQUESTS_PER_MINUTE: ${API_REQUESTS_PER_MINUTE:-120}
             BULK_RESENDS_PER_MINUTE: ${BULK_RESENDS_PER_MINUTE:-10}
             OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
