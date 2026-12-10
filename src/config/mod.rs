@@ -4,4 +4,3 @@ mod database;
 pub mod docker;
 pub mod metrics;
 pub mod rate_limits;
-pub mod services;
