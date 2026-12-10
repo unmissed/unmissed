@@ -24,7 +24,7 @@ async fn join(app: &Application, token: &str) {
             ("password_confirmation", "correct-horse-battery"),
         ])
         .await
-        .assert_redirect_to("/sources");
+        .assert_redirect_to("/");
 }
 
 async fn teammate(email: &str) -> laravel::Result<User> {
@@ -101,7 +101,7 @@ async fn an_invited_teammate_sets_a_password_and_joins_as_a_member(app: Applicat
             ("role", "admin"),
         ])
         .await
-        .assert_redirect_to("/sources")
+        .assert_redirect_to("/")
         .assert_authenticated();
 
     let sam = User::query()
@@ -186,7 +186,7 @@ async fn an_admin_invite_joins_as_an_admin_and_inviting_again_replaces_the_role(
             ("password_confirmation", "correct-horse-battery"),
         ])
         .await
-        .assert_redirect_to("/sources");
+        .assert_redirect_to("/");
     app.assert_database_has("users", json!({ "email": "kim@example.com", "role": "admin" }))
         .await;
 

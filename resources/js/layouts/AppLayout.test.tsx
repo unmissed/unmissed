@@ -65,7 +65,12 @@ describe('the sidebar', () => {
         document.documentElement.dataset.sidebar = 'collapsed';
         await render();
 
-        expect(links().map((link) => link.textContent)).toEqual(['Sources', 'Destinations', 'Alerts']);
-        expect(links()[0].getAttribute('aria-current')).toBe('page');
+        expect(links().map((link) => link.textContent)).toEqual(['Overview', 'Sources', 'Destinations', 'Alerts']);
+    });
+
+    it('marks only the page in use, so Overview at the root never claims every page', async () => {
+        await render();
+
+        expect(links().map((link) => link.getAttribute('aria-current'))).toEqual([null, 'page', null, null]);
     });
 });

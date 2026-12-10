@@ -73,7 +73,7 @@ impl EventFilters {
 }
 
 #[derive(Serialize)]
-struct SourceSummary {
+pub(crate) struct SourceSummary {
     #[serde(flatten)]
     source: Source,
     receiving_url: Option<String>,
@@ -280,12 +280,18 @@ async fn source_stats() -> laravel::Result<Vec<SourceStats>> {
     Ok(stats)
 }
 
-#[laravel::auth::page(home)]
 pub async fn index(me: Actor) -> laravel::Result<Page> {
-    let sources = sources::list(&me).await?;
+    let sources = summaries(&me).await?;
+
+    Ok(inertia::render("Sources/Index", props! { sources }))
+}
+
+/// Every source with its counts and health, for the Sources page and the overview.
+pub(crate) async fn summaries(me: &Actor) -> laravel::Result<Vec<SourceSummary>> {
+    let sources = sources::list(me).await?;
     let stats = source_stats().await?;
 
-    let sources: Vec<SourceSummary> = sources
+    let sources = sources
         .into_iter()
         .map(|details| {
             let source = details.source;
@@ -311,7 +317,7 @@ pub async fn index(me: Actor) -> laravel::Result<Page> {
         })
         .collect();
 
-    Ok(inertia::render("Sources/Index", props! { sources }))
+    Ok(sources)
 }
 
 pub async fn create(me: Actor) -> laravel::Result<Page> {

@@ -378,7 +378,7 @@ async fn team_changes_are_logged(app: Application) -> laravel::Result<()> {
             ("password_confirmation", "correct-horse-battery"),
         ])
         .await
-        .assert_redirect_to("/sources");
+        .assert_redirect_to("/");
 
     let pat = User::factory().member().create().await?;
     create!(ApiToken {

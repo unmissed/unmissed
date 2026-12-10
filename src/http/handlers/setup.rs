@@ -9,7 +9,7 @@ use laravel::validation::invalid;
 use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
 use crate::actions::setup;
-use crate::http::handlers::{sessions, sources};
+use crate::http::handlers::{overview, sessions};
 use crate::models::{AuditAction, Role, User};
 
 #[laravel::input]
@@ -78,5 +78,5 @@ pub async fn store(auth: Auth<User>, Valid(form): Valid<NewAdmin>) -> laravel::R
 
     auth.login(&user).remember(true).await?;
 
-    Ok(redirect!(sources::index))
+    Ok(redirect!(overview::index))
 }

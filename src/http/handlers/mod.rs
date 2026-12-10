@@ -9,6 +9,7 @@ pub mod joins;
 pub mod mcp;
 pub mod metrics;
 pub mod oauth;
+pub mod overview;
 pub mod password;
 pub mod password_resets;
 pub mod sessions;

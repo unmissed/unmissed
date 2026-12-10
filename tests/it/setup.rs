@@ -40,7 +40,7 @@ async fn the_code_works_however_it_was_typed(app: Application) -> laravel::Resul
 
     submit(&app, Some(&typed))
         .await
-        .assert_redirect_contains("/sources")
+        .assert_redirect_to("/")
         .assert_authenticated();
     app.assert_database_has("users", json!({ "email": "admin@example.com", "role": "admin" }))
         .await;

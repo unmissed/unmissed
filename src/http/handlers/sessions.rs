@@ -8,7 +8,7 @@ use laravel::validation::{ValidRequest, invalid};
 use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
 use crate::actions::passwords;
-use crate::http::handlers::{setup, sources};
+use crate::http::handlers::{overview, setup};
 use crate::models::{AuditAction, User};
 
 #[laravel::input]
@@ -50,7 +50,7 @@ pub async fn store(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Res
     auth.login(&user).remember(login.remember).await?;
     audit::record(Some(&Actor::session(user.clone())), Entry::new(AuditAction::SignedIn)).await?;
 
-    Ok(Redirect::intended(sources::index, ()))
+    Ok(Redirect::intended(overview::index, ()))
 }
 
 pub async fn destroy(auth: Auth<User>, inertia: Inertia) -> laravel::Result<Redirect> {

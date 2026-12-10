@@ -18,8 +18,8 @@ export default function Error({ error }: Props) {
             <Mascot className="h-16 w-auto" />
             <p className="mt-6 font-mono text-sm text-fg-subtle">{error.status}</p>
             <h1 className="mt-1 text-title text-fg">{error.message}</h1>
-            <Link href={signedIn ? '/sources' : '/login'} className={cn(buttonClass('secondary'), 'mt-6')}>
-                {signedIn ? 'Back to your sources' : 'Go to sign in'}
+            <Link href={signedIn ? '/' : '/login'} className={cn(buttonClass('secondary'), 'mt-6')}>
+                {signedIn ? 'Back to the overview' : 'Go to sign in'}
             </Link>
         </div>
     );

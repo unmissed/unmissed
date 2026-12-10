@@ -5,8 +5,8 @@ use laravel::rate_limit::Limit;
 use laravel::routing::{Action, resource};
 
 use crate::http::handlers::{
-    alerts, audit_log, connected_apps, destinations, invites, joins, oauth, password, password_resets, sessions, setup,
-    sources, team, tokens, users, webhook_resends, webhooks,
+    alerts, audit_log, connected_apps, destinations, invites, joins, oauth, overview, password, password_resets,
+    sessions, setup, sources, team, tokens, users, webhook_resends, webhooks,
 };
 
 pub fn routes(route: &mut Router) {
@@ -38,7 +38,7 @@ pub fn routes(route: &mut Router) {
     route.get("/reset-password", password_resets::edit).middleware(reset);
 
     route.middleware(Authenticate).group(|route| {
-        route.get("/", async || redirect!(sources::index));
+        route.get("/", overview::index);
         resource!(sources);
         resource!(sources::destinations::{index, store, update, destroy});
         resource!(sources::connections::{store});

@@ -4,49 +4,13 @@ import { PlusIcon } from '@phosphor-icons/react/dist/ssr/Plus';
 import { cn } from 'cn';
 import { PageHeader, buttonClass, Card, Chip, CopyButton, Mascot, type Tone, useCopy } from '@/components/ui';
 import { count, dateTime, timeAgo } from '@/lib/format';
-import type { SourceHealth, SourceSummary } from '@/types';
-
-function describe(health: SourceHealth): { label: string; tone: Tone; query: string; live?: boolean } {
-    switch (health.state) {
-        case 'down':
-            return {
-                label: health.count > 0 ? `App down · ${health.count.toLocaleString()} waiting` : 'App down',
-                tone: 'red',
-                query: '',
-            };
-        case 'gave_up':
-            return { label: `${health.count.toLocaleString()} gave up`, tone: 'red', query: '?status=failed&since=7d' };
-        case 'retrying':
-            return { label: `${health.count.toLocaleString()} retrying`, tone: 'amber', query: '?status=retrying' };
-        case 'rejected':
-            return {
-                label: `${health.count.toLocaleString()} rejected today`,
-                tone: 'amber',
-                query: '?status=rejected&since=24h',
-            };
-        case 'sending':
-            return { label: `${health.count.toLocaleString()} sending`, tone: 'neutral', query: '?status=pending' };
-        case 'healthy':
-            return { label: 'All delivered', tone: 'good', query: '' };
-    }
-}
+import { describeHealth, healthRank, needsAttention } from '@/lib/health';
+import type { SourceSummary } from '@/types';
 
 const edges: Partial<Record<Tone, string>> = { red: 'before:bg-danger', amber: 'before:bg-amber' };
 
-function needsAttention(source: SourceSummary) {
-    const tone = source.health && describe(source.health).tone;
-
-    return tone === 'red' || tone === 'amber';
-}
-
-const severity: Record<Tone, number> = { red: 0, amber: 1, neutral: 2, good: 2 };
-
-function rank(source: SourceSummary) {
-    return source.health ? severity[describe(source.health).tone] : 2;
-}
-
 function SourceRow({ source }: { source: SourceSummary }) {
-    const health = source.health ? describe(source.health) : null;
+    const health = source.health ? describeHealth(source.health) : null;
     const { state, copy } = useCopy(source.receiving_url ?? '');
 
     return (
@@ -72,11 +36,7 @@ function SourceRow({ source }: { source: SourceSummary }) {
                                 href={`/sources/${source.id}${health.query}`}
                                 className="group/health relative z-10 rounded-full after:absolute after:-inset-x-1 after:-inset-y-2.5"
                             >
-                                <Chip
-                                    tone={health.tone}
-                                    live={health.live}
-                                    className="underline-offset-2 group-hover/health:underline"
-                                >
+                                <Chip tone={health.tone} className="underline-offset-2 group-hover/health:underline">
                                     {health.label}
                                 </Chip>
                             </Link>
@@ -187,7 +147,7 @@ export default function Index({ sources }: { sources: SourceSummary[] }) {
                 <Card className="mt-8 overflow-hidden">
                     <ul className="divide-y divide-line">
                         {[...sources]
-                            .sort((a, b) => rank(a) - rank(b))
+                            .sort((a, b) => healthRank(a) - healthRank(b))
                             .map((source) => (
                                 <SourceRow key={source.id} source={source} />
                             ))}
