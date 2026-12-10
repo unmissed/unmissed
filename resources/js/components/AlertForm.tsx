@@ -86,7 +86,12 @@ export default function AlertForm({
 
     useEffect(() => {
         const first = (['kind', 'name', 'target'] as const).find((field) => errors[field]);
-        if (first) document.getElementById(`${id}-${first}`)?.focus();
+        // The type is a group of radios, so focus goes to the one that's picked.
+        const target =
+            first === 'kind'
+                ? tiles.current?.querySelector<HTMLElement>('[aria-checked="true"]')
+                : first && document.getElementById(`${id}-${first}`);
+        target?.focus();
     }, [errors.kind, errors.name, errors.target, id]);
 
     function set<K extends keyof Draft>(key: K, value: Draft[K]) {
@@ -150,6 +155,8 @@ export default function AlertForm({
                     value={form.data.kind}
                     onValueChange={(value) => choose(value as AlertKind)}
                     aria-labelledby={`${id}-kind-label`}
+                    aria-invalid={errors.kind ? true : undefined}
+                    aria-describedby={errors.kind ? `${id}-kind-error` : undefined}
                     className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-4"
                 >
                     {order.map((value) => {
@@ -174,6 +181,7 @@ export default function AlertForm({
                         );
                     })}
                 </RadioGroup>
+                {errors.kind && <FieldError id={`${id}-kind-error`}>{errors.kind}</FieldError>}
             </div>
 
             <div>

@@ -12,7 +12,7 @@ use crate::models::{AlertKind, AuditAction};
 /// Sends a test to what's in the add or edit form, before it's saved, so a URL can be checked
 /// first.
 pub async fn store(me: Actor, Valid(form): Valid<AlertForm>) -> laravel::Result<Redirect> {
-    let form = form.checked()?;
+    let form = form.checked().await?;
 
     let entry = Entry::new(AuditAction::AlertTested)
         .named(form.name())
@@ -29,6 +29,7 @@ pub async fn store(me: Actor, Valid(form): Valid<AlertForm>) -> laravel::Result<
 
     let sent = alerts::send_to_target(form.kind, &form.target, &message).await;
     let toast = match sent {
+        // Safe to keep in the session: the error names only the alert URL's host...
         Err(error) => format!("The test didn't go through: {error}"),
         Ok(()) if form.kind == AlertKind::Email && !mailer::delivers() => {
             "This server can't send email yet, so the test went to its log.".to_owned()

@@ -76,4 +76,27 @@ describe('AlertForm', () => {
             }),
         );
     });
+
+    it('shows a type error under the tiles and moves focus to the picked one', async () => {
+        visit.mockImplementationOnce((_url, options) =>
+            options?.onError?.({
+                kind: 'Choose email, Slack, Discord or webhook.',
+                target: 'Paste a Slack incoming webhook URL.',
+            }),
+        );
+        await act(async () => root.render(<AlertForm alert={slack} emailReady onClose={() => {}} />));
+        (document.activeElement as HTMLElement | null)?.blur();
+
+        const save = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Save alert')!;
+        await act(async () => save.click());
+
+        const error = [...container.querySelectorAll('[role="alert"]')].find(
+            (alert) => alert.textContent === 'Choose email, Slack, Discord or webhook.',
+        );
+        expect(error).toBeDefined();
+        const group = container.querySelector('[role="radiogroup"]')!;
+        expect(group.getAttribute('aria-invalid')).toBe('true');
+        expect(group.getAttribute('aria-describedby')).toBe(error!.id);
+        expect(document.activeElement).toBe(tile('Slack'));
+    });
 });
