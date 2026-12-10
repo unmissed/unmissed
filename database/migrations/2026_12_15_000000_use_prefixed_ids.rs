@@ -1,5 +1,4 @@
-use laravel::db::sqlx::AssertSqlSafe;
-use laravel::db::{self, AnyTransaction};
+use laravel::db::{self, AssertSqlSafe, Transaction};
 use laravel::str::Uuid;
 use serde_json::Value;
 
@@ -12,7 +11,7 @@ use crate::models::{DestinationId, SourceId, WebhookId};
 // it appears, so the audit log still groups a removed person's entries.
 //
 // Sessions hold the old numbers, so everyone signs in again.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     // A version still running, like a worker not yet replaced, waits here, so it can't add a row
     // the map hasn't seen. Tables are locked before those they point to, the order its writes
     // take them in, so it rarely deadlocks with one; if it does, Postgres stops one side, and
@@ -206,7 +205,7 @@ fn references() -> Vec<(&'static str, String)> {
 /// Gives each id in `rows`, `(old id, when)` pairs, a UUID v7 of its own, unless it has one. Its
 /// time is the row's in milliseconds, then a count within that millisecond keeps the old order,
 /// and the rest is random.
-async fn map(tx: &mut AnyTransaction<'_>, kind: &str, rows: &str) -> laravel::Result<()> {
+async fn map(tx: &mut Transaction<'_>, kind: &str, rows: &str) -> laravel::Result<()> {
     let ms = "floor(extract(epoch FROM coalesce(min(at), now() AT TIME ZONE 'UTC')) * 1000)::bigint";
     let uuid = "(lpad(to_hex((ms << 16) | 28672), 16, '0')
                  || lpad(to_hex((2::bigint << 62) | (seq << 32) | floor(random() * 4294967296)::bigint), 16, '0'))::uuid";
@@ -242,7 +241,7 @@ struct AuditRow {
 }
 
 /// IDs inside an entry's details, and a resent webhook's name, which was its number.
-async fn audit_details(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+async fn audit_details(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let rows = tx
         .query(
             "SELECT id, details::text AS details, subject_id,
@@ -288,7 +287,7 @@ async fn audit_details(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     Ok(())
 }
 
-async fn run(tx: &mut AnyTransaction<'_>, sql: &str) -> laravel::Result<()> {
+async fn run(tx: &mut Transaction<'_>, sql: &str) -> laravel::Result<()> {
     tx.query(AssertSqlSafe(sql.to_owned())).statement().await?;
 
     Ok(())

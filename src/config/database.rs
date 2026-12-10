@@ -1,6 +1,6 @@
 use laravel::config::database::{ConnectionConfig, Database};
 use laravel::config::{self, Env};
-use laravel::db::sqlx::AssertSqlSafe;
+use laravel::db::AssertSqlSafe;
 
 #[config::section]
 fn database(env: &Env) -> Database {

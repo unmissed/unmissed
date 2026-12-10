@@ -1,9 +1,9 @@
-use laravel::db::AnyConnection;
+use laravel::db::Connection;
 
 // A webhook waits to go to a destination at most once, so two resends at once can't both queue it.
 // Older duplicates are settled first: ones never tried are dropped, and ones tried keep their
 // attempts, as failed. The newest stays, as it's the one each page shows.
-pub async fn migrate(db: &AnyConnection) -> laravel::Result<()> {
+pub async fn migrate(db: &Connection) -> laravel::Result<()> {
     db.query("DROP INDEX CONCURRENTLY IF EXISTS deliveries_one_unfinished_unique")
         .statement()
         .await?;

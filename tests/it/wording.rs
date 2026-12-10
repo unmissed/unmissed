@@ -1,4 +1,4 @@
-use app::models::{RatePer, Source, User};
+use app::models::{RatePer, Source, TeamPolicy, User};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 
@@ -182,8 +182,10 @@ async fn an_expired_form_says_to_reload(app: Application) {
         .header("origin", "https://elsewhere.test")
         .form([("email", "sam@example.com"), ("password", "password")])
         .await
-        .assert_status(419)
-        .assert_see("This page expired. Reload and try again.");
+        .assert_status(403)
+        .assert_header("x-csrf-error", "token-mismatch")
+        .assert_see("This page expired. Reload and try again.")
+        .assert_dont_see(TeamPolicy::ADMINS_ONLY);
 }
 
 #[laravel::test]

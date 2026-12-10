@@ -1,8 +1,8 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 // A destination no longer belongs to one source: each source it serves gets a connection, which
 // holds that source's filter. Destination ids stay the same, so deliveries and alerts carry over.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("connections", |table| {
             table.id();

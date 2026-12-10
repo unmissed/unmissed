@@ -1,7 +1,7 @@
-use laravel::db::AnyConnection;
+use laravel::db::Connection;
 
 // Built online so upgrading a busy install never holds up incoming webhooks...
-pub async fn migrate(db: &AnyConnection) -> laravel::Result<()> {
+pub async fn migrate(db: &Connection) -> laravel::Result<()> {
     // A failed concurrent build leaves an invalid index behind, so drop it before trying again.
     db.query("DROP INDEX CONCURRENTLY IF EXISTS webhooks_source_id_created_at_index")
         .statement()
