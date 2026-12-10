@@ -52,6 +52,9 @@ ENV APP_NAME=Unmissed \
     SESSION_DRIVER=database \
     CACHE_STORE=database \
     QUEUE_CONNECTION=database
+# Idle connections stay open, so a reverse proxy that reuses them for longer than the server's default
+# 75 seconds never sends a webhook down one that is closing.
+ENV SERVER_IDLE_TIMEOUT=0
 EXPOSE 8080
 ENTRYPOINT ["entrypoint"]
 CMD ["web"]

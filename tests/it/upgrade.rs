@@ -2,7 +2,7 @@
 //! like a team's, in a schema of its own that the test's transaction throws away.
 
 use app::models::{ApiTokenId, AuditEntry, DestinationId, OauthGrantId, Source, SourceId, UserId, Webhook, WebhookId};
-use laravel::db::{self, sqlx::AssertSqlSafe};
+use laravel::db::{self, AssertSqlSafe};
 use laravel::str::Uuid;
 use laravel::testing::prelude::*;
 

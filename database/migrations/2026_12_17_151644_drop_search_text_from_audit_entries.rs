@@ -1,10 +1,10 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 // A bulk resend's search text can be a token someone looked for in webhook bodies, and the audit
 // log outlives it. Entries keep only that there was a search. The lock lets a resend already
 // being written finish first, and the check refuses one from a server still running the old code,
 // whose resend then rolls back with it.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for statement in [
         "LOCK TABLE audit_entries IN ACCESS EXCLUSIVE MODE",
         "UPDATE audit_entries SET details = jsonb_set(details, '{filters,searched}', 'true')

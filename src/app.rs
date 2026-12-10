@@ -1,6 +1,6 @@
 use laravel::foundation::ApplicationBuilder;
 use laravel::http::client::{Client, reqwest};
-use laravel::http::middleware::SpoofMethods;
+use laravel::http::middleware::{SpoofMethods, TokenMismatch};
 use laravel::inertia::props;
 use laravel::prelude::*;
 use laravel::rate_limit::TooManyAttempts;
@@ -178,6 +178,7 @@ fn plain_error_page(response: Response, error: &laravel::Error, request: &Reques
 
 fn error_message(status: StatusCode, error: &laravel::Error, path: &str) -> Option<&'static str> {
     match status.as_u16() {
+        403 if error.is::<TokenMismatch>() => Some("This page expired. Reload and try again."),
         // A denial that gives its own message keeps it...
         403 if matches!(error.to_string().as_str(), "This action is unauthorized." | "Forbidden") => {
             Some(TeamPolicy::ADMINS_ONLY)
@@ -187,7 +188,6 @@ fn error_message(status: StatusCode, error: &laravel::Error, path: &str) -> Opti
             Some("This URL receives webhooks. Send it a POST and it shows up in Unmissed.")
         }
         404 | 405 => Some("This page doesn't exist."),
-        419 => Some("This page expired. Reload and try again."),
         500.. => Some("Something went wrong. Try again in a moment."),
         _ => None,
     }

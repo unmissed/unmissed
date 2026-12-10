@@ -79,6 +79,31 @@ async fn the_api_is_at_v1_and_the_old_paths_are_gone(app: Application) -> larave
 }
 
 #[laravel::test]
+async fn a_missing_path_or_wrong_method_answers_in_json(app: Application) -> laravel::Result<()> {
+    let user = User::factory().member().create().await?;
+    let token = token_for(&user).await?;
+
+    for request in [app.get("/api/v1/nope"), app.post("/api/v1/nope")] {
+        request
+            .token(&token)
+            .await
+            .assert_not_found()
+            .assert_header_contains("content-type", "application/json")
+            .assert_json_path("message", "Not Found");
+    }
+    app.put("/api/v1/me")
+        .token(&token)
+        .header("accept", "text/html")
+        .await
+        .assert_status(405)
+        .assert_header_contains("allow", "GET")
+        .assert_header_contains("content-type", "application/json")
+        .assert_json_path("message", "Method Not Allowed");
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn webhooks_are_listed_across_sources_without_bodies(app: Application) -> laravel::Result<()> {
     let _http = fake_apps();
     let user = User::factory().member().create().await?;

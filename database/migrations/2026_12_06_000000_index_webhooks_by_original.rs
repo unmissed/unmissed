@@ -1,7 +1,7 @@
-use laravel::db::AnyConnection;
+use laravel::db::Connection;
 
 // Retention checks whether an old webhook still has copies; only the few duplicates are indexed.
-pub async fn migrate(db: &AnyConnection) -> laravel::Result<()> {
+pub async fn migrate(db: &Connection) -> laravel::Result<()> {
     db.query("DROP INDEX CONCURRENTLY IF EXISTS webhooks_duplicate_of_index")
         .statement()
         .await?;

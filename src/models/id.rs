@@ -10,7 +10,7 @@ use std::marker::PhantomData;
 use std::str::FromStr;
 use std::sync::{Mutex, PoisonError};
 
-use laravel::db::{AnyRow, Decode, Nullable, Value};
+use laravel::db::{Decode, Nullable, Row, Value};
 use laravel::model::{KeySource, ModelKey};
 use laravel::str::{self, Uuid};
 use laravel::url::RouteParam;
@@ -313,7 +313,7 @@ impl<M> Nullable for Id<M> {
 }
 
 impl<M> Decode for Id<M> {
-    fn decode(row: &AnyRow, index: usize) -> laravel::Result<Self> {
+    fn decode(row: &Row, index: usize) -> laravel::Result<Self> {
         Uuid::decode(row, index).map(Self::from_uuid)
     }
 }
