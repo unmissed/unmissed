@@ -37,7 +37,7 @@ beforeEach(async () => {
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
-    await act(async () => root.render(<Index alerts={alerts} outages={[]} email_ready />));
+    await act(async () => root.render(<Index alerts={alerts} outages={[]} email_ready watching />));
 });
 
 afterEach(async () => {
@@ -103,12 +103,19 @@ describe('the alerts list', () => {
     });
 
     it('says there are no alerts yet and still offers the add row', async () => {
-        await act(async () => root.render(<Index alerts={[]} outages={[]} email_ready />));
+        await act(async () => root.render(<Index alerts={[]} outages={[]} email_ready watching />));
 
         expect(container.textContent).toContain('No alerts yet.');
         expect([...container.querySelectorAll('[data-alert]')].map((b) => b.getAttribute('data-alert'))).toEqual([
             'new',
         ]);
+    });
+
+    it('says there is no app to watch before there is a destination', async () => {
+        await act(async () => root.render(<Index alerts={[]} outages={[]} email_ready watching={false} />));
+
+        expect(container.textContent).toContain('No apps to watch yet.');
+        expect(container.textContent).not.toContain('All your apps are accepting webhooks.');
     });
 
     it('turns an alert off from its switch without opening it', async () => {

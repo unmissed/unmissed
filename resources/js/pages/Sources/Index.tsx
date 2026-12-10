@@ -2,7 +2,17 @@ import { Link, usePage } from '@inertiajs/react';
 import { CaretRightIcon } from '@phosphor-icons/react/dist/ssr/CaretRight';
 import { PlusIcon } from '@phosphor-icons/react/dist/ssr/Plus';
 import { cn } from 'cn';
-import { PageHeader, buttonClass, Card, Chip, CopyButton, Mascot, type Tone, useCopy } from '@/components/ui';
+import {
+    PageHeader,
+    buttonClass,
+    Card,
+    Chip,
+    CopyButton,
+    EmptyState,
+    Mascot,
+    type Tone,
+    useCopy,
+} from '@/components/ui';
 import { count, dateTime, timeAgo } from '@/lib/format';
 import { describeHealth, healthRank, needsAttention } from '@/lib/health';
 import type { SourceSummary } from '@/types';
@@ -123,26 +133,22 @@ export default function Index({ sources }: { sources: SourceSummary[] }) {
             </PageHeader>
 
             {sources.length === 0 ? (
-                <Card className="mt-8 flex flex-col items-center px-6 py-16 text-center">
-                    <Mascot className="h-20 w-auto" />
-                    <h2 className="mt-6 text-lg font-semibold text-fg">Catch your first webhook</h2>
-                    {admin ? (
-                        <>
-                            <p className="mt-2 max-w-md text-sm text-pretty text-fg-muted">
-                                Add a source for each service that sends you webhooks. You get a URL to give it, and
-                                choose where its webhooks go.
-                            </p>
-                            <Link href="/sources/create" className={cn(buttonClass(), 'mt-6')}>
+                <EmptyState
+                    className="mt-8"
+                    title="Catch your first webhook"
+                    action={
+                        admin && (
+                            <Link href="/sources/create" className={buttonClass()}>
                                 <PlusIcon aria-hidden weight="bold" className="size-4" />
                                 New source
                             </Link>
-                        </>
-                    ) : (
-                        <p className="mt-2 max-w-md text-sm text-pretty text-fg-muted">
-                            No sources yet. Ask an admin to add one for each service that sends you webhooks.
-                        </p>
-                    )}
-                </Card>
+                        )
+                    }
+                >
+                    {admin
+                        ? 'Add a source for each service that sends you webhooks, like Stripe or GitHub. You get a receiving URL to give it.'
+                        : 'A source is a service that sends you webhooks, like Stripe. Ask an admin to add one.'}
+                </EmptyState>
             ) : (
                 <Card className="mt-8 overflow-hidden">
                     <ul className="divide-y divide-line">

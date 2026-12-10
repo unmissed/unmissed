@@ -54,28 +54,29 @@ function SendTest({ source }: { source: SourceSummary }) {
     );
 }
 
-/** Until a source sends somewhere: add a source, choose where its webhooks go, send a first one. */
+/** Until a source sends somewhere: add a source, catch a first webhook, send them to your app. */
 function GettingStarted({ sources, role }: { sources: SourceSummary[]; role: Role }) {
     // Each step's tick only needs the sources, so the guide asks for nothing else.
     usePoll(5000, { only: ['sources'] });
     const admin = role === 'admin';
-    const source = sources[0];
     const received = sources.find((candidate) => candidate.webhooks_count > 0);
-    const steps = [sources.length > 0, false, received !== undefined];
-    const next = steps.indexOf(false);
+    const source = received ?? sources[0];
+    const done = [sources.length > 0, received !== undefined, false];
+    const next = done.indexOf(false);
 
     return (
         <>
             <PageHeader
-                title="Get started"
+                title="Welcome to Unmissed"
                 description={admin ? 'Three steps to never miss a webhook.' : 'Your team is still setting up.'}
             />
 
-            <Card className="mt-8 px-5 py-6 sm:px-8 sm:py-8">
+            <Card className="relative mt-8 overflow-hidden px-5 py-6 sm:px-8 sm:py-8">
+                <Mascot className="pointer-events-none absolute top-8 right-8 hidden h-20 w-auto opacity-90 md:block" />
                 <ol aria-label="Get started">
                     <Step
                         number={1}
-                        done={steps[0]}
+                        done={done[0]}
                         title={
                             source
                                 ? `Added ${sources.length === 1 ? source.name : count(sources.length, 'source')}`
@@ -85,7 +86,7 @@ function GettingStarted({ sources, role }: { sources: SourceSummary[]; role: Rol
                         {!source && (
                             <>
                                 <p>The service that sends you webhooks, like Stripe or GitHub.</p>
-                                {admin && next === 0 && (
+                                {admin && (
                                     <Link href="/sources/create" className={cn(buttonClass(), 'mt-4')}>
                                         <PlusIcon aria-hidden weight="bold" className="size-4" />
                                         New source
@@ -94,36 +95,34 @@ function GettingStarted({ sources, role }: { sources: SourceSummary[]; role: Rol
                             </>
                         )}
                     </Step>
-                    <Step number={2} title="Choose where webhooks go">
-                        <p>
-                            Add your app as a destination. If it goes down, webhooks are held and sent once it's back.
-                        </p>
-                        {received && (
-                            <p className="mt-1.5">
-                                Webhooks that already arrived are kept. You can send them once there's a destination.
-                            </p>
+                    <Step
+                        number={2}
+                        done={done[1]}
+                        upcoming={next < 1}
+                        title={received ? `${received.name} sent its first webhook` : 'Catch your first webhook'}
+                    >
+                        {!received && (
+                            <>
+                                <p>
+                                    {source
+                                        ? `Unmissed is listening. Give ${source.name} the receiving URL, or send a test.`
+                                        : 'Give the source its receiving URL, or send a test. It ticks itself.'}
+                                </p>
+                                {source && next === 1 && role !== 'viewer' && (
+                                    <Link href={`/sources/${source.id}`} className={cn(buttonClass(), 'mt-4')}>
+                                        Send a test webhook
+                                    </Link>
+                                )}
+                            </>
                         )}
-                        {admin && source && next === 1 && (
+                    </Step>
+                    <Step number={3} last upcoming={next < 2} title="Send them to your app">
+                        <p>Add your app as a destination. If it goes down, webhooks wait and go once it's back.</p>
+                        {admin && source && next === 2 && (
                             <Link href={`/sources/${source.id}/destinations`} className={cn(buttonClass(), 'mt-4')}>
                                 Add a destination
                                 {sources.length > 1 && ` to ${source.name}`}
                             </Link>
-                        )}
-                    </Step>
-                    <Step
-                        number={3}
-                        last
-                        done={steps[2]}
-                        title={received ? 'First webhook arrived' : 'Send a first webhook'}
-                    >
-                        {!received && (
-                            <p>
-                                {source && role !== 'viewer' ? (
-                                    <SendTest source={source} />
-                                ) : (
-                                    'This ticks itself once one arrives.'
-                                )}
-                            </p>
                         )}
                     </Step>
                 </ol>
