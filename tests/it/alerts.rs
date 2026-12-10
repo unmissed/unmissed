@@ -372,19 +372,34 @@ async fn a_new_address_that_fails_too_goes_down_under_its_own_name(app: Applicat
     let mail = mail::fake();
     let _http = client::fake().with("old.test/*", 503).with("new.test/*", 503);
     alert_by_email().await?;
-    let destination = held_for_hours("https://old.test/webhooks", 1).await?;
-    let tried = alerts::DOWN_AFTER_ATTEMPTS;
-    db::query!("UPDATE deliveries SET attempts_count = {tried}")
-        .statement()
+    let source = Source::factory()
+        .forwarding_to("https://old.test/webhooks")
+        .create()
         .await?;
+    webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
+    for _ in 0..alerts::DOWN_AFTER_ATTEMPTS {
+        deliveries::work(10, 1).await?;
+        app.travel(1.hours());
+    }
+    mail.assert_sent_times::<AlertMessage>(1);
+    let destination = source.destinations().await?.remove(0);
 
     edit_destination(&app, &destination, "https://new.test/webhooks", "")
         .await?
         .assert_ok();
-    deliveries::work(10, 1).await?;
+    assert!(Destination::find_or_fail(destination.id).await?.alerted_at.is_none());
 
-    assert!(Destination::find_or_fail(destination.id).await?.alerted_at.is_some());
+    // One blip at the new address doesn't page anyone, whatever the old one did.
+    for _ in 1..alerts::DOWN_AFTER_ATTEMPTS {
+        deliveries::work(10, 1).await?;
+        app.travel(1.hours());
+    }
+    assert!(Destination::find_or_fail(destination.id).await?.alerted_at.is_none());
     mail.assert_sent_times::<AlertMessage>(1);
+
+    deliveries::work(10, 1).await?;
+    assert!(Destination::find_or_fail(destination.id).await?.alerted_at.is_some());
+    mail.assert_sent_times::<AlertMessage>(2);
     mail.assert_sent_where::<AlertMessage>(|sent| {
         sent.mailable().event == "destination.down" && sent.subject() == "new.test isn't accepting webhooks"
     });
