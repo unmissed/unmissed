@@ -127,6 +127,21 @@ bun run dev                     # server, delivery worker and Vite
 
 Log in as `dev@unmissed.test` with `password`. The seed adds three sources with webhooks that were delivered, failed or are held. Running it again changes nothing.
 
+### Demo data
+
+For screenshots and demo videos, load a week of a small team's install: five sources named after real senders, with their real headers and payloads, five apps, teammates, alerts, CLI tokens and an audit log. One app is down right now, with webhooks held for it.
+
+```sh
+bun run demo:load               # replaces everything in the schema .env points at
+bun run demo:app                # the down app comes back, and its held webhooks go out
+```
+
+`demo:load` replaces every source, webhook and teammate in the current schema, so loading it again gives the same install. It runs only where `APP_ENV` is `local`, and only in debug builds. You still log in as `dev@unmissed.test` with `password`.
+
+`demo:app` plays the orders app at `http://orders.localhost:4600/webhooks` (set `DEMO_APP_PORT` to move it). While it runs, press `d` to take it down, so it answers 503, and `u` to bring it back, which retries what it missed right away. `bun run demo:app down` and `bun run demo:app up` do the same from another terminal. Stopped, it refuses connections, which is how the demo leaves it. To have a new order arrive, copy the Shopify source's receiving URL and run `bun run demo:app send <receiving URL>`.
+
+Every other app and alert is on a reserved `.example` name, so the worker's tries and alerts never reach anyone. That also means a send to one of them fails, and three in a row mark it down. Shopify sends only to the orders app, so send and resend Shopify webhooks while you record.
+
 Run every check with `scripts/check`, or just the tests with `cargo test`. The tests use the database in `.env`, or in `.env.testing` if you create one, and make numbered copies of it, such as `unmissed_test_1`. Running several checkouts? Give each its own `DB_SCHEMA` in `.env` and they can share one database. Give each its own database name in `.env.testing` too, such as `unmissed_test_feature_x`, so they don't rebuild each other's copies.
 
 Each checkout builds into its own `target/build`. To build somewhere else, set `build-dir` in `.cargo/config.local.toml`, which git ignores:

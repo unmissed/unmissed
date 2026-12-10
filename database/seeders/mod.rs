@@ -6,6 +6,13 @@ use laravel::time::ToSpan;
 use crate::actions::webhooks;
 use crate::models::{Delivery, DeliveryAttempt, DeliveryStatus, Destination, Role, Source, User, Webhook};
 
+// Debug builds only, so a release install can't wipe itself with it.
+#[cfg(debug_assertions)]
+mod demo;
+
+#[cfg(debug_assertions)]
+pub use demo::{demo, orders_url};
+
 pub const EMAIL: &str = "dev@unmissed.test";
 pub const PASSWORD: &str = "password";
 

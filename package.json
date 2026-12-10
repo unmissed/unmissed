@@ -13,6 +13,8 @@
         "test": "vp test",
         "check": "vp check",
         "check:fix": "vp check --fix",
+        "demo:load": "scripts/with-sdk cargo run --quiet -- db:seed demo",
+        "demo:app": "bun scripts/demo-app.js",
         "dev:worker": "nodemon --watch src --watch database/migrations --watch database/schema --watch Cargo.toml --watch Cargo.lock --watch .env --ext rs,sql,toml,lock,env --delay 300ms --signal SIGTERM --exec \"scripts/with-sdk cargo run --quiet -- deliveries:work\""
     },
     "dependencies": {
