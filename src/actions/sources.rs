@@ -322,7 +322,16 @@ pub async fn create(actor: &Actor, input: SourceInput) -> laravel::Result<Source
         .await?;
 
         let destination = match &input.forward_url {
-            Some(url) => Some(source.add_destination(url).await?),
+            Some(url) => {
+                let destination = create!(Destination {
+                    url: url,
+                    signing: true,
+                    signing_secret: Some(Destination::new_secret()?),
+                })
+                .await?;
+                source.connect(&destination).await?;
+                Some(destination)
+            }
             None => None,
         };
         audit::record(

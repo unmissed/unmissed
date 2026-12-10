@@ -1955,7 +1955,10 @@ components:
                 forward_url:
                     type: [string, 'null']
                     maxLength: 2048
-                    description: Also adds a destination at this URL, so the source's webhooks go to your app.
+                    description: >-
+                        Also adds a destination at this URL, so the source's webhooks go to your app. Like
+                        any new destination, it's signed by Unmissed and gets only webhooks whose
+                        signature was checked.
                 signature_scheme:
                     oneOf:
                         - $ref: '#/components/schemas/SignatureScheme'

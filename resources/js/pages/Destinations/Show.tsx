@@ -48,7 +48,6 @@ function SecretField({ secret }: { secret: string }) {
             <button
                 type="button"
                 onClick={() => setShown((now) => !now)}
-                aria-pressed={shown}
                 aria-label={shown ? 'Hide signing secret' : 'Show signing secret'}
                 className="border-l border-line-strong bg-surface px-3 text-xs font-semibold text-fg -outline-offset-2 hover:bg-surface-hover"
             >
@@ -78,6 +77,8 @@ function Signing({
     bothSignUntil: string | null;
     admin: boolean;
 }) {
+    // Another admin may have rotated it just before.
+    const rotateError = usePage().props.errors?.secret;
     const save = (changes: { signing?: boolean; allow_unchecked?: boolean }, visit?: ConfirmVisit) =>
         router.put(
             `/destinations/${destination.id}/signing`,
@@ -154,27 +155,30 @@ function Signing({
                             </div>
                         )
                     )}
-                    {bothSignUntil && (
+                    {bothSignUntil && !unreadable ? (
                         <p className="mt-2 text-[13px] text-fg-subtle">
-                            The old secret also signs until {dateTime(bothSignUntil)}. Update your app before then.
+                            {rotateError && <span className="block text-danger">{rotateError}</span>}
+                            The old secret also signs until {dateTime(bothSignUntil)}. Update your app before then. You
+                            can rotate it again after that.
                         </p>
+                    ) : (
+                        <div className="mt-3">
+                            <ConfirmDialog
+                                size="sm"
+                                title="Rotate the signing secret?"
+                                description="Unmissed makes a new secret. For 24 hours, webhooks carry signatures from both the old and the new one, so you have time to update your app."
+                                action="Rotate secret"
+                                onConfirm={(visit) =>
+                                    router.post(`/destinations/${destination.id}/secret`, undefined, {
+                                        preserveScroll: true,
+                                        ...visit,
+                                    })
+                                }
+                            >
+                                Rotate secret
+                            </ConfirmDialog>
+                        </div>
                     )}
-                    <div className="mt-3">
-                        <ConfirmDialog
-                            size="sm"
-                            title="Rotate the signing secret?"
-                            description="Unmissed makes a new secret. For 24 hours, webhooks carry signatures from both the old and the new one, so you have time to update your app."
-                            action="Rotate secret"
-                            onConfirm={(visit) =>
-                                router.post(`/destinations/${destination.id}/secret`, undefined, {
-                                    preserveScroll: true,
-                                    ...visit,
-                                })
-                            }
-                        >
-                            Rotate secret
-                        </ConfirmDialog>
-                    </div>
                 </div>
             )}
 
@@ -275,7 +279,10 @@ export default function Show({
     unreadable_secret,
     both_sign_until,
 }: Props) {
-    usePoll(3000, { only: ['destination', 'deliveries', 'older'] });
+    // The secret too, so signing turned on elsewhere shows it here.
+    usePoll(3000, {
+        only: ['destination', 'deliveries', 'older', 'signing_secret', 'unreadable_secret', 'both_sign_until'],
+    });
     const role = usePage().props.auth.user?.role;
     const admin = role === 'admin';
     // Viewers get only the host, which isn't an address anyone could send to.

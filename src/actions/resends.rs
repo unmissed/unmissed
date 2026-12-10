@@ -147,7 +147,19 @@ pub async fn backlog_count(actor: &Actor, source: &Source) -> laravel::Result<us
         admin: actor.role() == Role::Admin,
     };
 
-    Ok(search::matching(&filters, None, MAX_BULK + 1, picking).await?.len())
+    let mut webhooks = search::matching(&filters, None, MAX_BULK + 1, picking).await?;
+    // Ones no destination takes would stay in the offer however often it's taken up.
+    if !source.destinations().await?.iter().any(Destination::takes_unchecked) {
+        let ids: Vec<WebhookId> = webhooks.iter().map(|webhook| webhook.id).collect();
+        let verified = Webhook::query()
+            .filter(Webhook::id.is_in(&ids))
+            .filter(Webhook::verified.eq(true))
+            .pluck(Webhook::id)
+            .await?;
+        webhooks.retain(|webhook| verified.contains(&webhook.id));
+    }
+
+    Ok(webhooks.len())
 }
 
 /// Sends the [`backlog`] where it goes now. Returns how many webhooks were queued.
@@ -234,6 +246,10 @@ pub async fn bulk(
             all if all == picked.len() => Again::All,
             _ => Again::Some,
         };
+        let mut message = dry_run_message(matched, capped, to_one, again);
+        if let Some(id) = filters.destination_id {
+            message.push_str(&turned_away_message(turned_away(id, &picked).await?, picked.len()));
+        }
         return Ok(BulkResend {
             dry_run,
             matched,
@@ -241,7 +257,7 @@ pub async fn bulk(
             capped,
             limit: MAX_BULK,
             next_before,
-            message: dry_run_message(matched, capped, to_one, again),
+            message,
         });
     }
 
@@ -575,10 +591,46 @@ fn dry_run_message(matched: u64, capped: bool, to_one: bool, again: Again) -> St
     }
 }
 
+/// How many of the picked webhooks the destination turns away, as their signature wasn't checked.
+async fn turned_away(destination_id: DestinationId, picked: &[search::WebhookRow]) -> laravel::Result<u64> {
+    let Some(destination) = Destination::find(destination_id).await? else {
+        return Ok(0);
+    };
+    if destination.takes_unchecked() {
+        return Ok(0);
+    }
+    let ids: Vec<WebhookId> = picked.iter().map(|webhook| webhook.id).collect();
+
+    Ok(Webhook::query()
+        .filter(Webhook::id.is_in(&ids))
+        .filter(Webhook::verified.eq(false))
+        .count()
+        .await? as u64)
+}
+
+fn turned_away_message(count: u64, picked: usize) -> String {
+    let all = count == picked as u64;
+    match count {
+        0 => String::new(),
+        1 if all => " But it won't go: its signature wasn't checked, and this destination takes only checked webhooks."
+            .to_owned(),
+        _ if all => {
+            " But none will go: their signatures weren't checked, and this destination takes only checked webhooks."
+                .to_owned()
+        }
+        1 => " 1 of them won't go: its signature wasn't checked, and this destination takes only checked webhooks."
+            .to_owned(),
+        n => format!(
+            " {} of them won't go: their signatures weren't checked, and this destination takes only checked webhooks.",
+            thousands(n)
+        ),
+    }
+}
+
 fn message(matched: u64, resent: u64, next_before: Option<WebhookId>) -> String {
     match (resent, next_before) {
         (_, Some(before)) if resent == 0 => format!(
-            "Matched {}, resent 0: none of the newest {} match a destination. To check the rest, send this again with before={before}.",
+            "Matched {}, resent 0: none of the newest {} match a destination that takes them. To check the rest, send this again with before={before}.",
             matched_words(matched),
             thousands(MAX_BULK as u64)
         ),
@@ -588,7 +640,7 @@ fn message(matched: u64, resent: u64, next_before: Option<WebhookId>) -> String 
             thousands(resent)
         ),
         (0, None) if matched == 0 => "Nothing matches these filters.".to_owned(),
-        (0, None) => "Nothing to resend: none of these match a destination.".to_owned(),
+        (0, None) => "Nothing to resend: none of these match a destination that takes them.".to_owned(),
         (_, None) => format!("Matched {}, resent {}.", matched_words(matched), thousands(resent)),
     }
 }

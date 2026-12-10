@@ -34,6 +34,8 @@ pub async fn store(me: Actor, source: Source, Valid(form): Valid<DestinationInpu
     let destination = destinations::create(&me, form, Some(&source)).await?;
     let toast = if destination.refuses_from(&source) {
         "Destination added, but this source doesn't check signatures yet, so nothing goes there. Add its signing secret in Settings, or allow unchecked webhooks on the destination."
+    } else if destination.signing {
+        "Destination added. New webhooks go there, signed by Unmissed. Copy the secret from the destination's page."
     } else if source.connected().await?.len() == 1 {
         "Destination added. New webhooks go there."
     } else {

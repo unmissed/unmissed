@@ -108,13 +108,18 @@ impl Destination {
     /// Whether this destination turns the webhook away: it signs, so it takes only webhooks whose
     /// sender's signature was checked, unless it allows unchecked ones.
     pub fn refuses(&self, webhook: &Webhook) -> bool {
-        self.signing && !self.allow_unchecked && !webhook.verified
+        !self.takes_unchecked() && !webhook.verified
     }
 
     /// Whether this destination turns away every webhook from the source, as none of its
     /// signatures are checked.
     pub fn refuses_from(&self, source: &Source) -> bool {
-        self.signing && !self.allow_unchecked && !source.checks_signatures()
+        !self.takes_unchecked() && !source.checks_signatures()
+    }
+
+    /// Whether webhooks whose signature wasn't checked still go here.
+    pub fn takes_unchecked(&self) -> bool {
+        !self.signing || self.allow_unchecked
     }
 
     /// The sources sending here, by name.

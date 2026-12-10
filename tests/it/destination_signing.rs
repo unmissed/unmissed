@@ -266,35 +266,217 @@ async fn a_failed_webhook_forwarded_anyway_skips_a_signing_destination(app: Appl
 
 #[laravel::test]
 async fn turning_signing_on_stops_unchecked_webhooks_already_waiting(app: Application) -> laravel::Result<()> {
-    let http = client::fake().with("app.test/*", 200);
+    let http = client::fake().with("app.test/*", 503);
     let admin = User::factory().create().await?;
     let source = Source::factory()
         .forwarding_to("https://app.test/hooks")
         .create()
         .await?;
     let destination = source.destinations().await?.remove(0);
-    let webhook = receive(&source, "t=1,v1=00".into()).await?;
-    assert_eq!(deliveries_of(&webhook).await?.len(), 1);
+    let tried = receive(&source, "t=1,v1=00".into()).await?;
+    deliveries::work(10, 1).await?;
+    let waiting = receive(&source, "t=1,v1=00".into()).await?;
+    assert_eq!(deliveries_of(&waiting).await?.len(), 1);
+    http.assert_sent_count(1);
+
+    let signing = |on: bool| {
+        app.put(format!("/destinations/{}/signing", destination.id))
+            .acting_as(&admin)
+            .json(json!({ "signing": on, "allow_unchecked": false }))
+    };
+    signing(true).await.assert_redirect();
+    app.travel(5.minutes());
+    deliveries::work(10, 1).await?;
+
+    http.assert_sent_count(1);
+    // Tried once already, so it keeps that try and says why there's no other.
+    let stopped = deliveries_of(&tried).await?.remove(0);
+    assert_eq!(stopped.status, DeliveryStatus::Failed);
+    assert_eq!(stopped.stop_reason(), Some(StopReason::Unchecked));
+    // Never tried, so it isn't a failure: the webhook's page says why it didn't go.
+    assert!(deliveries_of(&waiting).await?.is_empty());
+    app.get(format!("/webhooks/{}", waiting.id))
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("destinations.0.refused", true);
+    assert!(reload(&destination).await?.secret().is_some());
+
+    let token = token_for(&admin).await?;
+    let resend = format!("/api/v1/resends?status=failed&destination={}", destination.id);
+    app.post(format!("{resend}&dry_run=true"))
+        .token(&token)
+        .await
+        .assert_json_path(
+            "message",
+            "1 webhook matches. A resend sends it to this destination. But it won't go: its signature wasn't checked, and this destination takes only checked webhooks.",
+        );
+    app.post(&resend)
+        .token(&token)
+        .await
+        .assert_json_path("resent", 0)
+        .assert_json_path(
+            "message",
+            "Nothing to resend: none of these match a destination that takes them.",
+        );
+
+    signing(false).await.assert_redirect();
+    let changes: Vec<_> = AuditEntry::query()
+        .filter(AuditEntry::action.eq(AuditAction::DestinationUpdated))
+        .order_by(AuditEntry::id)
+        .get()
+        .await?
+        .into_iter()
+        .map(|entry| {
+            let change = &entry.changes[0];
+            (change.field.clone(), change.from.clone(), change.to.clone())
+        })
+        .collect();
+    let change = |from: &str, to: &str| ("signing".to_owned(), Some(from.to_owned()), Some(to.to_owned()));
+    assert_eq!(changes, vec![change("off", "on"), change("on", "off")]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn sender_secrets_and_signatures_never_reach_a_signing_destination(_app: Application) -> laravel::Result<()> {
+    let http = client::fake().with("app.test/*", 200);
+    let supabase = create!(Source {
+        name: "Supabase",
+        token: Source::new_token(),
+        signature_scheme: SignatureScheme::Supabase,
+        signature_header: "X-Inbound",
+        signing_secret: Source::seal("a-long-random-value")?,
+        retention_days: 30,
+    })
+    .await?;
+    let custom = create!(Source {
+        name: "Custom",
+        token: Source::new_token(),
+        signature_scheme: SignatureScheme::Hmac,
+        signature_header: "X-My-Signature",
+        signing_secret: Source::seal("custom-hmac-secret")?,
+        retention_days: 30,
+    })
+    .await?;
+    add_destination(&supabase, input("https://app.test/supabase")).await?;
+    add_destination(&custom, input("https://app.test/custom")).await?;
+    let mut mac = Hmac::<Sha256>::new_from_slice(b"custom-hmac-secret").unwrap();
+    mac.update(BODY.as_bytes());
+    let custom_signature = format!("sha256={}", hex::encode(mac.finalize().into_bytes()));
+    // Headers other senders sign with, which a sender might pass along too.
+    let others = [
+        ("x-hub-signature-256", "sha256=00"),
+        ("x-hub-signature", "sha1=00"),
+        ("x-slack-signature", "v0=00"),
+        ("x-slack-request-timestamp", "1"),
+        ("svix-id", "msg_1"),
+        ("svix-timestamp", "1"),
+        ("svix-signature", "v1,00"),
+        ("x-shopify-hmac-sha256", "00"),
+        ("x-signature", "00"),
+        ("x-cal-signature-256", "00"),
+    ];
+    for (source, header, value) in [
+        (&supabase, "x-inbound", "a-long-random-value".to_owned()),
+        (&custom, "x-my-signature", custom_signature),
+    ] {
+        let mut headers = vec![
+            ("content-type".to_owned(), "application/json".to_owned()),
+            (header.to_owned(), value),
+        ];
+        headers.extend(others.map(|(name, value)| (name.to_owned(), value.to_owned())));
+        let webhook = webhooks::receive(source, "POST", headers, BODY.as_bytes().to_vec()).await?;
+        assert!(webhook.verified, "{}", source.name);
+    }
+
+    deliveries::work(10, 1).await?;
+
+    let sent = http.sent();
+    assert_eq!(sent.len(), 2);
+    for request in &sent {
+        for name in ["x-inbound", "x-my-signature"]
+            .into_iter()
+            .chain(others.map(|(name, _)| name))
+        {
+            assert_eq!(request.header(name), None, "{name}");
+        }
+        assert!(request.header("webhook-signature").is_some());
+        assert!(!format!("{:?}", request.headers()).contains("a-long-random-value"));
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_destination_added_with_a_new_source_signs_too(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let token = token_for(&admin).await?;
+
+    let response = app
+        .post("/api/v1/sources")
+        .token(&token)
+        .json(json!({ "name": "Stripe", "forward_url": "https://app.test/hooks" }))
+        .await;
+    response.assert_status(201);
+    assert!(!response.text().contains("whsec_"));
+    let destination = Destination::query().first_or_fail().await?;
+    assert!(destination.signing && !destination.allow_unchecked);
+    assert!(destination.secret().is_some());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_offer_to_send_earlier_webhooks_leaves_out_ones_no_destination_takes(
+    app: Application,
+) -> laravel::Result<()> {
+    let _http = client::fake().with("app.test/*", 200);
+    let admin = User::factory().create().await?;
+    let source = Source::factory().create().await?;
+    receive(&source, "t=1,v1=00".into()).await?;
+    app.travel(1.minutes());
+    let destination = add_destination(&source, input("https://app.test/hooks")).await?;
+    let tab = format!("/sources/{}/destinations", source.id);
+
+    app.get(&tab)
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("backlog", 0);
 
     app.put(format!("/destinations/{}/signing", destination.id))
         .acting_as(&admin)
-        .json(json!({ "signing": true, "allow_unchecked": false }))
+        .json(json!({ "signing": true, "allow_unchecked": true }))
         .await
         .assert_redirect();
-    deliveries::work(10, 1).await?;
+    app.get(&tab)
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("backlog", 1);
 
-    http.assert_sent_count(0);
-    let stopped = deliveries_of(&webhook).await?.remove(0);
-    assert_eq!(stopped.status, DeliveryStatus::Failed);
-    assert_eq!(stopped.stop_reason(), Some(StopReason::Unchecked));
-    let entry = AuditEntry::query()
-        .filter(AuditEntry::action.eq(AuditAction::DestinationUpdated))
-        .first_or_fail()
-        .await?;
-    assert_eq!(entry.changes[0].field, "signing");
-    assert_eq!(entry.changes[0].from.as_deref(), Some("off"));
-    assert_eq!(entry.changes[0].to.as_deref(), Some("on"));
-    assert!(reload(&destination).await?.secret().is_some());
+    Ok(())
+}
+
+#[laravel::test]
+async fn connecting_a_signing_destination_to_an_unchecked_source_says_nothing_goes_there(
+    app: Application,
+) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let destination = add_destination(&stripe_source().await?, input("https://app.test/hooks")).await?;
+    let unchecked = Source::factory().create().await?;
+
+    app.post(format!("/sources/{}/connections", unchecked.id))
+        .acting_as(&admin)
+        .form([("destination_id", destination.id.to_string())])
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash(
+            "toast",
+            "Destination connected, but this source doesn't check signatures yet, so nothing goes there. Add its signing secret in Settings, or allow unchecked webhooks on the destination.",
+        );
 
     Ok(())
 }
@@ -318,6 +500,12 @@ async fn a_rotated_secret_signs_alongside_the_new_one_for_a_day(app: Application
         .assert_redirect();
     let new = reload(&destination).await?.secret().unwrap();
     assert_ne!(old, new);
+    // A second rotation would cut off the old secret before its day was up.
+    app.post(format!("/destinations/{}/secret", destination.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
+    assert_eq!(reload(&destination).await?.secret(), Some(new.clone()));
 
     receive(&source, stripe_signature(BODY)).await?;
     deliveries::work(10, 1).await?;

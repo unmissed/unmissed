@@ -374,6 +374,10 @@ pub async fn deliver(mut delivery: Delivery) -> laravel::Result<()> {
     if failure == Failure::Stopped {
         return Ok(());
     }
+    // Nothing was sent, so the app isn't down: the destination's page says what to do instead.
+    if outcome.error.as_deref() == Some(UNREADABLE_SECRET) {
+        return Ok(());
+    }
 
     let problem = match (outcome.status_code, &outcome.error) {
         (Some(code), _) => format!("it answered {code}"),
@@ -401,10 +405,16 @@ fn signing(destination: &Destination) -> Result<Option<Vec<String>>, &'static st
 pub const UNREADABLE_SECRET: &str =
     "The destination's signing secret can't be read with this server's key. Rotate it on the destination's page.";
 
-/// Stops a delivery to a destination that no longer takes its webhook, without sending it.
+/// Stops a delivery to a destination that no longer takes its webhook, without sending it. One
+/// never tried has nothing to keep, so it goes, as on a disconnect, rather than counting as failed.
 async fn refuse(delivery: &mut Delivery) -> laravel::Result<()> {
     db::transaction(async |_| {
-        if still_held(delivery).await?.is_some_and(|status| is_unfinished(&status)) {
+        if !still_held(delivery).await?.is_some_and(|status| is_unfinished(&status)) {
+            return Ok(());
+        }
+        if delivery.attempts_count == 0 {
+            Delivery::query().filter(Delivery::id.eq(delivery.id)).delete().await?;
+        } else {
             update!(delivery {
                 status: DeliveryStatus::Failed,
                 locked_until: None::<Timestamp>,

@@ -348,7 +348,8 @@ fn tools() -> Vec<Tool> {
             "create_source",
             "Add a source",
             "Adds a source and returns its receiving URL: give that to the sender instead of your \
-             app's address. With forward_url, its webhooks go to your app from the start. Some \
+             app's address. With forward_url, its webhooks go to your app from the start, signed by \
+             Unmissed, once the source checks signatures. Some \
              senders, like Stripe, show their signing secret only after you give them the URL: add \
              it then with update_source. Only admins can add sources.",
         ),

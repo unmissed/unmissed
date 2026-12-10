@@ -404,6 +404,11 @@ pub async fn rotate_secret(actor: &Actor, destination: &Destination) -> laravel:
 
     db::transaction(async |_| {
         let mut destination = locked(destination).await?;
+        // Another rotation now would drop the old secret before the app had its day to move off it.
+        // One that can't be read is no use to keep, so it can always be replaced.
+        if destination.both_sign_until().is_some() && destination.secret().is_some() {
+            invalid!(secret => "This secret was rotated in the last 24 hours. Rotate it again once the old one stops signing.");
+        }
         let previous = destination.signing_secret.clone();
         update!(destination {
             previous_signing_secret: previous,
