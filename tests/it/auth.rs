@@ -38,7 +38,7 @@ async fn setup_creates_the_admin_and_logs_them_in(app: Application) -> laravel::
         ])
         .await;
 
-    response.assert_redirect_contains("/sources").assert_authenticated();
+    response.assert_redirect_to("/").assert_authenticated();
     app.assert_database_has("users", json!({ "email": "admin@example.com", "role": "admin" }))
         .await;
 
@@ -81,9 +81,7 @@ async fn the_admin_can_log_in_and_out(app: Application) -> laravel::Result<()> {
         .post("/login")
         .form([("email", user.email.as_str()), ("password", "correct-horse")])
         .await;
-    response
-        .assert_redirect_contains("/sources")
-        .assert_authenticated_as(&user);
+    response.assert_redirect_to("/").assert_authenticated_as(&user);
 
     app.delete("/logout")
         .with_cookies_from(&response)

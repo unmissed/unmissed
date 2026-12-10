@@ -129,10 +129,7 @@ async fn a_throttled_join_leaves_the_invite_usable(app: Application) -> laravel:
     assert!(Invite::find_by_token(&token).await?.is_some());
 
     app.travel(2.minutes());
-    join(&app, &token)
-        .await
-        .assert_redirect_to("/sources")
-        .assert_authenticated();
+    join(&app, &token).await.assert_redirect_to("/").assert_authenticated();
     app.assert_database_has("users", json!({ "email": "sam@example.com" }))
         .await;
 

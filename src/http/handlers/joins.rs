@@ -10,7 +10,7 @@ use serde_json::json;
 use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
 use crate::actions::links;
-use crate::http::handlers::sources;
+use crate::http::handlers::overview;
 use crate::models::{AuditAction, Invite, User};
 
 /// The invite's token rides in the query string, not the path, so it stays out of the access log
@@ -103,5 +103,5 @@ pub async fn store(
     auth.login(&user).remember(true).await?;
     inertia::flash("toast", "Welcome to the team.")?;
 
-    Ok(redirect!(sources::index))
+    Ok(redirect!(overview::index))
 }

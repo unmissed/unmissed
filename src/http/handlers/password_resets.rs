@@ -10,7 +10,7 @@ use serde_json::json;
 use crate::actions::actor::Actor;
 use crate::actions::audit::{self, Entry};
 use crate::actions::{self, links, passwords};
-use crate::http::handlers::{password, sources};
+use crate::http::handlers::{overview, password};
 use crate::models::{AuditAction, User};
 
 #[laravel::input]
@@ -133,5 +133,5 @@ pub async fn update(
         "Password changed. You're signed in here and signed out everywhere else.",
     )?;
 
-    Ok(redirect!(sources::index))
+    Ok(redirect!(overview::index))
 }

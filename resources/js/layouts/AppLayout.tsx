@@ -6,6 +6,7 @@ import { BellIcon } from '@phosphor-icons/react/dist/ssr/Bell';
 import { ListIcon } from '@phosphor-icons/react/dist/ssr/List';
 import { PaperPlaneTiltIcon } from '@phosphor-icons/react/dist/ssr/PaperPlaneTilt';
 import { SidebarSimpleIcon } from '@phosphor-icons/react/dist/ssr/SidebarSimple';
+import { SquaresFourIcon } from '@phosphor-icons/react/dist/ssr/SquaresFour';
 import { TrayIcon } from '@phosphor-icons/react/dist/ssr/Tray';
 import { XIcon } from '@phosphor-icons/react/dist/ssr/X';
 import { cn } from 'cn';
@@ -26,9 +27,10 @@ interface NavItem {
     shown?: (role: Role) => boolean;
 }
 
-// Where webhooks come in, where they go, and who hears when that breaks. Team, CLI and the
-// audit log are set up once and live in the account menu.
+// How it's all going, where webhooks come in, where they go, and who hears when that breaks.
+// Team, CLI and the audit log are set up once and live in the account menu.
 const items: NavItem[] = [
+    { href: '/', label: 'Overview', icon: SquaresFourIcon },
     { href: '/sources', label: 'Sources', icon: TrayIcon, also: ['/webhooks'] },
     { href: '/destinations', label: 'Destinations', icon: PaperPlaneTiltIcon },
     { href: '/alerts', label: 'Alerts', icon: BellIcon, shown: (role) => role === 'admin' },
@@ -54,7 +56,7 @@ function RailTip({ children }: { children: ReactNode }) {
 function Navigation({ path, role, rail = false }: { path: string; role: Role; rail?: boolean }) {
     const folded = useSidebarCollapsed() && rail;
     const current = (item: NavItem) =>
-        [item.href, ...(item.also ?? [])].some((root) => path === root || path.startsWith(`${root}/`))
+        [item.href, ...(item.also ?? [])].some((root) => path === root || (root !== '/' && path.startsWith(`${root}/`)))
             ? 'page'
             : undefined;
 
@@ -131,7 +133,7 @@ function Logo({ alt, className }: { alt: string; className?: string }) {
 function Home({ className, rail = false }: { className?: string; rail?: boolean }) {
     return (
         <Link
-            href="/sources"
+            href="/"
             className="flex shrink-0 items-center rounded-md pointer-coarse:min-h-11"
             aria-label="Unmissed home"
         >

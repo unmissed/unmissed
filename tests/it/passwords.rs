@@ -273,7 +273,7 @@ async fn a_forgotten_password_is_reset_from_the_emailed_link(app: Application) -
 
     reset(&app, &path, "new-password-1")
         .await
-        .assert_redirect_contains("/sources")
+        .assert_redirect_to("/")
         .assert_authenticated_as(&user);
 
     assert_logs_in(&app, &user, "new-password-1").await;
@@ -340,7 +340,7 @@ async fn a_reset_link_opened_while_signed_in_waits_until_you_sign_out(app: Appli
         .equals("email", user.email.as_str());
     reset(&app, &path, "new-password-1")
         .await
-        .assert_redirect_contains("/sources")
+        .assert_redirect_to("/")
         .assert_authenticated_as(&user);
     assert_logs_in(&app, &user, "new-password-1").await;
     assert_cant_log_in(&app, &user, "old-password").await;
@@ -371,7 +371,7 @@ async fn an_admin_makes_a_reset_link_for_a_teammate(app: Application) -> laravel
 
     reset(&app, &path, "new-password-1")
         .await
-        .assert_redirect_contains("/sources")
+        .assert_redirect_to("/")
         .assert_authenticated_as(&member);
     assert_logs_in(&app, &member, "new-password-1").await;
 

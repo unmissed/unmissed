@@ -17,13 +17,13 @@ pub struct DeliveryPage {
 
 /// A destination with what's happening to it right now, whichever sources are sending.
 #[derive(Serialize)]
-struct DestinationHealth {
+pub(crate) struct DestinationHealth {
     #[serde(flatten)]
-    destination: Destination,
+    pub(crate) destination: Destination,
     rate: Option<String>,
     /// When it stopped accepting webhooks, while it's down.
-    down_since: Option<Timestamp>,
-    waiting: i64,
+    pub(crate) down_since: Option<Timestamp>,
+    pub(crate) waiting: i64,
     sources: Vec<SourceLink>,
 }
 
@@ -117,7 +117,7 @@ pub async fn destroy(me: Actor, destination: Destination) -> laravel::Result<Red
 }
 
 /// Each destination's sources and how many webhooks are waiting for it, from each of them.
-async fn health(destinations: Vec<Destination>) -> laravel::Result<Vec<DestinationHealth>> {
+pub(crate) async fn health(destinations: Vec<Destination>) -> laravel::Result<Vec<DestinationHealth>> {
     let ids: Vec<DestinationId> = destinations.iter().map(|destination| destination.id).collect();
     let connections = Connection::query()
         .filter(Connection::destination_id.is_in(&ids))
