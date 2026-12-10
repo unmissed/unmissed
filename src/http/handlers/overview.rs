@@ -3,10 +3,10 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::actions::actor::Actor;
-use crate::actions::search::{self, Filters};
-use crate::actions::{alerts, destinations as destination_actions};
+use crate::actions::alerts;
+use crate::actions::search::{self, Filters, WebhookRow};
 use crate::http::handlers::{destinations, sources};
-use crate::models::DestinationId;
+use crate::models::{Destination, DestinationId};
 
 const RECENT_WEBHOOKS: i64 = 8;
 
@@ -24,12 +24,32 @@ struct DownDestination {
 #[laravel::auth::page(home)]
 pub async fn index(me: Actor) -> laravel::Result<Page> {
     let sources = sources::summaries(&me).await?;
-    let listed = destination_actions::list(&me)
+
+    // Lazy, so the guide's poll, which asks only for the sources, skips them.
+    Ok(inertia::render(
+        "Overview",
+        props! {
+            sources,
+            down => inertia::lazy(async || down().await),
+            recent => inertia::lazy(async move || recent(&me).await),
+        },
+    ))
+}
+
+async fn recent(me: &Actor) -> laravel::Result<Vec<WebhookRow>> {
+    Ok(search::list(me, &Filters::default(), None, RECENT_WEBHOOKS)
         .await?
-        .into_iter()
-        .map(|details| details.destination)
-        .collect();
-    let down: Vec<DownDestination> = destinations::health(listed)
+        .webhooks)
+}
+
+async fn down() -> laravel::Result<Vec<DownDestination>> {
+    let down = Destination::query()
+        .filter(Destination::alerted_at.is_not_null())
+        .order_by(Destination::alerted_at)
+        .get()
+        .await?;
+
+    Ok(destinations::health(down)
         .await?
         .into_iter()
         .filter_map(|health| {
@@ -40,10 +60,5 @@ pub async fn index(me: Actor) -> laravel::Result<Page> {
                 held: health.waiting,
             })
         })
-        .collect();
-    let recent = search::list(&me, &Filters::default(), None, RECENT_WEBHOOKS)
-        .await?
-        .webhooks;
-
-    Ok(inertia::render("Overview", props! { sources, down, recent }))
+        .collect())
 }

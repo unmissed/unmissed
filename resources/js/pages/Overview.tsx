@@ -42,12 +42,25 @@ function Caret() {
     );
 }
 
+/** The source's page has its receiving URL and a test command to copy. */
+function SendTest({ source }: { source: SourceSummary }) {
+    return (
+        <>
+            <Link href={`/sources/${source.id}`} className={linkClass}>
+                Send a test
+            </Link>
+            , or wait for {source.name} to send one.
+        </>
+    );
+}
+
 /** Until a source sends somewhere: add a source, choose where its webhooks go, send a first one. */
 function GettingStarted({ sources, role }: { sources: SourceSummary[]; role: Role }) {
+    // Each step's tick only needs the sources, so the guide asks for nothing else.
+    usePoll(5000, { only: ['sources'] });
     const admin = role === 'admin';
     const source = sources[0];
     const received = sources.find((candidate) => candidate.webhooks_count > 0);
-    const waiting = sources.reduce((total, candidate) => total + candidate.webhooks_count, 0);
     const steps = [sources.length > 0, false, received !== undefined];
     const next = steps.indexOf(false);
 
@@ -85,9 +98,9 @@ function GettingStarted({ sources, role }: { sources: SourceSummary[]; role: Rol
                         <p>
                             Add your app as a destination. If it goes down, webhooks are held and sent once it's back.
                         </p>
-                        {source && waiting > 0 && (
+                        {received && (
                             <p className="mt-1.5">
-                                {count(waiting, 'webhook')} {waiting === 1 ? 'is' : 'are'} already waiting to be sent.
+                                Webhooks that already arrived are kept. You can send them once there's a destination.
                             </p>
                         )}
                         {admin && source && next === 1 && (
@@ -106,14 +119,9 @@ function GettingStarted({ sources, role }: { sources: SourceSummary[]; role: Rol
                         {!received && (
                             <p>
                                 {source && role !== 'viewer' ? (
-                                    <>
-                                        Send a test, or wait for {source.name} to send one.{' '}
-                                        <Link href={`/sources/${source.id}`} className={linkClass}>
-                                            Send a test
-                                        </Link>
-                                    </>
+                                    <SendTest source={source} />
                                 ) : (
-                                    'It shows up here as soon as it arrives.'
+                                    'This ticks itself once one arrives.'
                                 )}
                             </p>
                         )}
@@ -228,7 +236,7 @@ function WebhookStatus({ webhook }: { webhook: RecentWebhook }) {
 
 function Latest({ recent, sources, role }: { recent: RecentWebhook[]; sources: SourceSummary[]; role: Role }) {
     const names = new Map(sources.map((source) => [source.id, source.name]));
-    const first = sources[0];
+    const sending = sources.find((source) => source.destinations.length > 0);
 
     return (
         <Panel title="Latest webhooks">
@@ -236,15 +244,10 @@ function Latest({ recent, sources, role }: { recent: RecentWebhook[]; sources: S
                 <Card className="mt-3 px-5 py-10 text-center">
                     <h3 className="font-semibold text-fg">No webhooks yet</h3>
                     <p className="mx-auto mt-1.5 max-w-sm text-sm text-pretty text-fg-muted">
-                        {role === 'viewer' ? (
-                            'They show up here as soon as one arrives.'
+                        {role !== 'viewer' && sending ? (
+                            <SendTest source={sending} />
                         ) : (
-                            <>
-                                Send a test, or wait for {first.name} to send one.{' '}
-                                <Link href={`/sources/${first.id}`} className={linkClass}>
-                                    Send a test
-                                </Link>
-                            </>
+                            'They show up here as soon as one arrives.'
                         )}
                     </p>
                 </Card>
@@ -349,14 +352,19 @@ function Sources({ sources }: { sources: SourceSummary[] }) {
 }
 
 export default function Overview({ sources, down, recent }: Props) {
-    // Keeps the latest webhooks and each step's tick current without a reload.
-    usePoll(5000);
     const role = usePage().props.auth.user?.role ?? 'viewer';
     const sending = sources.some((source) => source.destinations.length > 0);
 
-    if (!sending) return <GettingStarted sources={sources} role={role} />;
+    // A down destination keeps the overview up even if its sources were disconnected, so held webhooks stay in view.
+    if (!sending && down.length === 0) return <GettingStarted sources={sources} role={role} />;
 
+    return <SetUp sources={sources} down={down} recent={recent} role={role} />;
+}
+
+function SetUp({ sources, down, recent, role }: Props & { role: Role }) {
+    usePoll(15000);
     const troubled = down.length + troubledSources(sources).length;
+    const idle = sources.filter((source) => source.destinations.length === 0).length;
 
     return (
         <>
@@ -365,6 +373,8 @@ export default function Overview({ sources, down, recent }: Props) {
                 description={
                     troubled > 0 ? (
                         `${troubled} ${troubled === 1 ? 'thing needs' : 'things need'} attention.`
+                    ) : idle > 0 ? (
+                        `${count(idle, 'source')} not sending anywhere yet.`
                     ) : recent.length === 0 ? (
                         'Ready for your first webhook.'
                     ) : (
