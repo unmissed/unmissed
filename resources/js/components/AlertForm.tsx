@@ -133,10 +133,10 @@ export default function AlertForm({
             onSubmit={save}
             noValidate
             aria-labelledby={`${id}-title`}
-            className={cn('space-y-4 bg-wash px-4 pb-5 sm:px-5', alert ? 'pt-1' : 'pt-5')}
+            className="space-y-4 bg-wash px-4 pt-1 pb-5 sm:px-5"
         >
-            {/* An edit opens right under the alert's own row, so its heading is only for screen readers. */}
-            <h3 id={`${id}-title`} className={cn('text-sm font-semibold text-fg', alert && 'sr-only')}>
+            {/* The form opens right under its own row, which already says what it is, so this is for screen readers. */}
+            <h3 id={`${id}-title`} className="sr-only">
                 {alert ? `Edit ${alert.name}` : 'New alert'}
             </h3>
 

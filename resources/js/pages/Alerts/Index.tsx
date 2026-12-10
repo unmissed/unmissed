@@ -1,15 +1,13 @@
 import { Link, router } from '@inertiajs/react';
 import { Accordion } from '@base-ui/react/accordion';
-import { Collapsible } from '@base-ui/react/collapsible';
 import { Switch } from '@base-ui/react/switch';
-import { BellSimpleIcon } from '@phosphor-icons/react/dist/ssr/BellSimple';
 import { CaretDownIcon } from '@phosphor-icons/react/dist/ssr/CaretDown';
 import { CaretRightIcon } from '@phosphor-icons/react/dist/ssr/CaretRight';
 import { PlusIcon } from '@phosphor-icons/react/dist/ssr/Plus';
 import { cn } from 'cn';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import AlertForm, { kinds } from '@/components/AlertForm';
-import { buttonClass, Card, Dot, PageHeader, Section } from '@/components/ui';
+import { Card, Dot, PageHeader, Section } from '@/components/ui';
 import { focusHeadingLater } from '@/lib/focus';
 import { dateTime, listOf, timeAgo } from '@/lib/format';
 import type { Alert, Outage } from '@/types';
@@ -25,14 +23,12 @@ type Open = string | null;
 
 export default function Index({ alerts, outages, email_ready }: Props) {
     const [open, setOpen] = useState<Open>(null);
-    const addButton = useRef<HTMLButtonElement>(null);
 
     function close() {
         const was = open;
         setOpen(null);
         setTimeout(() => {
-            const back =
-                was && was !== 'new' ? document.querySelector<HTMLElement>(`[data-alert="${was}"]`) : addButton.current;
+            const back = was && document.querySelector<HTMLElement>(`[data-alert="${was}"]`);
             if (back) back.focus();
             else focusHeadingLater();
         });
@@ -51,74 +47,49 @@ export default function Index({ alerts, outages, email_ready }: Props) {
                 </Section>
 
                 <Section title="Where alerts go" description="One alert when an app goes down, one when it recovers.">
-                    {alerts.length === 0 && open !== 'new' ? (
-                        <Card className="flex flex-col items-start gap-4 px-6 py-6">
-                            <span className="grid size-10 place-items-center rounded-control bg-wash text-fg-muted ring-1 ring-line">
-                                <BellSimpleIcon aria-hidden className="size-5" />
-                            </span>
-                            <div>
-                                <p className="text-sm font-semibold text-fg">No alerts yet</p>
-                                <p className="mt-1 text-sm text-pretty text-fg-muted">
-                                    Add one to hear by email, Slack, Discord or webhook when an app stops accepting
-                                    webhooks.
-                                </p>
-                            </div>
-                            <button
-                                ref={addButton}
-                                type="button"
-                                onClick={() => setOpen('new')}
-                                className={buttonClass()}
-                            >
-                                <PlusIcon weight="bold" aria-hidden className="size-4" />
-                                Add alert
-                            </button>
-                        </Card>
-                    ) : (
-                        <>
-                            {/* One panel at a time, so opening another never drops what was typed. */}
-                            {alerts.length > 0 && (
-                                <div className="mb-3 flex justify-end">
-                                    <button
-                                        ref={addButton}
-                                        type="button"
-                                        onClick={() => setOpen('new')}
-                                        disabled={open !== null}
-                                        className={buttonClass('primary', 'sm')}
-                                    >
-                                        <PlusIcon weight="bold" aria-hidden className="size-3.5" />
-                                        Add alert
-                                    </button>
-                                </div>
-                            )}
-                            <Card className="overflow-hidden">
-                                <Collapsible.Root open={open === 'new'}>
-                                    <Collapsible.Panel className={cn(panelClass, 'h-(--collapsible-panel-height)')}>
-                                        <div className={cn(alerts.length > 0 && 'border-b border-line')}>
-                                            <AlertForm emailReady={email_ready} onClose={close} />
-                                        </div>
-                                    </Collapsible.Panel>
-                                </Collapsible.Root>
-                                <Accordion.Root
-                                    value={open && open !== 'new' ? [open] : []}
-                                    onValueChange={(value) => (value.length > 0 ? setOpen(String(value[0])) : close())}
-                                    className="divide-y divide-line"
-                                >
-                                    {alerts.map((alert) => (
-                                        <Accordion.Item
-                                            key={alert.id}
-                                            value={alert.id}
-                                            disabled={open !== null && open !== alert.id}
-                                        >
-                                            <Row alert={alert} />
-                                            <Accordion.Panel className={cn(panelClass, 'h-(--accordion-panel-height)')}>
-                                                <AlertForm alert={alert} emailReady={email_ready} onClose={close} />
-                                            </Accordion.Panel>
-                                        </Accordion.Item>
-                                    ))}
-                                </Accordion.Root>
-                            </Card>
-                        </>
-                    )}
+                    <Card className="overflow-hidden">
+                        {alerts.length === 0 && (
+                            <p className="border-b border-line px-4 py-4 text-sm text-pretty text-fg-muted sm:px-5">
+                                No alerts yet. Add one to hear by email, Slack, Discord or webhook when an app stops
+                                accepting webhooks.
+                            </p>
+                        )}
+                        <Accordion.Root
+                            value={open ? [open] : []}
+                            onValueChange={(value) => (value.length > 0 ? setOpen(String(value[0])) : close())}
+                            className="divide-y divide-line"
+                        >
+                            {alerts.map((alert) => (
+                                <Accordion.Item key={alert.id} value={alert.id}>
+                                    <Row alert={alert} />
+                                    <Accordion.Panel className={panelClass}>
+                                        <AlertForm alert={alert} emailReady={email_ready} onClose={close} />
+                                    </Accordion.Panel>
+                                </Accordion.Item>
+                            ))}
+                            <Accordion.Item value="new">
+                                <Accordion.Header>
+                                    <Accordion.Trigger data-alert="new" className={triggerClass}>
+                                        <span className="grid size-9 shrink-0 place-items-center rounded-control border border-dashed border-fg/30 text-fg-muted">
+                                            <PlusIcon weight="bold" aria-hidden className="size-4" />
+                                        </span>
+                                        <span className="min-w-0 flex-1">
+                                            <span className="block truncate text-sm font-semibold text-fg">
+                                                Add alert
+                                            </span>
+                                            <span className="block truncate text-[13px] text-fg-muted">
+                                                Email, Slack, Discord or webhook
+                                            </span>
+                                        </span>
+                                        <Chevron />
+                                    </Accordion.Trigger>
+                                </Accordion.Header>
+                                <Accordion.Panel className={panelClass}>
+                                    <AlertForm emailReady={email_ready} onClose={close} />
+                                </Accordion.Panel>
+                            </Accordion.Item>
+                        </Accordion.Root>
+                    </Card>
                 </Section>
             </div>
         </>
@@ -129,12 +100,24 @@ Index.layout = { title: 'Alerts' };
 
 // Opens and closes by height and fade, quickly, and not at all for someone who asked for less motion.
 const panelClass =
-    'overflow-hidden transition-[height,opacity] duration-200 ease-out data-ending-style:h-0 data-ending-style:opacity-0 data-ending-style:duration-150 data-starting-style:h-0 data-starting-style:opacity-0 motion-reduce:transition-none';
+    'h-(--accordion-panel-height) overflow-hidden transition-[height,opacity] duration-200 ease-out data-ending-style:h-0 data-ending-style:opacity-0 data-ending-style:duration-150 data-starting-style:h-0 data-starting-style:opacity-0 motion-reduce:transition-none';
+
+const triggerClass =
+    'group flex w-full items-center gap-3 px-4 py-3.5 text-left -outline-offset-2 transition-colors duration-150 hover:bg-wash data-panel-open:bg-wash sm:px-5';
+
+function Chevron() {
+    return (
+        <CaretDownIcon
+            weight="bold"
+            aria-hidden
+            className="size-4 shrink-0 text-fg-subtle transition-transform duration-200 ease-out group-data-panel-open:rotate-180 motion-reduce:transition-none"
+        />
+    );
+}
 
 /**
  * The row is the accordion's header: the whole row opens the edit panel, except the switch, which sits over it so a
- * click there only turns the alert on or off. Another row's header waits while one panel is open, so nothing typed is
- * dropped.
+ * click there only turns the alert on or off.
  */
 function Row({ alert }: { alert: Alert }) {
     const [switching, setSwitching] = useState(false);
@@ -152,10 +135,7 @@ function Row({ alert }: { alert: Alert }) {
 
     return (
         <Accordion.Header className="relative">
-            <Accordion.Trigger
-                data-alert={alert.id}
-                className="group flex w-full items-center gap-3 px-4 py-3.5 text-left -outline-offset-2 transition-colors duration-150 hover:bg-wash data-disabled:cursor-default data-disabled:hover:bg-transparent data-panel-open:bg-wash sm:px-5"
-            >
+            <Accordion.Trigger data-alert={alert.id} className={triggerClass}>
                 <span
                     className={cn(
                         'grid size-9 shrink-0 place-items-center rounded-control bg-wash text-fg ring-1 ring-line transition-opacity duration-150',
@@ -175,11 +155,7 @@ function Row({ alert }: { alert: Alert }) {
                 </span>
                 {/* Room for the switch, which sits over the row rather than inside its button. */}
                 <span aria-hidden className="w-13 shrink-0" />
-                <CaretDownIcon
-                    weight="bold"
-                    aria-hidden
-                    className="size-4 shrink-0 text-fg-subtle transition-transform duration-200 ease-out group-data-panel-open:rotate-180 motion-reduce:transition-none"
-                />
+                <Chevron />
             </Accordion.Trigger>
             <Switch.Root
                 checked={alert.enabled}

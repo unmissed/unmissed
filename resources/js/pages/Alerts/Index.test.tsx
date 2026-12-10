@@ -58,13 +58,38 @@ describe('the alerts list', () => {
 
         expect(row(alerts[0]).getAttribute('aria-expanded')).toBe('true');
         expect(container.querySelector('input[placeholder="you@example.com"]')).not.toBeNull();
-        expect(row(alerts[1]).disabled).toBe(true);
-        expect(button('Add alert').disabled).toBe(true);
+
+        await act(async () => row(alerts[1]).click());
+
+        expect(row(alerts[0]).getAttribute('aria-expanded')).toBe('false');
+        expect(row(alerts[1]).getAttribute('aria-expanded')).toBe('true');
 
         await act(async () => button('Cancel').click());
 
-        expect(row(alerts[0]).getAttribute('aria-expanded')).toBe('false');
-        expect(row(alerts[1]).disabled).toBe(false);
+        expect(row(alerts[1]).getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('adds an alert from the last row of the list', async () => {
+        const add = container.querySelector<HTMLButtonElement>('[data-alert="new"]')!;
+        const rows = [...container.querySelectorAll('[data-alert]')];
+
+        expect(rows.at(-1)).toBe(add);
+        expect(add.textContent).toContain('Add alert');
+
+        await act(async () => add.click());
+
+        expect(add.getAttribute('aria-expanded')).toBe('true');
+        expect(container.textContent).not.toContain('Remove');
+        expect(button('Add alert').type).toBe('submit');
+    });
+
+    it('says there are no alerts yet and still offers the add row', async () => {
+        await act(async () => root.render(<Index alerts={[]} outages={[]} email_ready />));
+
+        expect(container.textContent).toContain('No alerts yet.');
+        expect([...container.querySelectorAll('[data-alert]')].map((b) => b.getAttribute('data-alert'))).toEqual([
+            'new',
+        ]);
     });
 
     it('turns an alert off from its switch without opening it', async () => {
