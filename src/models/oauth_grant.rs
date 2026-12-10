@@ -75,6 +75,8 @@ pub struct OauthCode {
     pub code_hash: String,
     pub code_challenge: String,
     pub redirect_uri: String,
+    /// The app named `redirect_uri` when it asked for the code, so it must send it again.
+    pub redirect_uri_sent: bool,
     pub expires_at: Timestamp,
     pub used_at: Option<Timestamp>,
 }

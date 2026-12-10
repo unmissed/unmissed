@@ -110,7 +110,8 @@ pub fn filters_on_secret(connection: &Connection, source: &Source) -> bool {
     };
 
     connection.filter_on == Some(FilterOn::Header)
-        && (is_sensitive(field)
+        && (connection.filter_is_secret
+            || is_sensitive(field)
             || field.to_ascii_lowercase().contains("key")
             || source
                 .signature_header

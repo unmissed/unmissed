@@ -1,4 +1,5 @@
 use laravel::auth::Passwords;
+use laravel::db;
 use laravel::inertia;
 use laravel::mail;
 use laravel::prelude::*;
@@ -17,13 +18,36 @@ pub async fn store(me: Actor, passwords: Passwords<User>, user: User) -> laravel
         return Ok(redirect!(team::index));
     }
 
-    let mut made = None;
-    passwords
-        .send_reset_link_with(&user.email, async |_, token| {
-            made = Some(token);
-            Ok(())
-        })
-        .await?;
+    // Under the team lock, so an admin demoted or removed on the way can't hand out a link, and
+    // one made for a teammate removed meanwhile isn't left behind.
+    let made = db::transaction(async |_| {
+        User::lock_team().await?;
+
+        if !User::still_admin(me.id).await? {
+            laravel::abort!(403, "{}", TeamPolicy::ADMINS_ONLY);
+        }
+        if User::find(user.id).await?.is_none() {
+            laravel::abort!(404);
+        }
+
+        let mut made = None;
+        passwords
+            .send_reset_link_with(&user.email, async |_, token| {
+                made = Some(token);
+                Ok(())
+            })
+            .await?;
+        if made.is_some() {
+            audit::record(
+                Some(&me),
+                Entry::new(AuditAction::ResetLinkMade).on(user.id, &user.email),
+            )
+            .await?;
+        }
+
+        Ok(made)
+    })
+    .await?;
     let Some(token) = made else {
         inertia::flash(
             "toast",
@@ -32,11 +56,6 @@ pub async fn store(me: Actor, passwords: Passwords<User>, user: User) -> laravel
         return Ok(redirect!(team::index));
     };
     let link = password_resets::link(&token, &user.email)?;
-    audit::record(
-        Some(&me),
-        Entry::new(AuditAction::ResetLinkMade).on(user.id, &user.email),
-    )
-    .await?;
 
     // As with invites, the log mailer would write a live link to the logs, so without a provider
     // the link is only shown to copy.

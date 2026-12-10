@@ -13,6 +13,10 @@ pub struct Connection {
     pub filter_on: Option<FilterOn>,
     pub filter_field: Option<String>,
     pub filter_values: Option<String>,
+    /// The values were a credential when the source's settings last changed, so they stay hidden
+    /// even if nothing about the filter shows that now.
+    #[default]
+    pub filter_is_secret: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

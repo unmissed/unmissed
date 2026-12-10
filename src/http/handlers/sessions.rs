@@ -39,10 +39,10 @@ pub async fn store(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Res
     let limit = Limit::per_minute(5);
     let key = format!("login:{}|{}", login.email, login.request().ip());
 
-    rate_limit::check(&key, limit).await??;
+    // Counted before checking, so a burst of parallel guesses can't all slip past the limit...
+    rate_limit::attempt(&key, limit).await??;
 
     let Some(user) = passwords::verify(&login.email, &login.password).await? else {
-        rate_limit::hit(&key, limit).await?;
         invalid!(email => "Wrong email or password.");
     };
 

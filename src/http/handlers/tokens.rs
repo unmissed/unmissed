@@ -58,7 +58,7 @@ async fn page(me: &User) -> laravel::Result<Page> {
         .get()
         .await?;
     let source = Source::query().order_by(Source::id).first().await?;
-    let server = laravel::url::to("/").trim_end_matches('/').to_owned();
+    let server = laravel::config().app.url.trim_end_matches('/').to_owned();
 
     Ok(inertia::render("Tokens/Index", props! { tokens, source, server }))
 }

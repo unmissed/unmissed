@@ -11,10 +11,10 @@ pub mod replays;
 
 use crate::actions::actor::Actor;
 use crate::actions::connections::filter_values_for;
-use crate::actions::resends;
 pub use crate::actions::search::EventStatus;
 use crate::actions::search::{self, Filters, Moment};
 use crate::actions::sources::{self, SourceInput};
+use crate::actions::{links, resends};
 use crate::http::handlers::ingest;
 use crate::models::{
     Connection, Destination, DestinationId, FilterOn, Role, Secret, Source, SourceId, TeamPolicy, WebhookId,
@@ -385,7 +385,7 @@ pub async fn show(me: Actor, source: Source, Query(filters): Query<EventFilters>
 pub async fn edit(me: Actor, source: Source) -> laravel::Result<Page> {
     me.authorize(TeamPolicy::manage, ()).await?;
 
-    let receiving_url = route!(ingest::store, &source)?;
+    let receiving_url = links::on_app_url(&route!(ingest::store, &source)?);
 
     let (has_signing_secret, unreadable_secret) = match source.secret() {
         Secret::None => (false, false),

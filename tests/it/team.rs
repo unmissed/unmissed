@@ -1,4 +1,4 @@
-use app::models::{Invite, Role, User};
+use app::models::{Invite, Role, Source, User};
 use laravel::http::client;
 use laravel::mail::{self, Message};
 use laravel::model::create;
@@ -382,6 +382,28 @@ async fn invite_links_always_use_the_public_address(app: Application) -> laravel
         .to_owned();
 
     assert!(link.starts_with("https://hooks.example.com/join?token="), "{link}");
+
+    Ok(())
+}
+
+#[laravel::test(app = app_on_https)]
+async fn receiving_and_server_urls_always_use_the_public_address(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().create().await?;
+    let source = Source::factory().create().await?;
+
+    app.get(format!("http://10.0.0.5:8080/sources/{}/edit", source.id))
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals(
+            "receiving_url",
+            format!("https://hooks.example.com/in/{}", source.token),
+        );
+    app.get("http://10.0.0.5:8080/tokens")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("server", "https://hooks.example.com");
 
     Ok(())
 }

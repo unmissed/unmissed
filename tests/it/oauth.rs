@@ -446,6 +446,55 @@ async fn codes_work_once_with_the_right_verifier(app: Application) -> laravel::R
 }
 
 #[laravel::test]
+async fn a_code_asked_for_with_a_redirect_uri_needs_it_again(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let code = approve(&app, &user, &authorize_url(Resource::Api, &[]), "write").await;
+
+    let mut without = exchange(&code);
+    without.retain(|(name, _)| *name != "redirect_uri");
+    app.post("/oauth/token")
+        .form(without)
+        .await
+        .assert_status(400)
+        .assert_json_path("error", "invalid_grant");
+
+    tokens(&app, exchange(&code)).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_code_asked_for_without_a_redirect_uri_doesnt_need_one(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let _http = client::fake().with(
+        "app.example.com/oauth/client.json",
+        json!({
+            "client_id": APP_ID,
+            "client_name": "Example Agent",
+            "redirect_uris": ["https://app.example.com/done"],
+            "token_endpoint_auth_method": "none",
+        }),
+    );
+
+    let url = authorize_url(Resource::Mcp, &[("client_id", APP_ID), ("redirect_uri", "")]);
+    let response = app
+        .post(&url)
+        .acting_as(&user)
+        .form([("decision", "allow"), ("access", "write")])
+        .await;
+    let location = response.header("location").expect("a redirect back to the app");
+    assert!(location.starts_with("https://app.example.com/done"), "{location}");
+    let code = param(location, "code").expect("a code");
+
+    let mut form = exchange(&code);
+    form.retain(|(name, _)| *name != "redirect_uri");
+    form[2].1 = APP_ID.to_owned();
+    tokens(&app, form).await;
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn refresh_tokens_rotate_and_reusing_one_disconnects_the_app(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let first = connect(&app, &user, Resource::Api, "write").await;

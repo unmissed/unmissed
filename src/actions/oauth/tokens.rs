@@ -150,11 +150,12 @@ async fn from_code(params: &TokenParams) -> laravel::Result<Result<Tokens, Token
     if grant.client_id != client_id {
         return refused("invalid_grant", "This code is for a different app.");
     }
-    if params
-        .redirect_uri
-        .as_deref()
-        .is_some_and(|uri| uri != code.redirect_uri)
-    {
+    // Left out only when it was left out asking for the code too (OAuth 2.1, section 4.1.3)...
+    let redirect_matches = match params.redirect_uri.as_deref() {
+        Some(uri) => uri == code.redirect_uri,
+        None => !code.redirect_uri_sent,
+    };
+    if !redirect_matches {
         return refused("invalid_grant", "Send the redirect_uri the code was sent to.");
     }
     if !verifies(verifier, &code.code_challenge) {
