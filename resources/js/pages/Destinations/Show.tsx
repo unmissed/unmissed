@@ -1,7 +1,8 @@
 import { Link, router, usePage, usePoll } from '@inertiajs/react';
 import { ArrowRightIcon } from '@phosphor-icons/react/dist/ssr/ArrowRight';
 import { cn } from 'cn';
-import ConfirmDialog from '@/components/ConfirmDialog';
+import { useState } from 'react';
+import ConfirmDialog, { type ConfirmVisit } from '@/components/ConfirmDialog';
 import {
     BreakableUrl,
     buttonClass,
@@ -23,6 +24,191 @@ interface Props {
     deliveries: DestinationDelivery[];
     older: string | null;
     paged: boolean;
+    /** Only for admins, while the destination signs. */
+    signing_secret: string | null;
+    unreadable_secret: boolean;
+    /** Until when the secret before the last rotation still signs too. */
+    both_sign_until: string | null;
+}
+
+function SecretField({ secret }: { secret: string }) {
+    const [shown, setShown] = useState(false);
+    const { state, copy } = useCopy(secret);
+
+    return (
+        <div className="flex min-h-10 min-w-0 items-stretch overflow-hidden rounded-control ring-1 ring-line-strong pointer-coarse:min-h-11">
+            <code
+                className={cn(
+                    'flex min-w-0 flex-1 items-center bg-wash px-3 font-mono text-[13px] text-fg',
+                    shown && 'select-all',
+                )}
+            >
+                <span className="truncate">{shown ? secret : `whsec_${'•'.repeat(24)}`}</span>
+            </code>
+            <button
+                type="button"
+                onClick={() => setShown((now) => !now)}
+                aria-pressed={shown}
+                aria-label={shown ? 'Hide signing secret' : 'Show signing secret'}
+                className="border-l border-line-strong bg-surface px-3 text-xs font-semibold text-fg -outline-offset-2 hover:bg-surface-hover"
+            >
+                {shown ? 'Hide' : 'Show'}
+            </button>
+            <CopyButton
+                value={secret}
+                label="Copy signing secret"
+                state={state}
+                onCopy={copy}
+                className="border-l border-line-strong bg-surface -outline-offset-2 hover:bg-surface-hover"
+            />
+        </div>
+    );
+}
+
+function Signing({
+    destination,
+    secret,
+    unreadable,
+    bothSignUntil,
+    admin,
+}: {
+    destination: DestinationHealth;
+    secret: string | null;
+    unreadable: boolean;
+    bothSignUntil: string | null;
+    admin: boolean;
+}) {
+    const save = (changes: { signing?: boolean; allow_unchecked?: boolean }, visit?: ConfirmVisit) =>
+        router.put(
+            `/destinations/${destination.id}/signing`,
+            { signing: destination.signing, allow_unchecked: destination.allow_unchecked, ...changes },
+            { preserveScroll: true, ...visit },
+        );
+
+    if (!destination.signing) {
+        return (
+            <Card className="mt-6 p-4 sm:p-5">
+                <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+                    <div className="min-w-0 max-w-xl">
+                        <h2 className="text-base font-semibold text-fg">Signature</h2>
+                        <p className="mt-1 text-sm text-pretty text-fg-muted">
+                            Webhooks go here with each sender's own signature. Turn on signing and your app checks one
+                            Unmissed signature for every source, with one secret.
+                        </p>
+                    </div>
+                    {admin && (
+                        <ConfirmDialog
+                            size="sm"
+                            title="Turn on signing?"
+                            description="Unmissed signs every webhook it sends here and stops passing on the sender's signature headers, like Stripe-Signature. If your app checks those now, update it to check Unmissed's signature first."
+                            action="Turn on signing"
+                            onConfirm={(visit) => save({ signing: true }, visit)}
+                        >
+                            Turn on signing
+                        </ConfirmDialog>
+                    )}
+                </div>
+            </Card>
+        );
+    }
+
+    return (
+        <Card className="mt-6 p-4 sm:p-5">
+            <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+                <div className="min-w-0 max-w-xl">
+                    <h2 className="flex items-center gap-2 text-base font-semibold text-fg">
+                        Signature <Chip tone="good">Signed by Unmissed</Chip>
+                    </h2>
+                    <p className="mt-1 text-sm text-pretty text-fg-muted">
+                        Every webhook arrives with <code className="font-mono text-[13px]">webhook-id</code>,{' '}
+                        <code className="font-mono text-[13px]">webhook-timestamp</code> and{' '}
+                        <code className="font-mono text-[13px]">webhook-signature</code> headers, in place of the
+                        sender's own. Check them with any Standard Webhooks library and the secret below.
+                    </p>
+                </div>
+                {admin && (
+                    <ConfirmDialog
+                        size="sm"
+                        title="Turn off signing?"
+                        description="Webhooks go here with each sender's own signature again, and without Unmissed's. Your app stops getting a signature it can check with this secret."
+                        action="Turn off signing"
+                        onConfirm={(visit) => save({ signing: false }, visit)}
+                    >
+                        Turn off signing
+                    </ConfirmDialog>
+                )}
+            </div>
+
+            {admin && (
+                <div className="mt-4 max-w-xl">
+                    <h3 className={labelClass}>Signing secret</h3>
+                    {unreadable ? (
+                        <p role="alert" className="mt-1.5 text-sm text-danger">
+                            This server can't read the signing secret, so nothing is sent here. Rotate it to make a new
+                            one, then update your app.
+                        </p>
+                    ) : (
+                        secret && (
+                            <div className="mt-1.5">
+                                <SecretField secret={secret} />
+                            </div>
+                        )
+                    )}
+                    {bothSignUntil && (
+                        <p className="mt-2 text-[13px] text-fg-subtle">
+                            The old secret also signs until {dateTime(bothSignUntil)}. Update your app before then.
+                        </p>
+                    )}
+                    <div className="mt-3">
+                        <ConfirmDialog
+                            size="sm"
+                            title="Rotate the signing secret?"
+                            description="Unmissed makes a new secret. For 24 hours, webhooks carry signatures from both the old and the new one, so you have time to update your app."
+                            action="Rotate secret"
+                            onConfirm={(visit) =>
+                                router.post(`/destinations/${destination.id}/secret`, undefined, {
+                                    preserveScroll: true,
+                                    ...visit,
+                                })
+                            }
+                        >
+                            Rotate secret
+                        </ConfirmDialog>
+                    </div>
+                </div>
+            )}
+
+            <div className="mt-5 border-t border-line pt-4">
+                <h3 className={labelClass}>Webhooks whose signature wasn't checked</h3>
+                <p className="mt-1 max-w-xl text-sm text-pretty text-fg-muted">
+                    {destination.allow_unchecked
+                        ? "They come here too, signed by Unmissed, so your app can't tell them from checked ones. That includes webhooks from sources with no signature check, and failed ones an admin forwards anyway."
+                        : "They aren't sent here. That's webhooks from sources with no signature check or no signing secret yet, and failed ones an admin forwards anyway."}
+                </p>
+                {admin && (
+                    <div className="mt-3">
+                        <ConfirmDialog
+                            size="sm"
+                            title={
+                                destination.allow_unchecked
+                                    ? 'Stop sending unchecked webhooks?'
+                                    : 'Send unchecked webhooks here?'
+                            }
+                            description={
+                                destination.allow_unchecked
+                                    ? 'Only webhooks whose signature was checked go here from now on.'
+                                    : 'Unmissed signs them like any other, so a fake webhook sent to a source with no check would reach your app looking genuine.'
+                            }
+                            action={destination.allow_unchecked ? 'Send only checked' : 'Send unchecked too'}
+                            onConfirm={(visit) => save({ allow_unchecked: !destination.allow_unchecked }, visit)}
+                        >
+                            {destination.allow_unchecked ? 'Send only checked webhooks' : 'Send unchecked webhooks too'}
+                        </ConfirmDialog>
+                    </div>
+                )}
+            </div>
+        </Card>
+    );
 }
 
 function Status({ destination }: { destination: DestinationHealth }) {
@@ -80,7 +266,15 @@ function address(url: string) {
     return url.replace(/^https?:\/\//, '');
 }
 
-export default function Show({ destination, deliveries, older, paged }: Props) {
+export default function Show({
+    destination,
+    deliveries,
+    older,
+    paged,
+    signing_secret,
+    unreadable_secret,
+    both_sign_until,
+}: Props) {
     usePoll(3000, { only: ['destination', 'deliveries', 'older'] });
     const role = usePage().props.auth.user?.role;
     const admin = role === 'admin';
@@ -202,6 +396,14 @@ export default function Show({ destination, deliveries, older, paged }: Props) {
                         </ConfirmDialog>
                     </div>
                 ))}
+
+            <Signing
+                destination={destination}
+                secret={signing_secret}
+                unreadable={unreadable_secret}
+                bothSignUntil={both_sign_until}
+                admin={admin}
+            />
 
             <h2 className="mt-10 text-lg font-semibold text-fg">Deliveries</h2>
 

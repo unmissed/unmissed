@@ -300,6 +300,12 @@ pub(crate) async fn summaries(me: &Actor) -> laravel::Result<Vec<SourceSummary>>
                 .destinations
                 .iter()
                 .any(|(_, destination)| destination.alerted_at.is_some());
+            // One with no check at all stands out only once a destination turns its webhooks away.
+            let turned_away = !source.checks_signatures()
+                && details
+                    .destinations
+                    .iter()
+                    .any(|(_, destination)| destination.signing && !destination.allow_unchecked);
 
             SourceSummary {
                 receiving_url: details.receiving_url,
@@ -311,7 +317,7 @@ pub(crate) async fn summaries(me: &Actor) -> laravel::Result<Vec<SourceSummary>>
                 webhooks_count: stats.map_or(0, |stats| stats.webhooks_count),
                 last_received_at: stats.and_then(|stats| stats.last_received_at),
                 health: stats.and_then(|stats| stats.health(down)),
-                signatures_unchecked: source.signatures_unchecked(),
+                signatures_unchecked: source.signatures_unchecked() || turned_away,
                 source,
             }
         })
@@ -361,6 +367,7 @@ pub async fn show(me: Actor, source: Source, Query(filters): Query<EventFilters>
     let matching_filters = filters.on(&source);
     let filtered = matching_filters.any();
     let signatures_unchecked = source.signatures_unchecked();
+    let signatures_checked = source.checks_signatures();
     // A source with nowhere to send its webhooks asks for a destination right on its page.
     let others = if destinations.is_empty() && me.role() == Role::Admin {
         destination_choices(&source).await?
@@ -372,6 +379,7 @@ pub async fn show(me: Actor, source: Source, Query(filters): Query<EventFilters>
         "Sources/Show",
         props! {
             source, receiving_url, destinations, others, events, older, paged, filtered, filters, signatures_unchecked,
+            signatures_checked,
             // Lazy, so the Webhooks tab's poll, which asks only for the events, doesn't count it every time.
             backlog => inertia::lazy({
                 let (me, source) = (me.clone(), source.clone());

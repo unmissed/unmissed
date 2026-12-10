@@ -117,6 +117,12 @@ impl Source {
             }
     }
 
+    /// Whether every webhook from this source has its signature checked, so it can go to a
+    /// destination that takes only checked ones.
+    pub fn checks_signatures(&self) -> bool {
+        self.signature_scheme.is_some() && matches!(self.secret(), Secret::Readable(secret) if !secret.is_empty())
+    }
+
     /// The header a Supabase source's secret arrives in. Its value is never saved with the webhook.
     pub fn secret_header(&self) -> Option<&str> {
         self.signature_header

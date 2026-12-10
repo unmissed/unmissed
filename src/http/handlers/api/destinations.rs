@@ -17,6 +17,10 @@ pub struct DestinationView {
     /// Shared by every source sending here.
     pub rate_limit: Option<i32>,
     pub rate_limit_per: Option<RatePer>,
+    /// Whether Unmissed signs what it sends here, in place of the sender's signature.
+    pub signing: bool,
+    /// While signing, whether webhooks whose signature wasn't checked still come here.
+    pub allow_unchecked: bool,
     /// When it stopped accepting webhooks, while it's down.
     pub down_since: Option<Timestamp>,
     pub last_delivered_at: Option<Timestamp>,
@@ -45,6 +49,8 @@ impl From<Details> for DestinationView {
             url: agent_safe::url(&destination.url),
             rate_limit: destination.rate_limit,
             rate_limit_per: destination.rate_limit_per,
+            signing: destination.signing,
+            allow_unchecked: destination.allow_unchecked,
             down_since: destination.alerted_at,
             last_delivered_at: destination.last_delivered_at,
             sources: sources
@@ -73,6 +79,10 @@ pub struct DestinationChanges {
     pub rate_limit: Sometimes<Option<i32>>,
     #[validate(invalid = "Choose per second or per minute.")]
     pub rate_limit_per: Sometimes<Option<RatePer>>,
+    #[validate(invalid = "Choose true or false.")]
+    pub signing: Sometimes<bool>,
+    #[validate(invalid = "Choose true or false.")]
+    pub allow_unchecked: Sometimes<bool>,
 }
 
 impl ValidatesRequest for DestinationChanges {
@@ -135,6 +145,12 @@ pub async fn update(
     }
     if let Sometimes::Present(per) = changes.rate_limit_per {
         input.rate_limit_per = per;
+    }
+    if let Sometimes::Present(signing) = changes.signing {
+        input.signing = Some(signing);
+    }
+    if let Sometimes::Present(allow) = changes.allow_unchecked {
+        input.allow_unchecked = Some(allow);
     }
 
     let updated = destinations::update(&me, &destination, input, None).await?;

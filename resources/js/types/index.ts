@@ -3,7 +3,7 @@ export type Role = 'admin' | 'member' | 'viewer';
 export type DeliveryStatus = 'pending' | 'retrying' | 'delivered' | 'failed';
 
 /** Why Unmissed stopped a delivery before giving up on it. */
-export type StopReason = 'disconnected' | 'replaced';
+export type StopReason = 'disconnected' | 'replaced' | 'unchecked';
 
 export type SignatureScheme =
     | 'stripe'
@@ -41,6 +41,10 @@ export interface Destination {
     rate_limit: number | null;
     rate_limit_per: RatePer | null;
     last_delivered_at: string | null;
+    /** Whether Unmissed signs what it sends here, in place of the sender's signature. */
+    signing: boolean;
+    /** While signing, whether webhooks whose signature wasn't checked still come here. */
+    allow_unchecked: boolean;
 }
 
 /** A destination as one source sees it: its settings, this source's filter, and the other sources sending there. */

@@ -8,6 +8,9 @@ use crate::actions::actor::Actor;
 use crate::actions::destinations::{self, Deletion};
 use crate::models::{Connection, DeliveryId, DeliveryStatus, Destination, DestinationId, Source, SourceId, WebhookId};
 
+pub mod secret;
+pub mod signing;
+
 const DELIVERIES_PER_PAGE: i64 = 50;
 
 #[laravel::query]
@@ -68,6 +71,11 @@ pub async fn index(me: Actor) -> laravel::Result<Page> {
 }
 
 pub async fn show(me: Actor, destination: Destination, Query(page): Query<DeliveryPage>) -> laravel::Result<Page> {
+    // Only for an Admin, and only while it signs, so nobody copies a secret that isn't in use.
+    let signing_secret = destinations::secret(&me, &destination).filter(|_| destination.signing);
+    let unreadable_secret =
+        destination.signing && destination.signing_secret.is_some() && destination.secret().is_none();
+    let both_sign_until = destination.both_sign_until().filter(|_| destination.signing);
     let destination = destinations::shown(&me, destination);
     let before = page.before.as_deref().and_then(|id| id.parse::<DeliveryId>().ok());
     let limit = DELIVERIES_PER_PAGE + 1;
@@ -95,7 +103,7 @@ pub async fn show(me: Actor, destination: Destination, Query(page): Query<Delive
 
     Ok(inertia::render(
         "Destinations/Show",
-        props! { destination, deliveries, older, paged },
+        props! { destination, deliveries, older, paged, signing_secret, unreadable_secret, both_sign_until },
     ))
 }
 

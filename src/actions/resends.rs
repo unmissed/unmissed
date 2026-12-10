@@ -23,6 +23,9 @@ const MAX_COUNTED: i64 = 100_000;
 /// Never-sent webhooks whose filters need their bodies are read this many at a time.
 const BODY_BATCH: usize = 10;
 
+pub const REFUSED: &str = "This destination takes only webhooks whose signature was checked. To send this one, an Admin can allow unchecked webhooks on it.";
+pub const REFUSED_EVERYWHERE: &str = "Its destinations take only webhooks whose signature was checked. To send this one, an Admin can allow unchecked webhooks on a destination.";
+
 /// Sends one webhook again: to `destination_id` alone, or where [`webhooks::resend_targets`] says.
 /// Returns the destinations it was queued for, or `None` when there's nowhere to send it.
 pub async fn one(
@@ -43,7 +46,7 @@ pub async fn one(
     let connections = source.connections().await?;
     let all: Vec<DestinationId> = connections.iter().map(|connection| connection.destination_id).collect();
 
-    let destinations: Vec<DestinationId> = match destination_id {
+    let mut destinations: Vec<DestinationId> = match destination_id {
         Some(id) => all.into_iter().filter(|&destination_id| destination_id == id).collect(),
         None => {
             let targets = webhooks::resend_targets(webhook, &connections).await?;
@@ -57,6 +60,21 @@ pub async fn one(
             if targets.is_empty() && never_sent { all } else { targets }
         }
     };
+    let refusing: Vec<DestinationId> = Destination::query()
+        .filter(Destination::id.is_in(&destinations))
+        .get()
+        .await?
+        .into_iter()
+        .filter(|destination| destination.refuses(webhook))
+        .map(|destination| destination.id)
+        .collect();
+    if destination_id.is_some() && !refusing.is_empty() {
+        invalid!(destination_id => REFUSED);
+    }
+    destinations.retain(|id| !refusing.contains(id));
+    if destinations.is_empty() && !refusing.is_empty() {
+        invalid!(destination_id => REFUSED_EVERYWHERE);
+    }
     if destinations.is_empty() {
         return Ok(None);
     }
@@ -362,9 +380,13 @@ async fn queue(
     targets.sort_unstable();
     targets.dedup();
 
-    deliveries::queue(&targets).await?;
-
-    let mut resent: Vec<WebhookId> = targets.into_iter().map(|(webhook_id, _)| webhook_id).collect();
+    // A destination that refuses a webhook doesn't get it, so only what was queued counts.
+    let mut resent: Vec<WebhookId> = deliveries::queue(&targets)
+        .await?
+        .into_iter()
+        .map(|(webhook_id, _)| webhook_id)
+        .collect();
+    resent.sort_unstable();
     resent.dedup();
 
     Ok(resent)

@@ -17,6 +17,10 @@ pub struct Webhook {
     pub event_type: Option<String>,
     pub size: i64,
     pub rejection: Option<String>,
+    /// Whether a signature check ran on it and passed. A source with no check, or no secret yet,
+    /// sends webhooks that never had one.
+    #[default]
+    pub verified: bool,
     #[serde(skip)]
     pub dedupe_key: Option<String>,
     pub duplicate_of: Option<WebhookId>,

@@ -48,6 +48,11 @@ pub struct CreateDestination {
     rate_limit: Option<i32>,
     /// Whether rate_limit is per second or per minute. Per second unless you say.
     rate_limit_per: Option<RatePer>,
+    /// Whether Unmissed signs what it sends there, so the app checks one Unmissed signature instead
+    /// of each sender's. True unless you say. An Admin copies the signing secret from the destination's page.
+    signing: Option<bool>,
+    /// While signing, whether webhooks whose signature wasn't checked still go there. False unless you say.
+    allow_unchecked: Option<bool>,
 }
 
 pub async fn store(actor: &Actor, arguments: CreateDestination) -> Result<Value, ToolError> {
@@ -58,6 +63,8 @@ pub async fn store(actor: &Actor, arguments: CreateDestination) -> Result<Value,
         filter_values: None,
         rate_limit: arguments.rate_limit,
         rate_limit_per: arguments.rate_limit_per,
+        signing: arguments.signing,
+        allow_unchecked: arguments.allow_unchecked,
         loaded_url: None,
         loaded_rate_limit: None,
         loaded_rate_limit_per: None,
@@ -84,6 +91,11 @@ pub struct UpdateDestination {
     #[serde(default)]
     #[schemars(with = "Option<RatePer>")]
     rate_limit_per: Sometimes<Option<RatePer>>,
+    /// Whether Unmissed signs what it sends there. Turning it on removes the sender's signature
+    /// headers, so an app still checking the sender's own signature would turn webhooks away.
+    signing: Option<bool>,
+    /// While signing, whether webhooks whose signature wasn't checked still go there.
+    allow_unchecked: Option<bool>,
 }
 
 pub async fn update(actor: &Actor, arguments: UpdateDestination) -> Result<Value, ToolError> {
@@ -98,6 +110,8 @@ pub async fn update(actor: &Actor, arguments: UpdateDestination) -> Result<Value
     if let Sometimes::Present(per) = arguments.rate_limit_per {
         input.rate_limit_per = per;
     }
+    input.signing = arguments.signing;
+    input.allow_unchecked = arguments.allow_unchecked;
 
     let updated = destinations::update(actor, &destination, input, None).await?;
     let mut shown = view(actor, updated.destination).await?;

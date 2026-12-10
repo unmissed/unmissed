@@ -1285,3 +1285,47 @@ async fn a_filter_on_a_credential_comes_back_hidden_for_every_role(app: Applicat
 
     Ok(())
 }
+
+#[laravel::test]
+async fn an_agent_sets_signing_but_never_sees_the_secret(app: Application) -> laravel::Result<()> {
+    let (_, token) = token_for(Role::Admin).await?;
+
+    let created = structured(
+        &app,
+        &token,
+        "create_destination",
+        json!({ "url": "https://app.test/signed" }),
+    )
+    .await;
+    assert_eq!(created["signing"], true);
+    assert_eq!(created["allow_unchecked"], false);
+    let id: DestinationId = serde_json::from_value(created["id"].clone())?;
+    let secret = Destination::find_or_fail(id).await?.secret().unwrap();
+
+    let updated = structured(
+        &app,
+        &token,
+        "update_destination",
+        json!({ "destination": id, "allow_unchecked": true }),
+    )
+    .await;
+    assert_eq!(updated["signing"], true);
+    assert_eq!(updated["allow_unchecked"], true);
+    let off = structured(
+        &app,
+        &token,
+        "update_destination",
+        json!({ "destination": id, "signing": false }),
+    )
+    .await;
+    assert_eq!(off["signing"], false);
+
+    let listed = structured(&app, &token, "list_destinations", json!({})).await;
+    let shown = structured(&app, &token, "show_destination", json!({ "destination": id })).await;
+    for result in [&created, &updated, &listed, &shown] {
+        assert!(!result.to_string().contains(&secret));
+        assert!(!result.to_string().contains("whsec_"));
+    }
+
+    Ok(())
+}

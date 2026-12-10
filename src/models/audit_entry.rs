@@ -21,6 +21,7 @@ pub enum AuditAction {
     DestinationUpdated,
     DestinationDisconnected,
     DestinationDeleted,
+    DestinationSecretRotated,
     WebhookResent,
     WebhooksResent,
     RejectedWebhookForwarded,
@@ -74,7 +75,7 @@ pub enum AuditKind {
 }
 
 impl AuditAction {
-    const ALL: [AuditAction; 34] = [
+    const ALL: [AuditAction; 35] = [
         Self::SourceCreated,
         Self::SourceUpdated,
         Self::SourceDeleted,
@@ -84,6 +85,7 @@ impl AuditAction {
         Self::DestinationUpdated,
         Self::DestinationDisconnected,
         Self::DestinationDeleted,
+        Self::DestinationSecretRotated,
         Self::WebhookResent,
         Self::WebhooksResent,
         Self::RejectedWebhookForwarded,
@@ -120,7 +122,8 @@ impl AuditAction {
             | Self::DestinationConnected
             | Self::DestinationUpdated
             | Self::DestinationDisconnected
-            | Self::DestinationDeleted => AuditKind::Destinations,
+            | Self::DestinationDeleted
+            | Self::DestinationSecretRotated => AuditKind::Destinations,
             Self::WebhookResent
             | Self::WebhooksResent
             | Self::RejectedWebhookForwarded
@@ -236,6 +239,9 @@ impl AuditEntry {
                 format!("{who} disconnected {source} from {}.", self.destination())
             }
             AuditAction::DestinationDeleted => format!("{who} deleted {}.", self.destination()),
+            AuditAction::DestinationSecretRotated => {
+                format!("{who} rotated the signing secret for {}.", self.destination())
+            }
             AuditAction::WebhookResent => format!("{who} resent webhook {} from {source}.", self.webhook()),
             AuditAction::RejectedWebhookForwarded => format!(
                 "{who} forwarded webhook {} from {source} anyway, after it failed its signature check.",
@@ -584,6 +590,8 @@ impl AuditEntry {
             "retention_days" => "retention".to_owned(),
             "url" => "URL".to_owned(),
             "rate_limit" => "rate limit".to_owned(),
+            "signing" => "Unmissed signature".to_owned(),
+            "allow_unchecked" => "unchecked webhooks".to_owned(),
             "kind" => "type".to_owned(),
             "target" => "address".to_owned(),
             "filter" => match self.detail("source") {

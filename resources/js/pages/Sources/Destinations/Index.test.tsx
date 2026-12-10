@@ -23,6 +23,8 @@ const destination: ConnectedDestination = {
     rate_limit: null,
     rate_limit_per: null,
     last_delivered_at: null,
+    signing: true,
+    allow_unchecked: false,
     filter_on: null,
     filter_field: null,
     filter_values: null,
@@ -40,7 +42,14 @@ beforeEach(async () => {
     root = createRoot(container);
     await act(async () =>
         root.render(
-            <Index source={source} receiving_url={null} destinations={[destination]} others={[]} backlog={0} />,
+            <Index
+                source={source}
+                receiving_url={null}
+                destinations={[destination]}
+                others={[]}
+                backlog={0}
+                signatures_checked
+            />,
         ),
     );
 });

@@ -46,6 +46,8 @@ pub fn routes(route: &mut Router) {
         resource!(sources::destinations::{index, store, update, destroy});
         resource!(sources::connections::{store});
         resource!(destinations::{index, show, destroy});
+        resource!(destinations::signing::{update}).single();
+        resource!(destinations::secret::{store}).single();
         resource!(sources::replays::{store});
         resource!(sources::backlog::{store});
         resource!(alerts::{index, store, update, destroy});

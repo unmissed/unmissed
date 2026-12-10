@@ -23,6 +23,7 @@ interface Props {
     destinations: ConnectedDestination[];
     others: DestinationChoice[];
     backlog: number;
+    signatures_checked: boolean;
 }
 
 function filterSummary(destination: ConnectedDestination) {
@@ -144,11 +145,14 @@ function Row({
     destination,
     admin,
     repeated,
+    checked,
 }: {
     source: Source;
     destination: ConnectedDestination;
     admin: boolean;
     repeated: boolean;
+    /** Whether this source checks every webhook's signature. */
+    checked: boolean;
 }) {
     const [editing, setEditing] = useState(false);
     const editButton = useRef<HTMLButtonElement>(null);
@@ -173,8 +177,15 @@ function Row({
                     <ul className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-fg-subtle">
                         <li>{filterSummary(destination)}</li>
                         <li>{destination.rate ?? 'No rate limit'}</li>
+                        <li>{destination.signing ? 'Signed by Unmissed' : "Sender's own signature"}</li>
                         {shared.length > 0 && <li>Also gets webhooks from {listOf(shared)}</li>}
                     </ul>
+                    {!checked && destination.signing && !destination.allow_unchecked && (
+                        <p className="mt-1.5 text-[13px] text-attention">
+                            Gets none of these webhooks: it takes only checked ones, and this source doesn't check
+                            signatures yet.
+                        </p>
+                    )}
                 </div>
                 {admin && !editing && (
                     <div className="flex shrink-0 gap-1.5">
@@ -215,7 +226,7 @@ function Row({
     );
 }
 
-export default function Index({ source, receiving_url, destinations, others, backlog }: Props) {
+export default function Index({ source, receiving_url, destinations, others, backlog, signatures_checked }: Props) {
     const admin = usePage().props.auth.user?.role === 'admin';
     const [adding, setAdding] = useState(false);
     const addButton = useRef<HTMLButtonElement>(null);
@@ -255,6 +266,7 @@ export default function Index({ source, receiving_url, destinations, others, bac
                                     source={source}
                                     destination={destination}
                                     admin={admin}
+                                    checked={signatures_checked}
                                     repeated={destinations.some(
                                         (other) => other.id !== destination.id && other.url === destination.url,
                                     )}

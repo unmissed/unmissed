@@ -395,7 +395,7 @@ fn tools() -> Vec<Tool> {
             Kind::ChangesMaySend,
             "update_destination",
             "Change a destination",
-            "Changes a destination's address or rate limit, for every source sending there. Settings \
+            "Changes a destination's address, rate limit or signing, for every source sending there. Settings \
              you leave out keep their value. Webhooks held while it was down go to a new address \
              right away. Only admins can change destinations.",
         ),

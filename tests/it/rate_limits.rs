@@ -77,7 +77,11 @@ async fn other_destinations_are_not_held_back(app: Application) -> laravel::Resu
     limited(&source, 1, RatePer::Minute).await?;
     app.post(format!("/sources/{}/destinations", source.id))
         .acting_as(&user)
-        .form([("_form", "new-destination"), ("url", "https://app.test/fast")])
+        .form([
+            ("_form", "new-destination"),
+            ("url", "https://app.test/fast"),
+            ("signing", "false"),
+        ])
         .await
         .assert_redirect();
     receive(&source, 3).await?;

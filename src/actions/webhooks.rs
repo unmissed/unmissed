@@ -20,6 +20,7 @@ pub async fn receive(
     body: Vec<u8>,
 ) -> laravel::Result<Webhook> {
     let rejection = signatures::verify(source, &headers, &body).err();
+    let verified = rejection.is_none() && source.checks_signatures();
 
     let content_type = headers
         .iter()
@@ -72,6 +73,7 @@ pub async fn receive(
             event_type: event_type.clone(),
             size: size,
             rejection: rejection,
+            verified: verified,
             dedupe_key: dedupe_key.clone(),
             duplicate_of: duplicate_of,
         })
@@ -163,7 +165,7 @@ pub async fn resend_targets(webhook: &Webhook, connections: &[Connection]) -> la
 }
 
 /// Sends a webhook again, to those of the destinations its source still sends to. Returns false when
-/// retention deleted it a moment ago, or none of them are connected any more.
+/// retention deleted it a moment ago, or none of them are connected any more or take it.
 pub async fn resend(webhook: &Webhook, destination_ids: &[DestinationId]) -> laravel::Result<bool> {
     db::transaction(async |_| {
         // Destinations first and in id order, as a source delete locks them, so the two can't deadlock.
@@ -198,9 +200,8 @@ pub async fn resend(webhook: &Webhook, destination_ids: &[DestinationId]) -> lar
 
         let sends: Vec<(WebhookId, DestinationId)> =
             ids.iter().map(|&destination_id| (webhook.id, destination_id)).collect();
-        deliveries::queue(&sends).await?;
 
-        Ok(true)
+        Ok(!deliveries::queue(&sends).await?.is_empty())
     })
     .await
 }
@@ -211,6 +212,8 @@ pub struct DestinationForWebhook {
     #[serde(flatten)]
     pub destination: Destination,
     pub matches: bool,
+    /// Whether the destination turns it away, as it signs and this webhook's signature wasn't checked.
+    pub refused: bool,
 }
 
 /// One destination's delivery, newest attempt first.
@@ -297,6 +300,7 @@ pub async fn show(actor: &Actor, webhook: Webhook) -> laravel::Result<Details> {
         .into_iter()
         .map(|(connection, destination)| DestinationForWebhook {
             matches: filters::matches(&connection, &event),
+            refused: destination.refuses(&webhook),
             destination: destinations::shown(actor, destination),
         })
         .collect();

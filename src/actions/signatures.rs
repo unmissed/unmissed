@@ -66,6 +66,23 @@ pub fn verify(source: &Source, headers: Headers, body: &[u8]) -> Result<(), &'st
     }
 }
 
+/// Unmissed's own Standard Webhooks signature for a send: `v1,<base64 HMAC-SHA256 of
+/// "id.timestamp.body">` for each secret, space-separated. `None` when a secret isn't one.
+pub fn sign(secrets: &[String], id: &str, timestamp: i64, body: &[u8]) -> Option<String> {
+    let timestamp = timestamp.to_string();
+    let signatures = secrets
+        .iter()
+        .map(|secret| {
+            let key = base64_key(secret).ok()?;
+            let mac = mac(&key, &[id.as_bytes(), b".", timestamp.as_bytes(), b".", body]);
+
+            Some(format!("v1,{}", BASE64.encode(mac.finalize().into_bytes())))
+        })
+        .collect::<Option<Vec<String>>>()?;
+
+    Some(signatures.join(" "))
+}
+
 // Slack checks a new events URL by expecting its challenge echoed in the response itself...
 pub fn slack_challenge(source: &Source, headers: Headers, body: &[u8]) -> Option<String> {
     #[derive(serde::Deserialize)]

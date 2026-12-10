@@ -23,11 +23,23 @@ interface Props {
     filtered: boolean;
     filters: EventFilters;
     signatures_unchecked: boolean;
+    signatures_checked: boolean;
     matching?: number | null;
     backlog: number;
 }
 
-function UncheckedBanner({ source, admin }: { source: Source; admin: boolean }) {
+/** How many of these destinations take only webhooks whose signature was checked. */
+function checkedOnly(destinations: ConnectedDestination[]) {
+    return destinations.filter((destination) => destination.signing && !destination.allow_unchecked).length;
+}
+
+function turnedAway(count: number) {
+    return count === 1
+        ? ' 1 destination takes only checked webhooks and gets none from this source.'
+        : ` ${count} destinations take only checked webhooks and get none from this source.`;
+}
+
+function UncheckedBanner({ source, admin, refusing }: { source: Source; admin: boolean; refusing: number }) {
     const sender = senderName(source.signature_scheme);
 
     return (
@@ -38,10 +50,47 @@ function UncheckedBanner({ source, admin }: { source: Source; admin: boolean }) 
             <p>
                 Signatures aren't checked yet, so a fake webhook would get through.{' '}
                 {admin ? `Paste ${sender}'s signing secret to block them.` : 'Ask an admin to add the signing secret.'}
+                {refusing > 0 && turnedAway(refusing)}
             </p>
             {admin && (
                 <Link href={`/sources/${source.id}/edit`} className={buttonClass('secondary', 'sm')}>
                     Add signing secret
+                </Link>
+            )}
+        </div>
+    );
+}
+
+/** A source with no signature check at all. It only needs attention once a destination turns its webhooks away. */
+function NoCheckNotice({ source, admin, refusing }: { source: Source; admin: boolean; refusing: number }) {
+    if (refusing === 0) {
+        return (
+            <p className="mt-6 rounded-panel bg-surface px-4 py-3 text-sm text-fg-muted ring-1 ring-line">
+                Signatures aren't checked for this source.{' '}
+                {admin && (
+                    <Link href={`/sources/${source.id}/edit`} className={linkClass}>
+                        Choose who sends its webhooks
+                    </Link>
+                )}
+                {admin && ' to block fake ones.'}
+            </p>
+        );
+    }
+
+    return (
+        <div
+            role="alert"
+            className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-panel bg-amber/12 px-4 py-3 text-sm text-attention ring-1 ring-amber/40"
+        >
+            <p>
+                Signatures aren't checked for this source.{turnedAway(refusing)}{' '}
+                {admin
+                    ? 'Choose who sends its webhooks and add their signing secret, or allow unchecked webhooks on the destination.'
+                    : 'Ask an admin to set up its signature check.'}
+            </p>
+            {admin && (
+                <Link href={`/sources/${source.id}/edit`} className={buttonClass('secondary', 'sm')}>
+                    Set up signature check
                 </Link>
             )}
         </div>
@@ -390,6 +439,7 @@ export default function Show({
     filtered,
     filters,
     signatures_unchecked,
+    signatures_checked,
     matching,
     backlog,
 }: Props) {
@@ -416,7 +466,14 @@ export default function Show({
                 tab="webhooks"
             />
 
-            {signatures_unchecked && <UncheckedBanner source={source} admin={admin} />}
+            {signatures_unchecked ? (
+                <UncheckedBanner source={source} admin={admin} refusing={checkedOnly(destinations)} />
+            ) : (
+                !signatures_checked &&
+                !source.signature_scheme && (
+                    <NoCheckNotice source={source} admin={admin} refusing={checkedOnly(destinations)} />
+                )
+            )}
 
             {settingUp ? (
                 <SetupGuide
