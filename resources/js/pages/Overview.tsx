@@ -72,7 +72,9 @@ function GettingStarted({ sources, role }: { sources: SourceSummary[]; role: Rol
             />
 
             <Card className="relative mt-8 overflow-hidden px-5 py-6 sm:px-8 sm:py-8">
-                <Mascot className="pointer-events-none absolute top-8 right-8 hidden h-20 w-auto opacity-90 md:block" />
+                <div aria-hidden className="pointer-events-none absolute top-8 right-8 hidden md:block">
+                    <Mascot className="h-20 w-auto" />
+                </div>
                 <ol aria-label="Get started">
                     <Step
                         number={1}
@@ -110,7 +112,9 @@ function GettingStarted({ sources, role }: { sources: SourceSummary[]; role: Rol
                                 </p>
                                 {source && next === 1 && role !== 'viewer' && (
                                     <Link href={`/sources/${source.id}`} className={cn(buttonClass(), 'mt-4')}>
-                                        Send a test webhook
+                                        {source.signature_scheme === null || source.signatures_unchecked
+                                            ? 'Send a test webhook'
+                                            : `Open ${source.name}`}
                                     </Link>
                                 )}
                             </>

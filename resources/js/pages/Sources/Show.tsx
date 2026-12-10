@@ -165,6 +165,12 @@ function SetupGuide({
     const connected = destinations.length > 0;
     // Before the first webhook, the test is the thing to do, so the destination form waits behind a button.
     const [adding, setAdding] = useState(arrived);
+    const addButton = useRef<HTMLButtonElement>(null);
+
+    function stopAdding() {
+        setAdding(false);
+        setTimeout(() => addButton.current?.focus());
+    }
 
     return (
         <ol aria-label={`Set up ${source.name}`} className="mt-8">
@@ -212,11 +218,12 @@ function SetupGuide({
                                     first
                                     autoFocus={!arrived}
                                     onDraft={onDraft}
-                                    onCancel={arrived ? undefined : () => setAdding(false)}
+                                    onCancel={arrived ? undefined : stopAdding}
                                 />
                             </Card>
                         ) : (
                             <button
+                                ref={addButton}
                                 type="button"
                                 onClick={() => setAdding(true)}
                                 className={cn(buttonClass('secondary', 'sm'), 'mt-3')}
@@ -251,7 +258,7 @@ function NextStep({ source, others, first }: { source: Source; others: Destinati
                     <CheckIcon weight="bold" className="size-4" />
                 </span>
                 <div className="min-w-0 pt-0.5">
-                    <h2 id="next-step" className="text-base font-semibold text-fg">
+                    <h2 id="next-step" tabIndex={-1} className="text-base font-semibold text-fg outline-hidden">
                         {first ? 'It works. Your first webhook arrived.' : 'Kept, but not sent anywhere yet'}
                     </h2>
                     <p className="mt-1 text-sm text-pretty text-fg-muted">
@@ -583,6 +590,15 @@ export default function Show({
     const [drafting, setDrafting] = useState(false);
     const settingUp = !filtered && !paged && (events.length === 0 || drafting);
     const fresh = useArrivals(events);
+    // The guide goes once the first webhook lands, taking focus with it, so focus moves to the next step.
+    const guide = useRef(settingUp);
+    useEffect(() => {
+        const left = guide.current && !settingUp;
+        guide.current = settingUp;
+        if (left && (document.activeElement === null || document.activeElement === document.body)) {
+            document.getElementById('next-step')?.focus();
+        }
+    }, [settingUp]);
     const landed = (event: EventRow) => fresh.has(event.id) && 'animate-land';
 
     return (

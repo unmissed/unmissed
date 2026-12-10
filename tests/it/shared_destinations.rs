@@ -638,3 +638,36 @@ fn app_with_mail() -> Application {
         .with_envs([("MAIL_MAILER", "resend"), ("RESEND_API_KEY", "re_test")])
         .create()
 }
+
+#[laravel::test]
+async fn with_no_destinations_the_page_points_to_the_first_source(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    app.get("/destinations")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .component("Destinations/Index")
+        .has_count("destinations", 0)
+        .equals("first_source", json!(null));
+
+    let stripe = create!(Source::factory() { name: "Stripe" }).await?;
+    create!(Source::factory() { name: "GitHub" }).await?;
+
+    app.get("/destinations")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("first_source", json!({ "id": stripe.id, "name": "Stripe" }));
+
+    stripe.add_destination("https://app.test/hooks").await?;
+
+    app.get("/destinations")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("destinations", 1)
+        .equals("first_source", json!(null));
+
+    Ok(())
+}
