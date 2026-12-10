@@ -1232,6 +1232,30 @@ fn slack_text_fits_once_escaped_and_never_cuts_an_entity() {
     assert!(!text.contains("Open in Unmissed"), "{text}");
 }
 
+#[test]
+fn a_long_link_still_fits_discord() {
+    let link = format!("https://unmissed.example.com/{}/destinations/dst_1", "a".repeat(800));
+    let message = AlertMessage {
+        body: "x".repeat(10_000),
+        url: Some(link.clone()),
+        ..down_message()
+    };
+
+    let discord = alerts::payload(AlertKind::Discord, &message);
+    let description = discord["embeds"][0]["description"].as_str().unwrap();
+    assert!(description.chars().count() <= 4096, "{}", description.chars().count());
+    assert!(description.ends_with(&format!("…\n\n[Open in Unmissed]({link})")));
+
+    let message = AlertMessage {
+        url: Some(format!("https://unmissed.test/{}", "x".repeat(2000))),
+        ..message
+    };
+    let discord = alerts::payload(AlertKind::Discord, &message);
+    let description = discord["embeds"][0]["description"].as_str().unwrap();
+    assert!(description.chars().count() <= 4096, "{}", description.chars().count());
+    assert!(!description.contains("Open in Unmissed"));
+}
+
 #[laravel::test]
 async fn an_email_alert_needs_one_whole_address(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
@@ -1282,7 +1306,7 @@ async fn a_test_that_cannot_connect_never_keeps_the_url_secret(app: Application)
 }
 
 #[laravel::test]
-async fn editing_a_paused_alert_sends_it_nothing(app: Application) -> laravel::Result<()> {
+async fn editing_a_paused_alert_keeps_it_paused_and_sends_it_nothing(app: Application) -> laravel::Result<()> {
     let http = client::fake().with("new.test/*", 200);
     let user = User::factory().create().await?;
     let alert = create!(Alert {

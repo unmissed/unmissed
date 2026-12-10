@@ -86,10 +86,11 @@ export default function AlertForm({
 
     useEffect(() => {
         const first = (['kind', 'name', 'target'] as const).find((field) => errors[field]);
-        // The type is a group of radios, so focus goes to the one that's picked.
+        // The type is a group of radios, so focus goes to the one that's picked, or the first.
         const target =
             first === 'kind'
-                ? tiles.current?.querySelector<HTMLElement>('[aria-checked="true"]')
+                ? (tiles.current?.querySelector<HTMLElement>('[aria-checked="true"]') ??
+                  tiles.current?.querySelector<HTMLElement>('[role="radio"]'))
                 : first && document.getElementById(`${id}-${first}`);
         target?.focus();
     }, [errors.kind, errors.name, errors.target, id]);

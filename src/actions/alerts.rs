@@ -440,11 +440,17 @@ fn discord(message: &AlertMessage) -> Value {
         "destination.down" => 0xB91C1C,
         _ => 0x2E9BFF,
     };
-    let body = clip(&message.body, 3800);
-    let description = match &message.url {
-        Some(url) => format!("{body}\n\n[Open in Unmissed]({url})"),
-        None => body,
-    };
+    // Discord refuses a description over 4096 characters, so a long link is left out as for Slack...
+    let link = message
+        .url
+        .as_ref()
+        .map(|url| format!("\n\n[Open in Unmissed]({url})"))
+        .filter(|link| link.chars().count() <= 1000)
+        .unwrap_or_default();
+    let description = format!(
+        "{}{link}",
+        clip(&message.body, DISCORD_DESCRIPTION_LIMIT - link.chars().count())
+    );
 
     json!({
         "embeds": [{
@@ -455,6 +461,8 @@ fn discord(message: &AlertMessage) -> Value {
         "allowed_mentions": { "parse": [] },
     })
 }
+
+const DISCORD_DESCRIPTION_LIMIT: usize = 4096;
 
 /// Cuts text to at most `max` characters, so a message listing many sources still posts.
 fn clip(text: &str, max: usize) -> String {
