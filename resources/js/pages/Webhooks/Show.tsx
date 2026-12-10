@@ -389,7 +389,7 @@ function DeliverySummary({
         replaced: 'Replaced by a newer resend to this destination.',
         unchecked: `Not sent. This destination takes only webhooks whose signature was checked, and this one's wasn't. ${
             admin
-                ? 'To send it anyway, allow unchecked webhooks on the destination, then resend.'
+                ? "To send it anyway, choose Send unchecked webhooks too on the destination's page, then resend."
                 : 'Ask an admin if it should go there.'
         }`,
     };

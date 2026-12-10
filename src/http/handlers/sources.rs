@@ -8,6 +8,7 @@ pub mod backlog;
 pub mod connections;
 pub mod destinations;
 pub mod replays;
+pub mod test_webhooks;
 
 use crate::actions::actor::Actor;
 use crate::actions::connections::filter_values_for;

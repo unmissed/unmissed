@@ -13,7 +13,7 @@ pub async fn store(me: Actor, source: Source, Valid(form): Valid<ConnectionInput
         .await?
         .is_some_and(|destination| destination.refuses_from(&source));
     let toast = if refused {
-        "Destination connected, but this source doesn't check signatures yet, so nothing goes there. Add its signing secret in Settings, or allow unchecked webhooks on the destination."
+        "Destination connected, but this source doesn't check signatures yet, so nothing goes there. Add its signing secret in Settings, or choose Send unchecked webhooks too."
     } else if source.connected().await?.len() == 1 {
         "Destination connected. New webhooks go there."
     } else {

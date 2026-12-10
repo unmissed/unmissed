@@ -2,12 +2,14 @@ use laravel::db;
 use laravel::model::create;
 use laravel::prelude::*;
 use serde::Serialize;
+use serde_json::json;
 
 use crate::actions::actor::Actor;
+use crate::actions::audit::{self, Entry};
 use crate::actions::{agent_safe, dedupe, deliveries, destinations, filters, metrics, signatures};
 use crate::models::{
-    Connection, Delivery, DeliveryAttempt, DeliveryStatus, Destination, DestinationId, Role, Source, StopReason,
-    TeamPolicy, Webhook, WebhookId,
+    AuditAction, Connection, Delivery, DeliveryAttempt, DeliveryStatus, Destination, DestinationId, Role, Source,
+    StopReason, TeamPolicy, Webhook, WebhookId,
 };
 
 /// What a secret header's value is saved as, so a team member can't read the secret from a webhook.
@@ -16,12 +18,51 @@ pub const HIDDEN: &str = "hidden";
 pub async fn receive(
     source: &Source,
     method: &str,
-    mut headers: Vec<(String, String)>,
+    headers: Vec<(String, String)>,
     body: Vec<u8>,
 ) -> laravel::Result<Webhook> {
     let rejection = signatures::verify(source, &headers, &body).err();
     let verified = rejection.is_none() && source.checks_signatures();
 
+    store(source, method, headers, body, rejection, verified).await
+}
+
+/// A webhook Unmissed makes itself, so a source's setup can be tried end to end. It counts as
+/// checked, since no one else could have sent it, so it reaches a destination that takes only
+/// checked webhooks too.
+pub async fn send_test(actor: &Actor, source: &Source) -> laravel::Result<Webhook> {
+    actor.authorize(TeamPolicy::resend, ()).await?;
+
+    let body = serde_json::to_vec(&json!({
+        "type": "unmissed.test",
+        "message": format!("A test webhook from Unmissed for {}.", source.name),
+        // Two tests are two webhooks, not a duplicate of the first.
+        "sent_at": laravel::now().to_string(),
+    }))?;
+    let headers = vec![
+        ("content-type".to_owned(), "application/json".to_owned()),
+        ("user-agent".to_owned(), "Unmissed".to_owned()),
+    ];
+    let webhook = store(source, "POST", headers, body, None, true).await?;
+    audit::record(
+        Some(actor),
+        Entry::new(AuditAction::TestWebhookSent)
+            .on(webhook.id, webhook.id.to_string())
+            .details(json!({ "source": source.name })),
+    )
+    .await?;
+
+    Ok(webhook)
+}
+
+async fn store(
+    source: &Source,
+    method: &str,
+    mut headers: Vec<(String, String)>,
+    body: Vec<u8>,
+    rejection: Option<&'static str>,
+    verified: bool,
+) -> laravel::Result<Webhook> {
     let content_type = headers
         .iter()
         .find(|(name, _)| name == "content-type")

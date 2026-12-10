@@ -22,6 +22,7 @@ pub enum AuditAction {
     DestinationDisconnected,
     DestinationDeleted,
     DestinationSecretRotated,
+    TestWebhookSent,
     WebhookResent,
     WebhooksResent,
     RejectedWebhookForwarded,
@@ -75,7 +76,7 @@ pub enum AuditKind {
 }
 
 impl AuditAction {
-    const ALL: [AuditAction; 35] = [
+    const ALL: [AuditAction; 36] = [
         Self::SourceCreated,
         Self::SourceUpdated,
         Self::SourceDeleted,
@@ -86,6 +87,7 @@ impl AuditAction {
         Self::DestinationDisconnected,
         Self::DestinationDeleted,
         Self::DestinationSecretRotated,
+        Self::TestWebhookSent,
         Self::WebhookResent,
         Self::WebhooksResent,
         Self::RejectedWebhookForwarded,
@@ -124,7 +126,8 @@ impl AuditAction {
             | Self::DestinationDisconnected
             | Self::DestinationDeleted
             | Self::DestinationSecretRotated => AuditKind::Destinations,
-            Self::WebhookResent
+            Self::TestWebhookSent
+            | Self::WebhookResent
             | Self::WebhooksResent
             | Self::RejectedWebhookForwarded
             | Self::RejectedWebhooksForwarded => AuditKind::Resends,
@@ -242,6 +245,7 @@ impl AuditEntry {
             AuditAction::DestinationSecretRotated => {
                 format!("{who} rotated the signing secret for {}.", self.destination())
             }
+            AuditAction::TestWebhookSent => format!("{who} sent test webhook {} from {source}.", self.webhook()),
             AuditAction::WebhookResent => format!("{who} resent webhook {} from {source}.", self.webhook()),
             AuditAction::RejectedWebhookForwarded => format!(
                 "{who} forwarded webhook {} from {source} anyway, after it failed its signature check.",

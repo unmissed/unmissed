@@ -155,6 +155,7 @@ function Row({
     checked: boolean;
 }) {
     const [editing, setEditing] = useState(false);
+    const [allowing, setAllowing] = useState(false);
     const editButton = useRef<HTMLButtonElement>(null);
     const close = () => {
         setEditing(false);
@@ -181,10 +182,32 @@ function Row({
                         {shared.length > 0 && <li>Also gets webhooks from {listOf(shared)}</li>}
                     </ul>
                     {!checked && destination.signing && !destination.allow_unchecked && (
-                        <p className="mt-1.5 text-[13px] text-attention">
-                            Gets none of these webhooks: it takes only checked ones, and this source doesn't check
-                            signatures yet.
-                        </p>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                            <p className="text-[13px] text-attention">
+                                Gets none of these webhooks: it takes only checked ones, and this source doesn't check
+                                signatures yet.
+                            </p>
+                            {admin && (
+                                <button
+                                    type="button"
+                                    disabled={allowing}
+                                    onClick={() =>
+                                        router.put(
+                                            `/destinations/${destination.id}/signing`,
+                                            { signing: true, allow_unchecked: true },
+                                            {
+                                                preserveScroll: true,
+                                                onStart: () => setAllowing(true),
+                                                onFinish: () => setAllowing(false),
+                                            },
+                                        )
+                                    }
+                                    className={buttonClass('secondary', 'sm')}
+                                >
+                                    {allowing ? 'Saving…' : 'Send unchecked webhooks too'}
+                                </button>
+                            )}
+                        </div>
                     )}
                 </div>
                 {admin && !editing && (

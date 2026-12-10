@@ -77,8 +77,6 @@ function Signing({
     bothSignUntil: string | null;
     admin: boolean;
 }) {
-    // Another admin may have rotated it just before.
-    const rotateError = usePage().props.errors?.secret;
     const save = (changes: { signing?: boolean; allow_unchecked?: boolean }, visit?: ConfirmVisit) =>
         router.put(
             `/destinations/${destination.id}/signing`,
@@ -155,30 +153,31 @@ function Signing({
                             </div>
                         )
                     )}
-                    {bothSignUntil && !unreadable ? (
+                    {bothSignUntil && !unreadable && (
                         <p className="mt-2 text-[13px] text-fg-subtle">
-                            {rotateError && <span className="block text-danger">{rotateError}</span>}
-                            The old secret also signs until {dateTime(bothSignUntil)}. Update your app before then. You
-                            can rotate it again after that.
+                            The old secret also signs until {dateTime(bothSignUntil)}. Update your app before then.
                         </p>
-                    ) : (
-                        <div className="mt-3">
-                            <ConfirmDialog
-                                size="sm"
-                                title="Rotate the signing secret?"
-                                description="Unmissed makes a new secret. For 24 hours, webhooks carry signatures from both the old and the new one, so you have time to update your app."
-                                action="Rotate secret"
-                                onConfirm={(visit) =>
-                                    router.post(`/destinations/${destination.id}/secret`, undefined, {
-                                        preserveScroll: true,
-                                        ...visit,
-                                    })
-                                }
-                            >
-                                Rotate secret
-                            </ConfirmDialog>
-                        </div>
                     )}
+                    <div className="mt-3">
+                        <ConfirmDialog
+                            size="sm"
+                            title="Rotate the signing secret?"
+                            description={
+                                bothSignUntil && !unreadable
+                                    ? 'Unmissed makes a new secret. The old secret stops working right away, without waiting for the time shown. The current one keeps working for 24 hours alongside the new one.'
+                                    : 'Unmissed makes a new secret. For 24 hours, webhooks carry signatures from both the old and the new one, so you have time to update your app.'
+                            }
+                            action="Rotate secret"
+                            onConfirm={(visit) =>
+                                router.post(`/destinations/${destination.id}/secret`, undefined, {
+                                    preserveScroll: true,
+                                    ...visit,
+                                })
+                            }
+                        >
+                            Rotate secret
+                        </ConfirmDialog>
+                    </div>
                 </div>
             )}
 

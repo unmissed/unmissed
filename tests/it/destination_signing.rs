@@ -475,7 +475,7 @@ async fn connecting_a_signing_destination_to_an_unchecked_source_says_nothing_go
         .assert_inertia()
         .flash(
             "toast",
-            "Destination connected, but this source doesn't check signatures yet, so nothing goes there. Add its signing secret in Settings, or allow unchecked webhooks on the destination.",
+            "Destination connected, but this source doesn't check signatures yet, so nothing goes there. Add its signing secret in Settings, or choose Send unchecked webhooks too.",
         );
 
     Ok(())
@@ -500,12 +500,6 @@ async fn a_rotated_secret_signs_alongside_the_new_one_for_a_day(app: Application
         .assert_redirect();
     let new = reload(&destination).await?.secret().unwrap();
     assert_ne!(old, new);
-    // A second rotation would cut off the old secret before its day was up.
-    app.post(format!("/destinations/{}/secret", destination.id))
-        .acting_as(&admin)
-        .await
-        .assert_redirect();
-    assert_eq!(reload(&destination).await?.secret(), Some(new.clone()));
 
     receive(&source, stripe_signature(BODY)).await?;
     deliveries::work(10, 1).await?;
@@ -528,6 +522,83 @@ async fn a_rotated_secret_signs_alongside_the_new_one_for_a_day(app: Application
     let logged = serde_json::to_string(&(rotated.sentence(), &rotated.details, &rotated.changes))?;
     assert!(!logged.contains(&old) && !logged.contains(&new), "{logged}");
     assert!(rotated.sentence().contains("rotated the signing secret"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_test_webhook_from_unmissed_counts_as_checked(app: Application) -> laravel::Result<()> {
+    let http = client::fake().with("app.test/*", 200);
+    let member = User::factory().member().create().await?;
+    let viewer = User::factory().viewer().create().await?;
+    // No sender type yet, as on a first run.
+    let source = Source::factory().create().await?;
+    let destination = add_destination(&source, input("https://app.test/hooks")).await?;
+    let send = format!("/sources/{}/test-webhooks", source.id);
+
+    app.post(&send).acting_as(&viewer).await.assert_forbidden();
+    app.post(&send)
+        .acting_as(&member)
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash("toast", "Test webhook sent. It shows up below.");
+    deliveries::work(10, 1).await?;
+
+    let webhook = Webhook::query().first_or_fail().await?;
+    assert!(webhook.verified && webhook.rejection.is_none());
+    let sent = http.sent().remove(0);
+    assert!(verify(&reload(&destination).await?.secret().unwrap(), &sent));
+    let body: Value = serde_json::from_slice(sent.body())?;
+    assert_eq!(body["type"], "unmissed.test");
+    let entry = AuditEntry::query()
+        .filter(AuditEntry::action.eq(AuditAction::TestWebhookSent))
+        .first_or_fail()
+        .await?;
+    assert!(entry.sentence().contains("sent test webhook"), "{}", entry.sentence());
+
+    // A second test is a webhook of its own, not a duplicate of the first.
+    app.post(&send).acting_as(&member).await.assert_redirect();
+    deliveries::work(10, 1).await?;
+    http.assert_sent_count(2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn rotating_again_within_the_day_stops_the_oldest_secret_at_once(app: Application) -> laravel::Result<()> {
+    let http = client::fake().with("app.test/*", 200);
+    let admin = User::factory().create().await?;
+    let source = stripe_source().await?;
+    let destination = add_destination(&source, input("https://app.test/hooks")).await?;
+    let first = destination.secret().unwrap();
+    let rotate = async || {
+        app.post(format!("/destinations/{}/secret", destination.id))
+            .acting_as(&admin)
+            .await
+            .assert_redirect();
+        reload(&destination)
+            .await
+            .map(|destination| destination.secret().unwrap())
+    };
+    let start = laravel::now().timestamp();
+    let second = rotate().await?;
+    app.travel_to(start.plus(1.hours()));
+    let third = rotate().await?;
+    assert!(first != second && second != third);
+
+    receive(&source, stripe_signature(BODY)).await?;
+    deliveries::work(10, 1).await?;
+    let sent = http.sent().remove(0);
+    assert!(!verify(&first, &sent));
+    assert!(verify(&second, &sent));
+    assert!(verify(&third, &sent));
+
+    // The second secret gets a full day from the second rotation.
+    app.travel_to(start.plus(24.hours()).plus(30.minutes()));
+    receive(&source, stripe_signature(BODY)).await?;
+    deliveries::work(10, 1).await?;
+    assert!(verify(&second, &http.sent().remove(1)));
 
     Ok(())
 }

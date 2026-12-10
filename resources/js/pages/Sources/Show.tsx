@@ -8,7 +8,7 @@ import ConfirmDialog from '@/components/ConfirmDialog';
 import SourceHeader, { Backlog } from '@/components/SourceHeader';
 import Step from '@/components/Step';
 import { retentionLabel, senderName } from '@/components/SourceForm';
-import { buttonClass, Card, Chip, labelClass, linkClass, StatusBadge } from '@/components/ui';
+import { Button, buttonClass, Card, Chip, labelClass, linkClass, StatusBadge } from '@/components/ui';
 import { bytes, count, dateTime, timeAgo } from '@/lib/format';
 import type { ConnectedDestination, DestinationChoice, EventFilters, EventRow, Source } from '@/types';
 
@@ -28,9 +28,39 @@ interface Props {
     backlog: number;
 }
 
-/** How many of these destinations take only webhooks whose signature was checked. */
+/** The destinations that take only webhooks whose signature was checked. */
 function checkedOnly(destinations: ConnectedDestination[]) {
-    return destinations.filter((destination) => destination.signing && !destination.allow_unchecked).length;
+    return destinations.filter((destination) => destination.signing && !destination.allow_unchecked);
+}
+
+/** One click for one destination. With more, each is its own call, made on the Destinations tab. */
+function SendUnchecked({ source, refusing }: { source: Source; refusing: ConnectedDestination[] }) {
+    const [saving, setSaving] = useState(false);
+
+    if (refusing.length !== 1) {
+        return (
+            <Link href={`/sources/${source.id}/destinations`} className={buttonClass('secondary', 'sm')}>
+                Choose destinations
+            </Link>
+        );
+    }
+
+    return (
+        <button
+            type="button"
+            disabled={saving}
+            onClick={() =>
+                router.put(
+                    `/destinations/${refusing[0].id}/signing`,
+                    { signing: true, allow_unchecked: true },
+                    { preserveScroll: true, onStart: () => setSaving(true), onFinish: () => setSaving(false) },
+                )
+            }
+            className={buttonClass('secondary', 'sm')}
+        >
+            {saving ? 'Saving…' : 'Send unchecked webhooks too'}
+        </button>
+    );
 }
 
 function turnedAway(count: number) {
@@ -39,7 +69,15 @@ function turnedAway(count: number) {
         : ` ${count} destinations take only checked webhooks and get none from this source.`;
 }
 
-function UncheckedBanner({ source, admin, refusing }: { source: Source; admin: boolean; refusing: number }) {
+function UncheckedBanner({
+    source,
+    admin,
+    refusing,
+}: {
+    source: Source;
+    admin: boolean;
+    refusing: ConnectedDestination[];
+}) {
     const sender = senderName(source.signature_scheme);
 
     return (
@@ -50,20 +88,31 @@ function UncheckedBanner({ source, admin, refusing }: { source: Source; admin: b
             <p>
                 Signatures aren't checked yet, so a fake webhook would get through.{' '}
                 {admin ? `Paste ${sender}'s signing secret to block them.` : 'Ask an admin to add the signing secret.'}
-                {refusing > 0 && turnedAway(refusing)}
+                {refusing.length > 0 && turnedAway(refusing.length)}
             </p>
             {admin && (
-                <Link href={`/sources/${source.id}/edit`} className={buttonClass('secondary', 'sm')}>
-                    Add signing secret
-                </Link>
+                <div className="flex flex-wrap gap-2">
+                    <Link href={`/sources/${source.id}/edit`} className={buttonClass('secondary', 'sm')}>
+                        Add signing secret
+                    </Link>
+                    {refusing.length > 0 && <SendUnchecked source={source} refusing={refusing} />}
+                </div>
             )}
         </div>
     );
 }
 
 /** A source with no signature check at all. It only needs attention once a destination turns its webhooks away. */
-function NoCheckNotice({ source, admin, refusing }: { source: Source; admin: boolean; refusing: number }) {
-    if (refusing === 0) {
+function NoCheckNotice({
+    source,
+    admin,
+    refusing,
+}: {
+    source: Source;
+    admin: boolean;
+    refusing: ConnectedDestination[];
+}) {
+    if (refusing.length === 0) {
         return (
             <p className="mt-6 rounded-panel bg-surface px-4 py-3 text-sm text-fg-muted ring-1 ring-line">
                 Signatures aren't checked for this source.{' '}
@@ -83,15 +132,18 @@ function NoCheckNotice({ source, admin, refusing }: { source: Source; admin: boo
             className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-panel bg-amber/12 px-4 py-3 text-sm text-attention ring-1 ring-amber/40"
         >
             <p>
-                Signatures aren't checked for this source.{turnedAway(refusing)}{' '}
+                Signatures aren't checked for this source.{turnedAway(refusing.length)}{' '}
                 {admin
-                    ? 'Choose who sends its webhooks and add their signing secret, or allow unchecked webhooks on the destination.'
+                    ? 'Choose who sends its webhooks and add their signing secret, or send unchecked webhooks there too.'
                     : 'Ask an admin to set up its signature check.'}
             </p>
             {admin && (
-                <Link href={`/sources/${source.id}/edit`} className={buttonClass('secondary', 'sm')}>
-                    Set up signature check
-                </Link>
+                <div className="flex flex-wrap gap-2">
+                    <Link href={`/sources/${source.id}/edit`} className={buttonClass('secondary', 'sm')}>
+                        Set up signature check
+                    </Link>
+                    <SendUnchecked source={source} refusing={refusing} />
+                </div>
             )}
         </div>
     );
@@ -114,7 +166,10 @@ function SetupGuide({
     arrived: boolean;
     onDraft: (drafting: boolean) => void;
 }) {
-    const admin = usePage().props.auth.user?.role === 'admin';
+    const role = usePage().props.auth.user?.role;
+    const admin = role === 'admin';
+    const canSend = role !== undefined && role !== 'viewer';
+    const [sending, setSending] = useState(false);
     const connected = destinations.length > 0;
 
     return (
@@ -158,6 +213,27 @@ function SetupGuide({
                         ? 'Your first webhook arrived. Add the destination above to see it.'
                         : 'Watching for the first webhook. It shows up here by itself.'}
                 </p>
+                {canSend && (
+                    <div className="mt-4">
+                        <Button
+                            variant="secondary"
+                            disabled={sending}
+                            onClick={() =>
+                                router.post(`/sources/${source.id}/test-webhooks`, undefined, {
+                                    preserveScroll: true,
+                                    onStart: () => setSending(true),
+                                    onFinish: () => setSending(false),
+                                })
+                            }
+                        >
+                            {sending ? 'Sending…' : 'Send a test webhook'}
+                        </Button>
+                        <p className="mt-2 text-[13px] text-fg-subtle">
+                            Unmissed makes this one itself and sends it to your destinations, just like a real one.
+                            {receivingUrl && ' Or send your own from a terminal:'}
+                        </p>
+                    </div>
+                )}
                 {receivingUrl && (
                     <div className="mt-4">
                         <CodeBlock

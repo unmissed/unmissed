@@ -33,7 +33,7 @@ pub async fn index(me: Actor, source: Source) -> laravel::Result<Page> {
 pub async fn store(me: Actor, source: Source, Valid(form): Valid<DestinationInput>) -> laravel::Result<Redirect> {
     let destination = destinations::create(&me, form, Some(&source)).await?;
     let toast = if destination.refuses_from(&source) {
-        "Destination added, but this source doesn't check signatures yet, so nothing goes there. Add its signing secret in Settings, or allow unchecked webhooks on the destination."
+        "Destination added, but this source doesn't check signatures yet, so nothing goes there. Add its signing secret in Settings, or choose Send unchecked webhooks too."
     } else if destination.signing {
         "Destination added. New webhooks go there, signed by Unmissed. Copy the secret from the destination's page."
     } else if source.connected().await?.len() == 1 {
