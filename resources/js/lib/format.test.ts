@@ -20,6 +20,23 @@ describe('prettyBody', () => {
         );
     });
 
+    it('keeps empty objects and arrays on one line, whatever the spacing inside them', () => {
+        expect(prettyBody('{"a": [ ], "b": {\n\t},"c":[1]}', 'application/json')).toBe(
+            ['{', '  "a": [],', '  "b": {},', '  "c": [', '    1', '  ]', '}'].join('\n'),
+        );
+    });
+
+    it('formats a big body of empty arrays in linear time', () => {
+        const body = `[${'[ ],'.repeat(200_000)}[]]`;
+        const started = performance.now();
+
+        const pretty = prettyBody(body, 'application/json');
+
+        expect(performance.now() - started).toBeLessThan(2_000);
+        expect(pretty.split('\n')).toHaveLength(200_003);
+        expect(pretty.startsWith('[\n  [],\n  [],')).toBe(true);
+    });
+
     it('leaves a body alone when it is not JSON', () => {
         expect(prettyBody('{not json', 'application/json')).toBe('{not json');
         expect(prettyBody('{"a":1}', 'text/plain')).toBe('{"a":1}');

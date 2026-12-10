@@ -171,7 +171,7 @@ async fn opening_unmissed_at_another_address_says_where_it_runs(app: Application
         .await
         .assert_status(400)
         .assert_see("Unmissed runs at http://localhost:8080. Open it there, or set APP_URL to this address. Already there? Have your proxy pass the Host header.")
-        .assert_see_html(r#"<a href="http://localhost:8080">"#)
+        .assert_see_html(r#"<a href="http://localhost:8080" target="_top">"#)
         .assert_dont_see("Bad request");
 }
 
@@ -195,7 +195,9 @@ async fn an_expired_form_says_to_reload(app: Application) {
         .await
         .assert_status(403)
         .assert_header("x-csrf-error", "token-mismatch")
-        .assert_see("This page expired. Reload and try again.");
+        .assert_see("This page expired. Reload and try again.")
+        // Inertia shows this page in a frame, and the app's own pages refuse to load in one.
+        .assert_see_html(r#"<a href="/" target="_top">Back to Unmissed</a>"#);
 }
 
 #[laravel::test]

@@ -47,5 +47,6 @@ mod source_api;
 mod source_health;
 mod stopped_deliveries;
 mod team;
+mod trusted_proxies;
 mod upgrade;
 mod wording;

@@ -4644,6 +4644,7 @@ dependencies = [
  "base64 0.22.1",
  "hex",
  "hmac",
+ "ipnet",
  "laravel-rust",
  "libc",
  "mimalloc",

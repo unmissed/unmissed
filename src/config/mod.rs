@@ -3,4 +3,5 @@ mod cors;
 mod database;
 pub mod docker;
 pub mod metrics;
+pub mod proxies;
 pub mod rate_limits;

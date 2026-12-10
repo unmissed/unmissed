@@ -8,7 +8,7 @@ import AddDestination from './AddDestination';
 
 vi.mock('@inertiajs/react', async (original) => ({
     ...(await original<typeof import('@inertiajs/react')>()),
-    usePage: () => ({ props: { in_docker: false } }),
+    usePage: () => ({ props: { in_docker: true } }),
 }));
 
 const visit = vi.spyOn(router, 'visit').mockImplementation(() => {});
@@ -20,7 +20,9 @@ const others: DestinationChoice[] = [
     { id: 'dst_01jf3k8v9q2w7x4m5n6p8r0t11', url: 'https://app.test/hooks', sources: ['GitHub'] },
     { id: 'dst_01jf3k8v9q2w7x4m5n6p8r0t12', url: 'https://app.test/hooks', sources: ['Shopify'] },
     { id: 'dst_01jf3k8v9q2w7x4m5n6p8r0t13', url: 'https://app.test/other', sources: [] },
+    { id: 'dst_01jf3k8v9q2w7x4m5n6p8r0t14', url: 'http://localhost:4000/hooks', sources: ['Polar'] },
 ];
+const dockerHint = 'Inside Docker, localhost is Unmissed itself';
 
 let container: HTMLDivElement;
 let root: Root;
@@ -109,4 +111,44 @@ describe('AddDestination', () => {
 
         expect(sent().data).toMatchObject({ destination_id: 'dst_01jf3k8v9q2w7x4m5n6p8r0t12' });
     });
+
+    it('sends the host.docker.internal address the hint swaps in', async () => {
+        await type('http://localhost:3000/hooks');
+        expect(container.textContent).toContain(dockerHint);
+
+        await swapHost();
+        expect(input().value).toBe('http://host.docker.internal:3000/hooks');
+        expect(document.activeElement).toBe(input());
+        expect(container.textContent).not.toContain(dockerHint);
+        await submit();
+
+        expect(sent().url).toBe('/sources/src_01jf3k8v9q2w7x4m5n6p8r0t1y/destinations');
+        expect(sent().data).toMatchObject({ url: 'http://host.docker.internal:3000/hooks' });
+    });
+
+    it('warns about a localhost destination picked from the list', async () => {
+        await press('ArrowDown');
+        await act(async () => options()[3].click());
+        await settle();
+        expect(input().value).toBe('http://localhost:4000/hooks');
+        expect(container.textContent).toContain(dockerHint);
+        // Polar sends there too, so a swap here can't fix it for Polar.
+        expect(container.textContent).toContain(
+            "To fix it for every source using it, edit it on Polar's Destinations tab. Or use host.docker.internal to add a new one.",
+        );
+
+        await swapHost();
+        await submit();
+
+        expect(sent().url).toBe('/sources/src_01jf3k8v9q2w7x4m5n6p8r0t1y/destinations');
+        expect(sent().data).toMatchObject({ url: 'http://host.docker.internal:4000/hooks' });
+    });
 });
+
+async function swapHost() {
+    const swap = Array.from(container.querySelectorAll('button')).find(
+        (button) => button.textContent === 'Use host.docker.internal',
+    )!;
+    await act(async () => swap.click());
+    await settle();
+}
