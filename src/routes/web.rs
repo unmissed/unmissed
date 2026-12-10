@@ -22,7 +22,10 @@ pub fn routes(route: &mut Router) {
             .post("/setup", setup::store)
             .middleware(Throttle::per_minute(10).bucket("setup"));
         route.get("/login", sessions::create);
-        route.post("/login", sessions::store);
+        // Each try guesses a password, whichever email it names.
+        route
+            .post("/login", sessions::store)
+            .middleware(Throttle::per_minute(10).bucket("login"));
         route.get("/join", joins::create).middleware(join.clone());
         route.post("/join", joins::store).middleware(join);
         route.get("/forgot-password", password_resets::create);

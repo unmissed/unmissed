@@ -145,6 +145,76 @@ async fn bad_settings_say_what_to_send(app: Application) -> laravel::Result<()> 
 }
 
 #[laravel::test]
+async fn changing_the_secret_header_never_shows_a_filter_on_it(app: Application) -> laravel::Result<()> {
+    let (admin, token) = admin_token().await?;
+    let source = create!(Source {
+        name: "Supabase",
+        token: Source::new_token(),
+        signature_scheme: SignatureScheme::Supabase,
+        signature_header: "X-Inbound",
+        signing_secret: Source::seal("a-long-random-value")?,
+        retention_days: 30,
+    })
+    .await?;
+    let destination = source.add_destination("https://app.test/hooks").await?;
+    let mut connection = Connection::query()
+        .filter(Connection::source_id.eq(source.id))
+        .first_or_fail()
+        .await?;
+    update!(connection {
+        filter_on: Some(FilterOn::Header),
+        filter_field: Some("X-Inbound".to_owned()),
+        filter_values: Some("a-long-random-value".to_owned()),
+    })
+    .await?;
+    let shown = async || {
+        app.get(format!("/api/v1/sources/{}", source.id))
+            .token(&token)
+            .await
+            .assert_ok()
+            .json()["destinations"][0]["filter_values"]
+            .clone()
+    };
+    assert_eq!(shown().await, "hidden");
+
+    for change in [
+        json!({ "signature_header": "X-Other", "signing_secret": "another-long-random-value" }),
+        json!({ "signature_scheme": null, "signature_header": null, "signing_secret": null }),
+    ] {
+        app.patch(format!("/api/v1/sources/{}", source.id))
+            .token(&token)
+            .json(change.clone())
+            .await
+            .assert_ok();
+
+        assert_eq!(shown().await, "hidden", "after {change}");
+    }
+
+    // An admin sees the values in the app. Keeping one while editing the filter keeps it hidden.
+    app.put(format!("/sources/{}/destinations/{}", source.id, destination.id))
+        .acting_as(&admin)
+        .form([
+            ("url", "https://app.test/hooks"),
+            ("filter_on", "header"),
+            ("filter_field", "X-Renamed"),
+            ("filter_values", "a-long-random-value, push"),
+        ])
+        .await
+        .assert_redirect();
+    assert_eq!(shown().await, "hidden");
+
+    // Wholly new values are judged on their own.
+    app.patch(format!("/api/v1/sources/{}/destinations/{}", source.id, destination.id))
+        .token(&token)
+        .json(json!({ "filter_values": "deploy" }))
+        .await
+        .assert_ok();
+    assert_eq!(shown().await, "deploy");
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_patch_changes_only_what_it_sends(app: Application) -> laravel::Result<()> {
     let (_, token) = admin_token().await?;
     let source = create!(Source {

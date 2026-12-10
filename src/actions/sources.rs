@@ -9,7 +9,7 @@ use serde_json::json;
 
 use crate::actions::actor::{self, Actor};
 use crate::actions::audit::{self, Entry};
-use crate::actions::{destinations, links};
+use crate::actions::{connections, destinations, links};
 use crate::http::handlers::ingest;
 use crate::models::{
     AuditAction, Connection, DedupeBy, Destination, DestinationId, FilterOn, Role, Secret, SignatureScheme, Source,
@@ -371,6 +371,7 @@ async fn save(actor: &Actor, source: &Source, edit: impl Fn(&Source) -> SourceIn
         input.check_secret(Some(&saved))?;
 
         let before = saved.clone();
+        connections::keep_secret_filters_hidden(&before).await?;
         let signing_secret = input.sealed_secret(Some(&saved))?;
         update!(saved {
             signing_secret: signing_secret,

@@ -60,6 +60,7 @@ async fn credentials_for(user: &User) -> laravel::Result<Credentials> {
             code_hash: OauthToken::hash(&code),
             code_challenge: CHALLENGE,
             redirect_uri: CALLBACK,
+            redirect_uri_sent: true,
             expires_at: laravel::now().timestamp().plus(10.minutes()),
         })
         .await?;
@@ -395,6 +396,26 @@ async fn members_cant_make_reset_links_and_admins_cant_make_their_own(app: Appli
         .assert_inertia()
         .missing_flash("reset_link")
         .flash("toast", "Change your own password from the Password page.");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_demoted_on_the_way_cant_make_a_reset_link(app: Application) -> laravel::Result<()> {
+    User::factory().create().await?;
+    let sam = User::factory().create().await?;
+    let kim = create!(User::factory() { role: Role::Member }).await?;
+
+    // Sam's request was already past the role check when Sam was demoted.
+    let mut demoted = sam.clone();
+    update!(demoted { role: Role::Member }).await?;
+
+    app.post(format!("/users/{}/password-resets", kim.id))
+        .acting_as(&sam)
+        .await
+        .assert_forbidden();
+    app.assert_database_missing("audit_entries", serde_json::json!({ "action": "reset_link_made" }))
+        .await;
 
     Ok(())
 }

@@ -276,13 +276,23 @@ fn is_public(ip: IpAddr) -> bool {
         IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
             Some(ip) => is_public(IpAddr::V4(ip)),
             None => {
-                let first = ip.segments()[0];
+                let segments = ip.segments();
+                let first = segments[0];
                 !(ip.is_loopback()
                     || ip.is_unspecified()
                     || ip.is_multicast()
                     || (first & 0xfe00) == 0xfc00
                     || (first & 0xffc0) == 0xfe80
-                    || first == 0x2001 && ip.segments()[1] == 0x0db8)
+                    || (first & 0xffc0) == 0xfec0
+                    || first == 0x2001 && segments[1] == 0x0db8
+                    // These carry or translate to an IPv4 address, which may be a private one:
+                    // IPv4-compatible, NAT64, Teredo and 6to4...
+                    || segments[..6] == [0; 6]
+                    || segments[..6] == [0x64, 0xff9b, 0, 0, 0, 0]
+                    || segments[..3] == [0x64, 0xff9b, 1]
+                    || first == 0x2001 && segments[1] == 0
+                    || first == 0x2002
+                    || segments[..4] == [0x100, 0, 0, 0])
             }
         },
     }
@@ -362,11 +372,19 @@ mod tests {
             "fd00::1",
             "fe80::1",
             "::ffff:127.0.0.1",
+            "64:ff9b::a9fe:a9fe",
+            "64:ff9b:1::a00:1",
+            "fec0::1",
+            "::7f00:1",
+            "100::1",
+            "2001::a9fe:a9fe",
+            "2002:a9fe:a9fe::1",
         ] {
             assert!(!is_public(ip.parse().expect("an address")), "{ip} should be refused");
         }
         assert!(is_public("93.184.216.34".parse().expect("an address")));
         assert!(is_public("2606:4700::1111".parse().expect("an address")));
+        assert!(is_public("2001:4860:4860::8888".parse().expect("an address")));
     }
 
     #[test]

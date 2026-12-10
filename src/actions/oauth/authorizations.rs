@@ -33,6 +33,8 @@ pub struct AuthorizationParams {
 pub struct AuthorizationRequest {
     pub client: Client,
     pub redirect_uri: String,
+    /// The app named the redirect URI, rather than leaving it to the one it registered.
+    redirect_uri_sent: bool,
     code_challenge: String,
     /// The most the app asked for.
     pub scope: Scope,
@@ -141,6 +143,7 @@ pub async fn check(params: &AuthorizationParams) -> laravel::Result<Result<Autho
     Ok(Ok(AuthorizationRequest {
         client,
         redirect_uri: redirect_uri.clone(),
+        redirect_uri_sent: params.redirect_uri.is_some(),
         code_challenge,
         scope,
         state: params.state.clone(),
@@ -177,6 +180,7 @@ pub async fn approve(actor: &Actor, request: &AuthorizationRequest, scope: Scope
             code_hash: OauthToken::hash(&code),
             code_challenge: &request.code_challenge,
             redirect_uri: &request.redirect_uri,
+            redirect_uri_sent: request.redirect_uri_sent,
             expires_at: laravel::now().timestamp().plus(CODE_MINUTES.minutes()),
         })
         .await?;

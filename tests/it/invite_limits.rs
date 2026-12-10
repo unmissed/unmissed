@@ -178,6 +178,78 @@ async fn too_many_wrong_passwords_get_the_same_page(app: Application) -> laravel
     Ok(())
 }
 
+async fn log_in(app: &Application, email: &str, password: &str) -> TestResponse {
+    app.post("/login")
+        .form([("email", email), ("password", password)])
+        .await
+}
+
+#[laravel::test]
+async fn wrong_passwords_sent_at_once_still_stop_at_five(app: Application) -> laravel::Result<()> {
+    let user = create!(User::factory() { password: "correct-horse" }).await?;
+    let email = user.email.as_str();
+
+    let tries = tokio::join!(
+        log_in(&app, email, "wrong"),
+        log_in(&app, email, "wrong"),
+        log_in(&app, email, "wrong"),
+        log_in(&app, email, "wrong"),
+        log_in(&app, email, "wrong"),
+        log_in(&app, email, "wrong"),
+        log_in(&app, email, "wrong"),
+        log_in(&app, email, "wrong"),
+    );
+    let tries = [tries.0, tries.1, tries.2, tries.3, tries.4, tries.5, tries.6, tries.7];
+    let checked = tries
+        .iter()
+        .filter(|response| response.status().as_u16() != 429)
+        .count();
+
+    assert_eq!(checked, 5);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn signing_in_clears_the_wrong_passwords(app: Application) -> laravel::Result<()> {
+    let user = create!(User::factory() { password: "correct-horse" }).await?;
+    let email = user.email.as_str();
+
+    for _ in 0..4 {
+        log_in(&app, email, "wrong").await.assert_invalid(&["email"]);
+    }
+    log_in(&app, email, "correct-horse")
+        .await
+        .assert_authenticated_as(&user);
+
+    for _ in 0..5 {
+        log_in(&app, email, "wrong").await.assert_invalid(&["email"]);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn guessing_passwords_for_many_emails_is_limited_by_address(app: Application) -> laravel::Result<()> {
+    for n in 0..10 {
+        log_in(&app, &format!("guess{n}@example.com"), "wrong")
+            .await
+            .assert_invalid(&["email"]);
+    }
+
+    log_in(&app, "guess10@example.com", "wrong")
+        .await
+        .assert_status(429)
+        .assert_header_present("retry-after");
+    app.post("/login")
+        .with_ip([203, 0, 113, 7])
+        .form([("email", "guess10@example.com"), ("password", "wrong")])
+        .await
+        .assert_invalid(&["email"]);
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn an_admin_can_send_a_hundred_invites_a_day(app: Application) -> laravel::Result<()> {
     let _mail = mail::fake();

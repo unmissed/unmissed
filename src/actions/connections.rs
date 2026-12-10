@@ -248,15 +248,53 @@ pub fn filter_values_for(actor: &Actor, connection: &Connection, source: &Source
     }
 }
 
-pub(crate) async fn refilter(connection: &mut Connection, filter: &Filter) -> laravel::Result<()> {
-    update!(connection {
-        filter_on: filter.on,
-        filter_field: filter.field.clone(),
-        filter_values: filter.values.clone(),
-    })
-    .await?;
+/// Marks this source's filters on a credential as one for good, before a change to its signature
+/// settings stops them looking like it, so clearing the check or renaming the header can't show
+/// their values.
+pub(crate) async fn keep_secret_filters_hidden(before: &Source) -> laravel::Result<()> {
+    for mut connection in before.connections().await? {
+        if !connection.filter_is_secret && agent_safe::filters_on_secret(&connection, before) {
+            update!(connection { filter_is_secret: true }).await?;
+        }
+    }
 
     Ok(())
+}
+
+pub(crate) async fn refilter(connection: &mut Connection, filter: &Filter) -> laravel::Result<()> {
+    // Only wholly new values are judged afresh. Any value kept, on whichever field, keeps the mark,
+    // which a source change may have just set, so it's left alone rather than written back from
+    // this copy...
+    if keeps_a_value(connection, filter) {
+        update!(connection {
+            filter_on: filter.on,
+            filter_field: filter.field.clone(),
+            filter_values: filter.values.clone(),
+        })
+        .await?;
+    } else {
+        update!(connection {
+            filter_on: filter.on,
+            filter_field: filter.field.clone(),
+            filter_values: filter.values.clone(),
+            filter_is_secret: false,
+        })
+        .await?;
+    }
+
+    Ok(())
+}
+
+fn keeps_a_value(connection: &Connection, filter: &Filter) -> bool {
+    let (Some(old), Some(new)) = (connection.filter_values.as_deref(), filter.values.as_deref()) else {
+        return false;
+    };
+    let value = |pattern: &str| pattern.trim_start_matches('!').to_owned();
+    let new: Vec<String> = filters::patterns(new).into_iter().map(value).collect();
+
+    filters::patterns(old)
+        .into_iter()
+        .any(|pattern| new.contains(&value(pattern)))
 }
 
 /// Stops this source's webhooks going to the destination. The destination stays, with its history,
