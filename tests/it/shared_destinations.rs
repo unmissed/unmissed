@@ -334,6 +334,28 @@ async fn deleting_a_source_keeps_its_destinations(app: Application) -> laravel::
 }
 
 #[laravel::test]
+async fn deleting_a_source_ends_the_outage_where_nothing_else_sends(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let (stripe, _github, shared) = sharing("https://app.test/webhooks").await?;
+    let own = stripe.add_destination("https://stripe-only.test/webhooks").await?;
+    let now = laravel::now().timestamp();
+    laravel::db::query!("UPDATE destinations SET alerted_at = {now}")
+        .statement()
+        .await?;
+
+    app.delete(format!("/sources/{}", stripe.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+
+    assert!(Destination::find_or_fail(own.id).await?.alerted_at.is_none());
+    // GitHub's webhooks are still held for it.
+    assert!(Destination::find_or_fail(shared.id).await?.alerted_at.is_some());
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn the_destination_page_shows_every_source_and_their_deliveries(app: Application) -> laravel::Result<()> {
     let user = User::factory().member().create().await?;
     let (stripe, github, destination) = sharing("https://app.test/webhooks").await?;

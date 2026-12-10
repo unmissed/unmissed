@@ -41,6 +41,33 @@ async fn a_webhook_is_stored_exactly_as_sent(app: Application) -> laravel::Resul
 }
 
 #[laravel::test]
+async fn a_long_content_type_is_kept_and_forwarded_whole(app: Application) -> laravel::Result<()> {
+    let http = client::fake().with("app.test/*", 200);
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    let content_type = format!(
+        r#"application/json; profile="https://schemas.test/{}""#,
+        "v".repeat(300)
+    );
+
+    app.post(format!("/in/{}", source.token))
+        .header("content-type", &content_type)
+        .body(r#"{"type":"invoice.paid"}"#)
+        .await
+        .assert_ok();
+
+    let webhook = Webhook::first_where(Webhook::source_id.eq(source.id)).await?.unwrap();
+    assert_eq!(webhook.content_type.as_deref(), Some(content_type.as_str()));
+
+    deliveries::work(10, 1).await?;
+    http.assert_sent(|request| request.has_header("content-type", &content_type));
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn put_and_patch_webhooks_are_accepted(app: Application) -> laravel::Result<()> {
     let source = Source::factory()
         .forwarding_to("https://app.test/webhooks")

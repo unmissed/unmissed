@@ -403,6 +403,20 @@ pub async fn delete(actor: &Actor, source: Source) -> laravel::Result<Deleted> {
     actor.authorize(TeamPolicy::manage, ()).await?;
 
     db::transaction(async |_| {
+        // Its destinations first and in id order, as a connect, a disconnect, an address change and
+        // a send each lock a destination before the source or its deliveries, so none can deadlock
+        // with this.
+        let connected = Connection::query()
+            .filter(Connection::source_id.eq(source.id))
+            .order_by(Connection::destination_id)
+            .pluck(Connection::destination_id)
+            .await?;
+        for &id in &connected {
+            db::query!("SELECT id FROM destinations WHERE id = {id} FOR NO KEY UPDATE")
+                .statement()
+                .await?;
+        }
+
         // Holds off webhooks arriving for it meanwhile, so the count is what's deleted. Someone
         // may have deleted it first.
         let locked = db::query!("SELECT id FROM sources WHERE id = {source.id} FOR UPDATE")
@@ -427,6 +441,18 @@ pub async fn delete(actor: &Actor, source: Source) -> laravel::Result<Deleted> {
         )
         .await?;
         source.clone().delete().await?;
+
+        // Nothing can be held for one no source sends to now, so it isn't down for anyone. Only the
+        // ones locked above: one connected since would be locked out of order.
+        if !connected.is_empty() {
+            db::query!(
+                "UPDATE destinations d SET alerted_at = NULL
+                 WHERE d.id IN ({...connected}) AND d.alerted_at IS NOT NULL
+                   AND NOT EXISTS (SELECT 1 FROM connections c WHERE c.destination_id = d.id)"
+            )
+            .statement()
+            .await?;
+        }
 
         Ok(Deleted {
             source: source.clone(),
