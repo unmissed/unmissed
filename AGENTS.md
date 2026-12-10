@@ -36,6 +36,7 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
   porch stop <name>
   ```
 - Without Porch, `bun run dev` serves it at `APP_URL` from `.env`.
+- For screenshots or a demo, `bun run demo:load` replaces everything in your schema with a week of realistic data, including an app that's down, and `bun run demo:app` brings that app back (see [Demo data](README.md#demo-data)). Load it only into your own checkout's schema. Tests never use it: keep them on factories.
 
 ## Conventions
 
