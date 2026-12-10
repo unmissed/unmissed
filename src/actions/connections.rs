@@ -262,14 +262,10 @@ pub(crate) async fn keep_secret_filters_hidden(before: &Source) -> laravel::Resu
 }
 
 pub(crate) async fn refilter(connection: &mut Connection, filter: &Filter) -> laravel::Result<()> {
-    let unchanged = connection.filter_on == filter.on
-        && connection.filter_field.as_deref().map(str::to_ascii_lowercase)
-            == filter.field.as_deref().map(str::to_ascii_lowercase)
-        && connection.filter_values == filter.values;
-
-    // New values are judged afresh. The same ones keep the mark, which a source change may have
-    // just set, so it's left alone rather than written back from this copy...
-    if unchanged {
+    // Only wholly new values are judged afresh. Any value kept, on whichever field, keeps the mark,
+    // which a source change may have just set, so it's left alone rather than written back from
+    // this copy...
+    if keeps_a_value(connection, filter) {
         update!(connection {
             filter_on: filter.on,
             filter_field: filter.field.clone(),
@@ -287,6 +283,18 @@ pub(crate) async fn refilter(connection: &mut Connection, filter: &Filter) -> la
     }
 
     Ok(())
+}
+
+fn keeps_a_value(connection: &Connection, filter: &Filter) -> bool {
+    let (Some(old), Some(new)) = (connection.filter_values.as_deref(), filter.values.as_deref()) else {
+        return false;
+    };
+    let value = |pattern: &str| pattern.trim_start_matches('!').to_owned();
+    let new: Vec<String> = filters::patterns(new).into_iter().map(value).collect();
+
+    filters::patterns(old)
+        .into_iter()
+        .any(|pattern| new.contains(&value(pattern)))
 }
 
 /// Stops this source's webhooks going to the destination. The destination stays, with its history,

@@ -146,7 +146,7 @@ async fn bad_settings_say_what_to_send(app: Application) -> laravel::Result<()> 
 
 #[laravel::test]
 async fn changing_the_secret_header_never_shows_a_filter_on_it(app: Application) -> laravel::Result<()> {
-    let (_, token) = admin_token().await?;
+    let (admin, token) = admin_token().await?;
     let source = create!(Source {
         name: "Supabase",
         token: Source::new_token(),
@@ -190,13 +190,26 @@ async fn changing_the_secret_header_never_shows_a_filter_on_it(app: Application)
         assert_eq!(shown().await, "hidden", "after {change}");
     }
 
-    // New values are judged on their own.
+    // An admin sees the values in the app. Keeping one while editing the filter keeps it hidden.
+    app.put(format!("/sources/{}/destinations/{}", source.id, destination.id))
+        .acting_as(&admin)
+        .form([
+            ("url", "https://app.test/hooks"),
+            ("filter_on", "header"),
+            ("filter_field", "X-Renamed"),
+            ("filter_values", "a-long-random-value, push"),
+        ])
+        .await
+        .assert_redirect();
+    assert_eq!(shown().await, "hidden");
+
+    // Wholly new values are judged on their own.
     app.patch(format!("/api/v1/sources/{}/destinations/{}", source.id, destination.id))
         .token(&token)
-        .json(json!({ "filter_values": "push" }))
+        .json(json!({ "filter_values": "deploy" }))
         .await
         .assert_ok();
-    assert_eq!(shown().await, "push");
+    assert_eq!(shown().await, "deploy");
 
     Ok(())
 }
