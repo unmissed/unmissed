@@ -468,6 +468,8 @@ pub async fn apply(plans: Vec<SourcePlan>) -> laravel::Result<Vec<(Source, Vec<S
                     Some((on, field, values)) => (Some(on), Some(field), Some(values)),
                     None => (None, None, None),
                 };
+                // Not signing: the app already checks the sender's own signature, which Hookdeck
+                // passed on, and would turn webhooks away once it's gone.
                 let saved = create!(Destination {
                     url: &destination.url,
                     rate_limit: destination.rate_limit.map(|(rate, _)| rate),

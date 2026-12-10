@@ -24,7 +24,7 @@ interface Props {
     headers: [string, string][];
     body: string | null;
     body_truncated: boolean;
-    destinations: (Destination & { matches: boolean })[];
+    destinations: (Destination & { matches: boolean; refused: boolean })[];
     deliveries: Delivery[];
 }
 
@@ -63,8 +63,11 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
         return !deliveries.slice(index + 1).some((other) => other.destination_id === delivery.destination_id);
     }
 
-    const role = usePage().props.auth.user?.role;
+    const page = usePage();
+    const role = page.props.auth.user?.role;
     const admin = role === 'admin';
+    // A destination can stop taking unchecked webhooks while the page is open.
+    const resendError = page.props.errors?.destination_id;
     const viewer = role === 'viewer';
     // Only admins forward a webhook that failed its signature check, even once it's been forwarded.
     const canSend = !viewer && (admin || !webhook.rejection);
@@ -112,6 +115,10 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                     deliveries.length === 0 && (
                         <p className="text-sm text-fg-muted">{source.name} has no destinations to send it to.</p>
                     )
+                ) : destinations.every((destination) => destination.refused) ? (
+                    <p className="max-w-xs text-sm text-pretty text-fg-muted">
+                        Its signature wasn't checked, and its destinations take only checked webhooks.
+                    </p>
                 ) : sentOnlyToDisconnected ? null : (
                     <Form action={`/webhooks/${webhook.id}/resends`} method="post">
                         {({ processing }) => (
@@ -134,6 +141,12 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                     </Form>
                 )}
             </PageHeader>
+
+            {resendError && (
+                <p role="alert" className="mt-4 text-sm text-danger">
+                    {resendError}
+                </p>
+            )}
 
             <dl className="mt-6 grid grid-cols-2 gap-px overflow-hidden rounded-panel bg-line ring-1 ring-line md:grid-cols-4">
                 <Stat label="Received" value={timeAgo(webhook.created_at)} title={dateTime(webhook.created_at)} />
@@ -183,12 +196,14 @@ export default function Show({ webhook, source, headers, body, body_truncated, d
                                         {destination.url}
                                     </div>
                                     <div className="text-sm text-fg-muted">
-                                        {destination.matches
-                                            ? 'Not sent here yet.'
-                                            : "Not sent here: it doesn't match this destination's filter."}
+                                        {destination.refused
+                                            ? "Not sent here: this destination takes only webhooks whose signature was checked, and this one's wasn't."
+                                            : destination.matches
+                                              ? 'Not sent here yet.'
+                                              : "Not sent here: it doesn't match this destination's filter."}
                                     </div>
                                 </div>
-                                {canSend && (
+                                {canSend && !destination.refused && (
                                     <Form action={`/webhooks/${webhook.id}/resends`} method="post">
                                         {({ processing }) => (
                                             <>
@@ -372,6 +387,11 @@ function DeliverySummary({
                   : 'Ask an admin to connect it again to resend it.'
         }`,
         replaced: 'Replaced by a newer resend to this destination.',
+        unchecked: `Not sent. This destination takes only webhooks whose signature was checked, and this one's wasn't. ${
+            admin
+                ? "To send it anyway, choose Send unchecked webhooks too on the destination's page, then resend."
+                : 'Ask an admin if it should go there.'
+        }`,
     };
 
     const text = {

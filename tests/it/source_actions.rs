@@ -33,6 +33,8 @@ fn destination_at(url: &str) -> DestinationInput {
         filter_values: None,
         rate_limit: None,
         rate_limit_per: None,
+        signing: None,
+        allow_unchecked: None,
         loaded_url: None,
         loaded_rate_limit: None,
         loaded_rate_limit_per: None,

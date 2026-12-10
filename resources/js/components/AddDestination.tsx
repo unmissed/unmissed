@@ -13,6 +13,7 @@ import {
     RateFields,
 } from '@/components/DestinationFields';
 import { LocalhostHint } from '@/components/LocalhostHint';
+import { senderName } from '@/components/SourceForm';
 import { Button, buttonClass, FieldError } from '@/components/ui';
 import { listOf } from '@/lib/format';
 import type { DestinationChoice, Source } from '@/types';
@@ -49,6 +50,8 @@ export default function AddDestination({
     };
     const [filtering, setFiltering] = useState(false);
     const [limiting, setLimiting] = useState(false);
+    const [signing, setSigning] = useState(true);
+    const sender = senderName(source.signature_scheme);
     const input = useRef<HTMLInputElement>(null);
     const id = useId();
     const url = form.data.url.trim();
@@ -80,7 +83,7 @@ export default function AddDestination({
                       filter_field: payload.filter_field,
                       filter_values: payload.filter_values,
                   }
-                : payload,
+                : { ...payload, signing },
         );
         form.post(existing ? `/sources/${source.id}/connections` : `/sources/${source.id}/destinations`, {
             errorBag: 'add-destination',
@@ -89,6 +92,7 @@ export default function AddDestination({
                 form.reset();
                 setFiltering(false);
                 setLimiting(false);
+                setSigning(true);
                 onCancel?.();
             },
         });
@@ -206,6 +210,29 @@ export default function AddDestination({
                     </Option>
                 )}
             </div>
+
+            {!existing && (
+                <div className="flex items-start gap-2.5 text-[13px] leading-5">
+                    <input
+                        id={`${id}-signing`}
+                        type="checkbox"
+                        checked={!signing}
+                        onChange={(event) => setSigning(!event.target.checked)}
+                        aria-describedby={`${id}-signing-hint`}
+                        className="mt-0.5 size-4 shrink-0 rounded accent-amber"
+                    />
+                    <div>
+                        <label htmlFor={`${id}-signing`} className="font-semibold text-fg">
+                            Pass on {sender}'s own signature
+                        </label>
+                        <p id={`${id}-signing-hint`} className="text-fg-subtle">
+                            {signing
+                                ? `Unmissed signs what it sends here instead, so your app checks one signature. Copy the secret from the destination's page.`
+                                : `Your app keeps checking ${sender}'s signature, and gets every webhook, checked or not.`}
+                        </p>
+                    </div>
+                </div>
+            )}
 
             <div className="flex flex-wrap items-center gap-2 pt-1">
                 <Button type="submit" disabled={form.processing}>

@@ -25,7 +25,7 @@ pub async fn store(me: Actor, source: Source, Query(filters): Query<EventFilters
     let resent = resends::bulk(&me, &filters.on(&source), None, false).await?;
 
     let toast = match resent.resent {
-        0 => "Nothing to resend: none of these match a destination.".to_owned(),
+        0 => "Nothing to resend: none of these match a destination that takes them.".to_owned(),
         1 => "Sending 1 webhook again now.".to_owned(),
         count => format!("Sending {count} webhooks again now."),
     };

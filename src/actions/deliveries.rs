@@ -9,9 +9,10 @@ use laravel::task;
 use laravel::time::Timestamp;
 use tracing::Instrument;
 
-use crate::actions::{agent_safe, alerts, metrics, webhooks};
+use crate::actions::{agent_safe, alerts, metrics, signatures, webhooks};
 use crate::models::{
-    Delivery, DeliveryAttempt, DeliveryId, DeliveryStatus, Destination, DestinationId, Source, Webhook, WebhookId,
+    Delivery, DeliveryAttempt, DeliveryId, DeliveryStatus, Destination, DestinationId, Source, StopReason, Webhook,
+    WebhookId,
 };
 
 const BACKOFF_SECONDS: [i64; 10] = [10, 30, 60, 300, 900, 1800, 3600, 7200, 14400, 28800];
@@ -36,6 +37,34 @@ const SKIPPED_HEADERS: [&str; 10] = [
     "accept-encoding",
     "proxy-connection",
 ];
+
+/// Headers that carry a sender's signature, or the parts it signs. A signed send leaves them out,
+/// so the app checks Unmissed's signature alone.
+const SENDER_SIGNATURE_HEADERS: [&str; 14] = [
+    "stripe-signature",
+    "x-hub-signature",
+    "x-hub-signature-256",
+    "x-shopify-hmac-sha256",
+    "x-slack-signature",
+    "x-slack-request-timestamp",
+    "webhook-id",
+    "webhook-timestamp",
+    "webhook-signature",
+    "svix-id",
+    "svix-timestamp",
+    "svix-signature",
+    "x-signature",
+    "x-cal-signature-256",
+];
+
+/// Whether a header carries the sender's signature, including the source's own signature or
+/// secret header, whatever it's called.
+fn is_senders_signature(name: &str, signature_header: Option<&str>) -> bool {
+    SENDER_SIGNATURE_HEADERS
+        .iter()
+        .any(|header| header.eq_ignore_ascii_case(name))
+        || signature_header.is_some_and(|header| header.eq_ignore_ascii_case(name))
+}
 
 /// Headers the sender's `Connection` header named. Like `Connection` itself, they were about the
 /// sender's hop to Unmissed, not the webhook.
@@ -81,13 +110,15 @@ struct Send {
 
 /// Queues each webhook to its destination, given as `(webhook_id, destination_id)`. One already
 /// waiting to go there is sent now rather than queued twice: the database keeps one unfinished send
-/// per webhook and destination, so two resends at once can't both queue it.
-pub async fn queue(sends: &[(WebhookId, DestinationId)]) -> laravel::Result<()> {
+/// per webhook and destination, so two resends at once can't both queue it. A destination that
+/// [refuses](Destination::refuses) a webhook doesn't get it. Returns the sends queued.
+pub async fn queue(sends: &[(WebhookId, DestinationId)]) -> laravel::Result<Vec<(WebhookId, DestinationId)>> {
     let mut sends = sends.to_vec();
     sends.sort_unstable();
     sends.dedup();
 
     let now = laravel::now().timestamp();
+    let mut queued = Vec::with_capacity(sends.len());
     for batch in sends.chunks(WRITE_BATCH) {
         let rows: Vec<Send> = batch
             .iter()
@@ -97,19 +128,25 @@ pub async fn queue(sends: &[(WebhookId, DestinationId)]) -> laravel::Result<()> 
                 destination_id,
             })
             .collect();
-        db::query!(
-            "INSERT INTO deliveries (id, webhook_id, destination_id, status, attempts_count, next_attempt_at, created_at, updated_at)
-             SELECT t.id, t.webhook_id, t.destination_id, 'pending', 0, {now}, {now}, {now}
-             FROM (VALUES {...rows(id, webhook_id, destination_id)}) AS t(id, webhook_id, destination_id)
-             ORDER BY t.webhook_id, t.destination_id
-             ON CONFLICT (webhook_id, destination_id) WHERE status IN ('pending', 'retrying')
-             DO UPDATE SET next_attempt_at = EXCLUDED.next_attempt_at, updated_at = EXCLUDED.updated_at"
-        )
-        .insert()
-        .await?;
+        queued.extend(
+            db::query!(
+                "INSERT INTO deliveries (id, webhook_id, destination_id, status, attempts_count, next_attempt_at, created_at, updated_at)
+                 SELECT t.id, t.webhook_id, t.destination_id, 'pending', 0, {now}, {now}, {now}
+                 FROM (VALUES {...rows(id, webhook_id, destination_id)}) AS t(id, webhook_id, destination_id)
+                 JOIN webhooks w ON w.id = t.webhook_id
+                 JOIN destinations dst ON dst.id = t.destination_id
+                 WHERE w.verified OR NOT dst.signing OR dst.allow_unchecked
+                 ORDER BY t.webhook_id, t.destination_id
+                 ON CONFLICT (webhook_id, destination_id) WHERE status IN ('pending', 'retrying')
+                 DO UPDATE SET next_attempt_at = EXCLUDED.next_attempt_at, updated_at = EXCLUDED.updated_at
+                 RETURNING webhook_id, destination_id"
+            )
+            .select_as::<(WebhookId, DestinationId)>()
+            .await?,
+        );
     }
 
-    Ok(())
+    Ok(queued)
 }
 
 /// Claims due deliveries for this worker, holding back any destination that has used up its rate limit...
@@ -189,27 +226,46 @@ pub async fn deliver(mut delivery: Delivery) -> laravel::Result<()> {
     let Some(destination) = Destination::find(delivery.destination_id).await? else {
         return Ok(());
     };
+    // Signing may have been turned on since this was queued.
+    if destination.refuses(&webhook) {
+        return refuse(&mut delivery).await;
+    }
 
     // A Supabase secret isn't saved with the webhook, so it's put back for an app that checks it too,
     // but only on a webhook that passed the check: a rejected one resent anyway could be forged.
+    // A signed send carries Unmissed's signature instead.
     let passed = webhook.rejection.is_none();
     let source = Source::find(webhook.source_id).await?;
-    let secret_header = source.as_ref().filter(|_| passed).and_then(|source| {
-        let name = source.secret_header()?.to_owned();
-        Some((name, source.secret().readable()?))
-    });
+    let secret_header = source
+        .as_ref()
+        .filter(|_| passed && !destination.signing)
+        .and_then(|source| {
+            let name = source.secret_header()?.to_owned();
+            Some((name, source.secret().readable()?))
+        });
     let signature_header = source.as_ref().and_then(|source| source.signature_header.as_deref());
 
     let number = delivery.attempts_count + 1;
     let started_at = laravel::now().timestamp();
-    let outcome = send(
-        &webhook,
-        secret_header.as_ref(),
-        signature_header,
-        &destination.url,
-        number,
-    )
-    .await;
+    let outcome = match signing(&destination) {
+        Ok(signing) => {
+            send(
+                &webhook,
+                secret_header.as_ref(),
+                signature_header,
+                signing.as_deref(),
+                &destination.url,
+                number,
+            )
+            .await
+        }
+        Err(error) => Outcome {
+            status_code: None,
+            error: Some(error.to_owned()),
+            response_body: None,
+            duration_ms: 0,
+        },
+    };
 
     if outcome.is_success() {
         let recorded = db::transaction(async |_| {
@@ -318,6 +374,10 @@ pub async fn deliver(mut delivery: Delivery) -> laravel::Result<()> {
     if failure == Failure::Stopped {
         return Ok(());
     }
+    // Nothing was sent, so the app isn't down: the destination's page says what to do instead.
+    if outcome.error.as_deref() == Some(UNREADABLE_SECRET) {
+        return Ok(());
+    }
 
     let problem = match (outcome.status_code, &outcome.error) {
         (Some(code), _) => format!("it answered {code}"),
@@ -329,6 +389,43 @@ pub async fn deliver(mut delivery: Delivery) -> laravel::Result<()> {
     }
 
     Ok(())
+}
+
+/// The secrets to sign a send to this destination with, or none when it doesn't sign. One whose
+/// secret this server can't read isn't sent at all, since it would go without the signature its
+/// app expects.
+fn signing(destination: &Destination) -> Result<Option<Vec<String>>, &'static str> {
+    if !destination.signing {
+        return Ok(None);
+    }
+
+    destination.signing_secrets().map(Some).ok_or(UNREADABLE_SECRET)
+}
+
+pub const UNREADABLE_SECRET: &str =
+    "The destination's signing secret can't be read with this server's key. Rotate it on the destination's page.";
+
+/// Stops a delivery to a destination that no longer takes its webhook, without sending it. One
+/// never tried has nothing to keep, so it goes, as on a disconnect, rather than counting as failed.
+async fn refuse(delivery: &mut Delivery) -> laravel::Result<()> {
+    db::transaction(async |_| {
+        if !still_held(delivery).await?.is_some_and(|status| is_unfinished(&status)) {
+            return Ok(());
+        }
+        if delivery.attempts_count == 0 {
+            Delivery::query().filter(Delivery::id.eq(delivery.id)).delete().await?;
+        } else {
+            update!(delivery {
+                status: DeliveryStatus::Failed,
+                locked_until: None::<Timestamp>,
+                last_error: StopReason::Unchecked.message(),
+            })
+            .await?;
+        }
+
+        Ok(())
+    })
+    .await
 }
 
 /// Locks the delivery and returns its status while this worker may still record its send. Once the
@@ -421,6 +518,7 @@ async fn send(
     webhook: &Webhook,
     secret_header: Option<&(String, String)>,
     signature_header: Option<&str>,
+    signing: Option<&[String]>,
     url: &str,
     attempt: i32,
 ) -> Outcome {
@@ -441,6 +539,7 @@ async fn send(
     let forwarded: Vec<(String, String)> = headers
         .into_iter()
         .filter(|(name, _)| !SKIPPED_HEADERS.contains(&name.as_str()) && !hop_by_hop.contains(name))
+        .filter(|(name, _)| signing.is_none() || !is_senders_signature(name, signature_header))
         .map(|(name, value)| match secret_header {
             Some((header, secret)) if name.eq_ignore_ascii_case(header) && value == webhooks::HIDDEN => {
                 (name, secret.clone())
@@ -452,9 +551,20 @@ async fn send(
         request = request.header(name, value);
     }
 
-    let request = request
+    let mut request = request
         .header("x-unmissed-webhook-id", webhook.id.to_string())
         .header("x-unmissed-attempt", attempt.to_string());
+    if let Some(secrets) = signing {
+        let id = webhook.id.to_string();
+        let timestamp = laravel::now().timestamp().as_second();
+        // A secret Unmissed made always reads as one, so there's always a signature.
+        if let Some(signature) = signatures::sign(secrets, &id, timestamp, &webhook.body) {
+            request = request
+                .header("webhook-id", id)
+                .header("webhook-timestamp", timestamp.to_string())
+                .header("webhook-signature", signature);
+        }
+    }
 
     let span = tracing::info_span!("deliver", otel.name = "deliver", webhook.id = %webhook.id);
     crate::telemetry::continue_senders_trace(&span, &forwarded);

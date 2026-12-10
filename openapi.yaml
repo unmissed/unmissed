@@ -726,7 +726,7 @@ paths:
             operationId: updateDestination
             summary: Change a destination
             description: |
-                Changes the destination's URL or rate limit, for every source sending there. Each
+                Changes the destination's URL, rate limit or signing, for every source sending there. Each
                 setting left out keeps its value, so a change without `url` never touches the URL,
                 which the API only shows masked.
 
@@ -1955,7 +1955,10 @@ components:
                 forward_url:
                     type: [string, 'null']
                     maxLength: 2048
-                    description: Also adds a destination at this URL, so the source's webhooks go to your app.
+                    description: >-
+                        Also adds a destination at this URL, so the source's webhooks go to your app. Like
+                        any new destination, it's signed by Unmissed and gets only webhooks whose
+                        signature was checked.
                 signature_scheme:
                     oneOf:
                         - $ref: '#/components/schemas/SignatureScheme'
@@ -2137,6 +2140,8 @@ components:
                 - url
                 - rate_limit
                 - rate_limit_per
+                - signing
+                - allow_unchecked
                 - down_since
                 - last_delivered_at
                 - sources
@@ -2154,6 +2159,19 @@ components:
                 rate_limit_per:
                     type: [string, 'null']
                     enum: [second, minute, null]
+                signing:
+                    type: boolean
+                    description: >-
+                        Whether Unmissed signs what it sends here with Standard Webhooks headers
+                        (`webhook-id`, `webhook-timestamp`, `webhook-signature`) in place of the sender's
+                        own signature headers. The signing secret is never shown through the API: an admin
+                        copies it from the destination's page in Unmissed.
+                allow_unchecked:
+                    type: boolean
+                    description: >-
+                        While `signing`, whether webhooks whose signature Unmissed didn't check still come
+                        here: those from a source with no signature check or no signing secret yet, and
+                        failed ones forwarded anyway.
                 down_since:
                     type: [string, 'null']
                     format: date-time
@@ -2207,6 +2225,12 @@ components:
                     type: [string, 'null']
                     enum: [second, minute, null]
                     description: '`second` when left out.'
+                signing:
+                    type: boolean
+                    description: Whether Unmissed signs what it sends there. `true` when left out.
+                allow_unchecked:
+                    type: boolean
+                    description: While signing, whether webhooks whose signature wasn't checked still go there. `false` when left out.
         DestinationChanges:
             type: object
             description: Only the settings to change. Each one left out keeps its value.
@@ -2222,6 +2246,13 @@ components:
                 rate_limit_per:
                     type: [string, 'null']
                     enum: [second, minute, null]
+                signing:
+                    type: boolean
+                    description: >-
+                        Turning it on stops passing on the sender's signature headers, like
+                        `Stripe-Signature`, so update an app that checks them first.
+                allow_unchecked:
+                    type: boolean
         DeletedDestination:
             type: object
             required: [deleted, message]
@@ -2424,7 +2455,7 @@ components:
             additionalProperties: false
         WebhookDestination:
             type: object
-            required: [id, url, matches]
+            required: [id, url, matches, refused]
             properties:
                 id:
                     $ref: '#/components/schemas/DestinationId'
@@ -2434,6 +2465,11 @@ components:
                 matches:
                     type: boolean
                     description: Whether the destination's filter takes this webhook.
+                refused:
+                    type: boolean
+                    description: >-
+                        Whether the destination turns this webhook away. A destination that signs takes only
+                        webhooks whose signature Unmissed checked, unless it allows unchecked ones.
             additionalProperties: false
         Delivery:
             type: object

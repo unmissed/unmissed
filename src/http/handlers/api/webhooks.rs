@@ -150,6 +150,9 @@ pub struct DestinationView {
     pub id: DestinationId,
     pub url: String,
     pub matches: bool,
+    /// Whether the destination turns this webhook away: it signs, and this webhook's signature
+    /// wasn't checked.
+    pub refused: bool,
 }
 
 #[derive(Serialize)]
@@ -216,11 +219,18 @@ pub async fn details(me: &Actor, webhook: Webhook, full: bool) -> laravel::Resul
         created_at: webhook.created_at,
         destinations: destinations
             .into_iter()
-            .map(|DestinationForWebhook { destination, matches }| DestinationView {
-                id: destination.id,
-                url: agent_safe::url(&destination.url),
-                matches,
-            })
+            .map(
+                |DestinationForWebhook {
+                     destination,
+                     matches,
+                     refused,
+                 }| DestinationView {
+                    id: destination.id,
+                    url: agent_safe::url(&destination.url),
+                    matches,
+                    refused,
+                },
+            )
             .collect(),
         deliveries: deliveries
             .into_iter()

@@ -77,7 +77,18 @@ describe('AddDestination', () => {
         await submit();
 
         expect(sent().url).toBe('/sources/src_01jf3k8v9q2w7x4m5n6p8r0t1y/destinations');
-        expect(sent().data).toMatchObject({ url: 'https://app.test/new' });
+        expect(sent().data).toMatchObject({ url: 'https://app.test/new', signing: true });
+    });
+
+    it("passes on the sender's signature when asked", async () => {
+        expect(container.textContent).toContain('Unmissed signs what it sends here instead');
+        await type('https://app.test/new');
+        const keep = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+        await act(async () => keep.click());
+        expect(container.textContent).toContain("Your app keeps checking Stripe's signature");
+        await submit();
+
+        expect(sent().data).toMatchObject({ url: 'https://app.test/new', signing: false });
     });
 
     it('connects the existing destination when its URL is typed exactly', async () => {

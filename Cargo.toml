@@ -43,8 +43,13 @@ tracing-opentelemetry = "0.34"
 url = { version = "2.5", features = ["serde"] }
 
 [dev-dependencies]
+# Headers for the Standard Webhooks verifier.
+http = "1"
 # Without default features, so `serde_json` keeps its own key order in test builds.
 oas3 = { version = "0.22", default-features = false, features = ["yaml-spec"] }
+# The official Standard Webhooks library, so tests check signed deliveries as apps will, not
+# against Unmissed's own signer.
+standardwebhooks = "1.4.2"
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
 [profile.dev]

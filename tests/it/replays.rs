@@ -357,7 +357,7 @@ async fn webhooks_from_before_the_first_destination_can_be_sent_once_there_is_on
 
     app.post(&tab)
         .acting_as(&admin)
-        .form([("url", "https://app.test/webhooks")])
+        .form([("url", "https://app.test/webhooks"), ("signing", "false")])
         .await
         .assert_redirect();
     receive(&source, "c").await?;

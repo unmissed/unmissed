@@ -369,7 +369,7 @@ async fn a_webhook_goes_to_every_destination_and_can_be_resent_to_one(app: Appli
         .await?;
     app.post(format!("/sources/{}/destinations", source.id))
         .acting_as(&user)
-        .form([("url", "https://analytics.test/hook")])
+        .form([("url", "https://analytics.test/hook"), ("signing", "false")])
         .await
         .assert_redirect();
     let destinations = source.destinations().await?;

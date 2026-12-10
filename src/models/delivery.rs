@@ -38,6 +38,8 @@ pub struct Delivery {
 pub enum StopReason {
     Disconnected,
     Replaced,
+    /// The destination signs, and takes only webhooks that passed a signature check.
+    Unchecked,
 }
 
 impl StopReason {
@@ -45,6 +47,9 @@ impl StopReason {
         match self {
             StopReason::Disconnected => "Stopped when this destination was disconnected.",
             StopReason::Replaced => "Replaced by a newer resend to this destination.",
+            StopReason::Unchecked => {
+                "Not sent. This destination takes only webhooks whose signature was checked, and this one's wasn't."
+            }
         }
     }
 }
@@ -55,7 +60,7 @@ impl Delivery {
             return None;
         }
 
-        [StopReason::Disconnected, StopReason::Replaced]
+        [StopReason::Disconnected, StopReason::Replaced, StopReason::Unchecked]
             .into_iter()
             .find(|reason| self.last_error.as_deref() == Some(reason.message()))
     }

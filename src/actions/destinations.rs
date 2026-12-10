@@ -45,6 +45,16 @@ pub struct DestinationInput {
     pub rate_limit: Option<i32>,
     #[validate(invalid = "Choose per second or per minute.")]
     pub rate_limit_per: Option<RatePer>,
+    /// Whether Unmissed signs what it sends there. A new destination signs unless told not to; left
+    /// out of a change, it stays as it is.
+    #[fill(skip)]
+    #[validate(invalid = "Choose true or false.")]
+    pub signing: Option<bool>,
+    /// While it signs, whether webhooks whose signature wasn't checked still go there. Off for a new
+    /// destination unless told otherwise; left out of a change, it stays as it is.
+    #[fill(skip)]
+    #[validate(invalid = "Choose true or false.")]
+    pub allow_unchecked: Option<bool>,
     /// The settings as the page showed them. Another source's page may have changed them since,
     /// so a setting left as it was keeps its current value.
     #[fill(skip)]
@@ -72,6 +82,8 @@ impl DestinationInput {
             filter_values: None,
             rate_limit: destination.rate_limit,
             rate_limit_per: destination.rate_limit_per,
+            signing: None,
+            allow_unchecked: None,
             loaded_url: Some(destination.url.clone()),
             loaded_rate_limit: destination.rate_limit,
             loaded_rate_limit_per: destination.rate_limit_per,
@@ -125,7 +137,7 @@ pub struct Updated {
 
 pub enum Deletion {
     Deleted {
-        destination: Destination,
+        destination: Box<Destination>,
         deliveries: i64,
     },
     /// A source still sends there. It has to be disconnected first.
@@ -236,7 +248,14 @@ pub async fn create(actor: &Actor, input: DestinationInput, to: Option<&Source>)
             }
         }
 
-        let destination = create!(Destination { ..&input }).await?;
+        let signing = input.signing.unwrap_or(true);
+        let destination = create!(Destination {
+            signing: signing,
+            allow_unchecked: input.allow_unchecked.unwrap_or(false),
+            signing_secret: signing.then(Destination::new_secret).transpose()?,
+            ..&input
+        })
+        .await?;
         let connection = match to {
             Some(source) => Some(
                 create!(Connection {
@@ -306,6 +325,25 @@ pub async fn update(
         let filtered_before = connection.clone();
 
         update!(destination { ..&input }).await?;
+        if let Some(signing) = input.signing.filter(|&signing| signing != destination.signing) {
+            // Turning signing on for the first time makes its secret.
+            let secret = match &destination.signing_secret {
+                Some(secret) => Some(secret.clone()),
+                None if signing => Some(Destination::new_secret()?),
+                None => None,
+            };
+            update!(destination {
+                signing: signing,
+                signing_secret: secret,
+            })
+            .await?;
+        }
+        if let Some(allow) = input
+            .allow_unchecked
+            .filter(|&allow| allow != destination.allow_unchecked)
+        {
+            update!(destination { allow_unchecked: allow }).await?;
+        }
         if moved {
             // An outage was the old host's. The new one alerts on its own if it fails too.
             update!(destination {
@@ -346,6 +384,46 @@ pub async fn update(
     .await
 }
 
+/// A destination's signing secret, for an Admin signed in to the app. API tokens and connected
+/// apps never get it, whoever they act for.
+pub fn secret(actor: &Actor, destination: &Destination) -> Option<String> {
+    if actor.role() != Role::Admin || actor.is_agent() {
+        return None;
+    }
+
+    destination.secret()
+}
+
+/// Gives a destination a new signing secret. For a day, sends carry signatures from the old one
+/// and the new one, so its app can switch over without missing a webhook.
+pub async fn rotate_secret(actor: &Actor, destination: &Destination) -> laravel::Result<Destination> {
+    actor.authorize(TeamPolicy::manage, ()).await?;
+    if actor.is_agent() {
+        laravel::abort!(403, "Rotate a destination's signing secret from its page in Unmissed.");
+    }
+
+    db::transaction(async |_| {
+        let mut destination = locked(destination).await?;
+        // Rotating again within the day ends the older secret's day now: only the one being replaced
+        // keeps signing alongside the new one. The page warns before it happens.
+        let previous = destination.signing_secret.clone();
+        update!(destination {
+            previous_signing_secret: previous,
+            signing_secret: Some(Destination::new_secret()?),
+            secret_rotated_at: laravel::now(),
+        })
+        .await?;
+        audit::record(
+            Some(actor),
+            Entry::new(AuditAction::DestinationSecretRotated).on(destination.id, audit::url(&destination.url)),
+        )
+        .await?;
+
+        Ok(destination)
+    })
+    .await
+}
+
 /// Deletes a destination no source sends to any more, with its deliveries.
 pub async fn delete(actor: &Actor, destination: &Destination) -> laravel::Result<Deletion> {
     actor.authorize(TeamPolicy::manage, ()).await?;
@@ -373,7 +451,7 @@ pub async fn delete(actor: &Actor, destination: &Destination) -> laravel::Result
         destination.clone().delete().await?;
 
         Ok(Deletion::Deleted {
-            destination,
+            destination: Box::new(destination),
             deliveries,
         })
     })

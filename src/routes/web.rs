@@ -46,8 +46,11 @@ pub fn routes(route: &mut Router) {
         resource!(sources::destinations::{index, store, update, destroy});
         resource!(sources::connections::{store});
         resource!(destinations::{index, show, destroy});
+        resource!(destinations::signing::{update}).single();
+        resource!(destinations::secret::{store}).single();
         resource!(sources::replays::{store});
         resource!(sources::backlog::{store});
+        resource!(sources::test_webhooks::{store}).middleware(Throttle::per_minute(10).bucket("test-webhooks"));
         resource!(alerts::{index, store, update, destroy});
         resource!(alerts::pause::{store, destroy}).single();
         // Each test calls out to whatever URL was typed.

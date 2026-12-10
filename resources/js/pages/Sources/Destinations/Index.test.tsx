@@ -23,6 +23,8 @@ const destination: ConnectedDestination = {
     rate_limit: null,
     rate_limit_per: null,
     last_delivered_at: null,
+    signing: true,
+    allow_unchecked: false,
     filter_on: null,
     filter_field: null,
     filter_values: null,
@@ -40,7 +42,14 @@ beforeEach(async () => {
     root = createRoot(container);
     await act(async () =>
         root.render(
-            <Index source={source} receiving_url={null} destinations={[destination]} others={[]} backlog={0} />,
+            <Index
+                source={source}
+                receiving_url={null}
+                destinations={[destination]}
+                others={[]}
+                backlog={0}
+                signatures_checked
+            />,
         ),
     );
 });
@@ -89,5 +98,28 @@ describe('the destinations page', () => {
         expect((options as { data: Record<string, unknown> }).data).toMatchObject({
             url: 'http://host.docker.internal:3000/hooks',
         });
+    });
+
+    it('lets a destination take unchecked webhooks in one click', async () => {
+        expect(container.textContent).not.toContain('Send unchecked webhooks too');
+        await act(async () =>
+            root.render(
+                <Index
+                    source={source}
+                    receiving_url={null}
+                    destinations={[destination]}
+                    others={[]}
+                    backlog={0}
+                    signatures_checked={false}
+                />,
+            ),
+        );
+        expect(container.textContent).toContain('Gets none of these webhooks');
+
+        await click('Send unchecked webhooks too');
+
+        const [url, options] = visit.mock.calls.at(-1)!;
+        expect(url instanceof URL ? url.pathname : url).toBe('/destinations/dst_01jf3k8v9q2w7x4m5n6p8r0t11/signing');
+        expect(options).toMatchObject({ method: 'put', data: { signing: true, allow_unchecked: true } });
     });
 });

@@ -143,8 +143,8 @@ pub fn source_settings(source: &Source) -> Vec<Change> {
     settings
 }
 
-/// A destination's settings, and one source's filter for it, as changes from nothing. Only what's
-/// set, since an unlimited, unfiltered destination is the usual case.
+/// A destination's settings, and one source's filter for it, as changes from nothing. Only what
+/// differs from the usual unlimited, unfiltered, signing destination.
 pub fn destination_settings(
     destination: Option<&Destination>,
     filtered: Option<(&Connection, &Source)>,
@@ -153,6 +153,14 @@ pub fn destination_settings(
 
     if let Some(destination) = destination.filter(|destination| destination.rate_limit.is_some()) {
         settings.push(setting("rate_limit", rate(destination)));
+    }
+    if let Some(destination) = destination {
+        if !destination.signing {
+            settings.push(setting("signing", on_off(false)));
+        }
+        if destination.allow_unchecked {
+            settings.push(setting("allow_unchecked", on_off(true)));
+        }
     }
     if let Some((connection, source)) = filtered.filter(|(connection, _)| connection.filter_values.is_some()) {
         settings.push(setting("filter", filter(connection, source)));
@@ -218,8 +226,24 @@ pub fn destination_changes(before: &Destination, after: &Destination) -> Vec<Cha
         differ(&mut changes, "url", Some(from), Some(to));
     }
     differ(&mut changes, "rate_limit", Some(rate(before)), Some(rate(after)));
+    differ(
+        &mut changes,
+        "signing",
+        Some(on_off(before.signing)),
+        Some(on_off(after.signing)),
+    );
+    differ(
+        &mut changes,
+        "allow_unchecked",
+        Some(on_off(before.allow_unchecked)),
+        Some(on_off(after.allow_unchecked)),
+    );
 
     changes
+}
+
+fn on_off(on: bool) -> String {
+    if on { "on" } else { "off" }.to_owned()
 }
 
 /// What an alert edit changed. A URL is kept as its host only, so a new secret in the same
