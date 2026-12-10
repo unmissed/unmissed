@@ -402,7 +402,7 @@ async fn save(actor: &Actor, source: &Source, edit: impl Fn(&Source) -> SourceIn
 pub async fn delete(actor: &Actor, source: Source) -> laravel::Result<Deleted> {
     actor.authorize(TeamPolicy::manage, ()).await?;
 
-    db::transaction(async |_| {
+    let deleted = db::transaction(async |_| {
         // Holds off webhooks arriving for it meanwhile, so the count is what's deleted. Someone
         // may have deleted it first.
         let locked = db::query!("SELECT id FROM sources WHERE id = {source.id} FOR UPDATE")
@@ -434,7 +434,32 @@ pub async fn delete(actor: &Actor, source: Source) -> laravel::Result<Deleted> {
             disconnected,
         })
     })
-    .await
+    .await?;
+
+    // Nothing can be held for one no source sends to now, so it isn't down for anyone. Done after
+    // the delete commits, so a large delete doesn't hold up sends to destinations other sources
+    // share, and in id order, as a send or a disconnect locks a destination before its deliveries.
+    // A down alert can't reopen one with no sources meanwhile.
+    let former = &deleted.disconnected;
+    if !former.is_empty() {
+        db::transaction(async |_| {
+            for &id in former {
+                db::query!("SELECT id FROM destinations WHERE id = {id} FOR NO KEY UPDATE")
+                    .statement()
+                    .await?;
+            }
+            db::query!(
+                "UPDATE destinations d SET alerted_at = NULL
+                 WHERE d.id IN ({...former}) AND d.alerted_at IS NOT NULL
+                   AND NOT EXISTS (SELECT 1 FROM connections c WHERE c.destination_id = d.id)"
+            )
+            .statement()
+            .await
+        })
+        .await?;
+    }
+
+    Ok(deleted)
 }
 
 /// The secret as the API describes it: whether one is set, and whether this server can read it.

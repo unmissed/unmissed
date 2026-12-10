@@ -349,8 +349,8 @@ async fn fixing_a_down_apps_address_sends_what_it_missed_there_now(app: Applicat
         );
 
     assert_eq!(due_now().await?, 2);
-    // Still down until the new address works, so every alert still hears when it's back.
-    assert!(Destination::find_or_fail(destination.id).await?.alerted_at.is_some());
+    // The outage was old.test's, so new.test doesn't start out down.
+    assert!(Destination::find_or_fail(destination.id).await?.alerted_at.is_none());
 
     deliveries::work(10, 1).await?;
 
@@ -362,11 +362,46 @@ async fn fixing_a_down_apps_address_sends_what_it_missed_there_now(app: Applicat
     http.assert_sent_count(4);
     http.assert_sent(|request| request.url() == "https://new.test/webhooks");
     assert!(Destination::find_or_fail(destination.id).await?.alerted_at.is_none());
+    mail.assert_nothing_sent();
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_mail)]
+async fn a_new_address_that_fails_too_goes_down_under_its_own_name(app: Application) -> laravel::Result<()> {
+    let mail = mail::fake();
+    let _http = client::fake().with("old.test/*", 503).with("new.test/*", 503);
+    alert_by_email().await?;
+    let source = Source::factory()
+        .forwarding_to("https://old.test/webhooks")
+        .create()
+        .await?;
+    webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
+    for _ in 0..alerts::DOWN_AFTER_ATTEMPTS {
+        deliveries::work(10, 1).await?;
+        app.travel(1.hours());
+    }
     mail.assert_sent_times::<AlertMessage>(1);
+    let destination = source.destinations().await?.remove(0);
+
+    edit_destination(&app, &destination, "https://new.test/webhooks", "")
+        .await?
+        .assert_ok();
+    assert!(Destination::find_or_fail(destination.id).await?.alerted_at.is_none());
+
+    // One blip at the new address doesn't page anyone, whatever the old one did.
+    for _ in 1..alerts::DOWN_AFTER_ATTEMPTS {
+        deliveries::work(10, 1).await?;
+        app.travel(1.hours());
+    }
+    assert!(Destination::find_or_fail(destination.id).await?.alerted_at.is_none());
+    mail.assert_sent_times::<AlertMessage>(1);
+
+    deliveries::work(10, 1).await?;
+    assert!(Destination::find_or_fail(destination.id).await?.alerted_at.is_some());
+    mail.assert_sent_times::<AlertMessage>(2);
     mail.assert_sent_where::<AlertMessage>(|sent| {
-        sent.has_to("ops@example.com")
-            && sent.mailable().event == "destination.recovered"
-            && sent.subject() == "new.test is back"
+        sent.mailable().event == "destination.down" && sent.subject() == "new.test isn't accepting webhooks"
     });
 
     Ok(())
@@ -383,6 +418,11 @@ async fn a_late_answer_from_the_old_address_leaves_the_new_one_alone(app: Applic
     edit_destination(&app, &stale, "https://new.test/webhooks", "")
         .await?
         .assert_ok();
+    // The new address is down too.
+    let now = laravel::now().timestamp();
+    db::query!("UPDATE destinations SET alerted_at = {now}")
+        .statement()
+        .await?;
 
     alerts::delivered(&stale).await?;
     assert!(Destination::find_or_fail(stale.id).await?.alerted_at.is_some());
@@ -395,6 +435,27 @@ async fn a_late_answer_from_the_old_address_leaves_the_new_one_alone(app: Applic
     alerts::failed(&stale, &delivery, "it answered 503").await?;
     assert!(Destination::find_or_fail(stale.id).await?.alerted_at.is_none());
 
+    mail.assert_nothing_sent();
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_mail)]
+async fn a_destination_no_source_sends_to_doesnt_go_down(_app: Application) -> laravel::Result<()> {
+    let mail = mail::fake();
+    let _http = client::fake().with("old.test/*", 503);
+    alert_by_email().await?;
+    let destination = held_for_hours("https://old.test/webhooks", 1).await?;
+    db::query!("UPDATE destinations SET alerted_at = NULL")
+        .statement()
+        .await?;
+    db::query!("DELETE FROM connections").statement().await?;
+
+    let mut delivery = Delivery::query().first().await?.unwrap();
+    delivery.attempts_count = alerts::DOWN_AFTER_ATTEMPTS;
+    alerts::failed(&destination, &delivery, "it answered 503").await?;
+
+    assert!(Destination::find_or_fail(destination.id).await?.alerted_at.is_none());
     mail.assert_nothing_sent();
 
     Ok(())

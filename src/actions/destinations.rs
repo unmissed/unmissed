@@ -4,6 +4,7 @@
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;
+use laravel::time::Timestamp;
 use laravel::validation::{Validate, ValidatesRequest, invalid};
 use serde_json::json;
 
@@ -305,6 +306,13 @@ pub async fn update(
         let filtered_before = connection.clone();
 
         update!(destination { ..&input }).await?;
+        if moved {
+            // An outage was the old host's. The new one alerts on its own if it fails too.
+            update!(destination {
+                alerted_at: None::<Timestamp>
+            })
+            .await?;
+        }
         if let Some(connection) = connection.as_mut() {
             refilter(connection, &filter).await?;
         }

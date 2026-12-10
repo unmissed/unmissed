@@ -40,14 +40,29 @@ pub async fn failed(destination: &Destination, delivery: &Delivery, problem: &st
     }
 
     // Anything delivered since this one arrived means the app is up and only this payload is refused...
+    // One no source sends to any more holds nothing, so it isn't down for anyone, and nothing would
+    // close the outage. Locked first, as a disconnect or a source delete locks it, so the check
+    // below sees the connections they left. Tries at an address it has since moved from say
+    // nothing about this one, so they don't count towards the ones in a row.
     let now = laravel::now().timestamp();
-    let opened = db::query!(
-        "UPDATE destinations SET alerted_at = {now}
-         WHERE id = {destination.id} AND url = {destination.url} AND alerted_at IS NULL
-           AND (last_delivered_at IS NULL OR last_delivered_at <= {delivery.created_at})
-         RETURNING id"
-    )
-    .update_returning_all_as::<DestinationId>()
+    let recent = delivery.attempts_count - DOWN_AFTER_ATTEMPTS;
+    let opened = db::transaction(async |_| {
+        db::query!("SELECT id FROM destinations WHERE id = {destination.id} FOR NO KEY UPDATE")
+            .statement()
+            .await?;
+
+        db::query!(
+            "UPDATE destinations SET alerted_at = {now}
+             WHERE id = {destination.id} AND url = {destination.url} AND alerted_at IS NULL
+               AND (last_delivered_at IS NULL OR last_delivered_at <= {delivery.created_at})
+               AND EXISTS (SELECT 1 FROM connections WHERE destination_id = {destination.id})
+               AND NOT EXISTS (SELECT 1 FROM delivery_attempts
+                               WHERE delivery_id = {delivery.id} AND number > {recent} AND url <> {destination.url})
+             RETURNING id"
+        )
+        .update_returning_all_as::<DestinationId>()
+        .await
+    })
     .await?;
 
     if opened.is_empty() {

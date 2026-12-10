@@ -251,10 +251,10 @@ async fn the_database_keeps_one_unfinished_send_per_destination(_app: Applicatio
 }
 
 #[laravel::test]
-async fn a_send_out_when_another_is_queued_stops_on_failure(_app: Application) -> laravel::Result<()> {
+async fn a_stopped_send_leaves_the_one_queued_after_it(_app: Application) -> laravel::Result<()> {
     let _http = fake_apps();
     let (source, webhook) = half_failed().await?;
-    // Stopped while out, say by a disconnect, then queued again by a resend.
+    // Stopped, say by a disconnect, then queued again by a resend.
     let (app_test, out) = given_up(&source).await?;
     let person = Actor::session(User::factory().member().create().await?);
     resends::one(&person, &webhook, Some(app_test)).await?;
@@ -270,8 +270,8 @@ async fn a_send_out_when_another_is_queued_stops_on_failure(_app: Application) -
 }
 
 #[laravel::test]
-async fn a_send_stopped_while_out_stays_stopped(_app: Application) -> laravel::Result<()> {
-    let _http = fake_apps();
+async fn a_send_stopped_before_it_goes_isnt_sent(_app: Application) -> laravel::Result<()> {
+    let http = fake_apps();
     let (source, _) = half_failed().await?;
     let (_, out) = given_up(&source).await?;
 
@@ -279,7 +279,8 @@ async fn a_send_stopped_while_out_stays_stopped(_app: Application) -> laravel::R
 
     let stopped = Delivery::find_or_fail(out.id).await?;
     assert_eq!(stopped.status, DeliveryStatus::Failed);
-    assert_eq!(stopped.attempts_count, 2);
+    assert_eq!(stopped.attempts_count, 1);
+    http.assert_sent_count(2);
 
     Ok(())
 }

@@ -1,6 +1,9 @@
 use app::actions::actor::Actor;
-use app::actions::{connections, deliveries, webhooks};
-use app::models::{ApiToken, Delivery, DeliveryStatus, Source, StopReason, User, Webhook};
+use app::actions::{alerts, connections, deliveries, webhooks};
+use app::models::{
+    Alert, AlertKind, ApiToken, Delivery, DeliveryStatus, Destination, Source, StopReason, User, Webhook,
+};
+use laravel::db;
 use laravel::http::client;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
@@ -32,6 +35,78 @@ async fn retrying() -> laravel::Result<(Source, Webhook, Delivery)> {
     assert_eq!(delivery.status, DeliveryStatus::Retrying);
 
     Ok((source, webhook, delivery))
+}
+
+#[laravel::test]
+async fn a_send_stopped_after_a_worker_claimed_it_never_goes(app: Application) -> laravel::Result<()> {
+    let http = client::fake().with("app.test/*", 500);
+    let admin = Actor::session(User::factory().create().await?);
+    let (source, _, delivery) = retrying().await?;
+    let destination = source.destinations().await?.remove(0);
+    app.travel(1.minutes());
+    let claimed = deliveries::claim(10).await?.remove(0);
+
+    connections::disconnect(&admin, &source, &destination).await?;
+    deliveries::deliver(claimed).await?;
+
+    http.assert_sent_count(1);
+    let stopped = Delivery::find_or_fail(delivery.id).await?;
+    assert_eq!(stopped.status, DeliveryStatus::Failed);
+    assert_eq!(stopped.stop_reason(), Some(StopReason::Disconnected));
+    assert_eq!(stopped.attempts_count, 1);
+    assert_eq!(stopped.locked_until, None);
+
+    Ok(())
+}
+
+/// A test's queries take turns on its one connection, in the order they ask for it, so the stop
+/// lands right after the worker checks the delivery is still its own and before it sends. A
+/// disconnect does the same, as one statement here since a test can't run two transactions at once.
+#[laravel::test]
+async fn a_send_stopped_while_out_doesnt_take_its_destination_down(app: Application) -> laravel::Result<()> {
+    let http = client::fake().with("app.test/*", 500).with("alerts.test/*", 200);
+    create!(Alert {
+        name: "Hook",
+        kind: AlertKind::Webhook,
+        target: "https://alerts.test/hook"
+    })
+    .await?;
+    let (source, _, mut delivery) = retrying().await?;
+    let destination = source.destinations().await?.remove(0);
+    // Another source still sends there, so only the stop keeps it from counting as down.
+    Source::factory().create().await?.connect(&destination).await?;
+    update!(delivery {
+        attempts_count: alerts::DOWN_AFTER_ATTEMPTS - 1
+    })
+    .await?;
+    app.travel(1.minutes());
+    let claimed = deliveries::claim(10).await?.remove(0);
+
+    let reason = StopReason::Disconnected.message();
+    let (delivered, disconnected) = tokio::join!(
+        deliveries::deliver(claimed),
+        db::query!(
+            "WITH stopped AS (
+                 UPDATE deliveries SET status = 'failed', locked_until = NULL, last_error = {reason}
+                 WHERE id = {delivery.id}
+             )
+             DELETE FROM connections WHERE source_id = {source.id}"
+        )
+        .statement(),
+    );
+    delivered?;
+    disconnected?;
+
+    // It went, so the stop landed while it was out.
+    http.assert_sent_count(2);
+    let stopped = Delivery::find_or_fail(delivery.id).await?;
+    assert_eq!(stopped.status, DeliveryStatus::Failed);
+    assert_eq!(stopped.stop_reason(), Some(StopReason::Disconnected));
+    assert_eq!(stopped.attempts_count, alerts::DOWN_AFTER_ATTEMPTS);
+    assert!(Destination::find_or_fail(destination.id).await?.alerted_at.is_none());
+    http.assert_not_sent(|request| request.url().starts_with("https://alerts.test/"));
+
+    Ok(())
 }
 
 #[laravel::test]

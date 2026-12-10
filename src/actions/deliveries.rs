@@ -62,6 +62,17 @@ impl Outcome {
     }
 }
 
+/// How a failed send was recorded.
+#[derive(PartialEq)]
+enum Failure {
+    /// Another worker took the delivery over, so its record is theirs.
+    LostLease,
+    /// A disconnect stopped it while it was out.
+    Stopped,
+    Retrying,
+    GaveUp,
+}
+
 struct Send {
     id: DeliveryId,
     webhook_id: WebhookId,
@@ -165,8 +176,11 @@ pub async fn claim(limit: i64) -> laravel::Result<Vec<Delivery>> {
 /// Sends a delivery as it was claimed. Its `locked_until` is this worker's lease, and the result is
 /// recorded only while the lease is still this worker's.
 pub async fn deliver(mut delivery: Delivery) -> laravel::Result<()> {
-    // A disconnect may have deleted it since the claim, or another worker taken it over.
-    if still_held(&delivery).await?.is_none() {
+    // A disconnect may have deleted or stopped it since the claim, or another worker taken it over.
+    if !still_held(&delivery)
+        .await?
+        .is_some_and(|status| is_unfinished(&status))
+    {
         return Ok(());
     }
     let Some(webhook) = Webhook::find(delivery.webhook_id).await? else {
@@ -243,14 +257,14 @@ pub async fn deliver(mut delivery: Delivery) -> laravel::Result<()> {
     // Locking the destination orders this against a recovery's or an address change's release.
     // Either the release sees this backoff and clears it, or this sees the recovery or the new
     // address and tries again shortly.
-    let gives_up = db::transaction(async |_| {
+    let failure = db::transaction(async |_| {
         let (recovered_at, url) =
             db::query!("SELECT recovered_at, url FROM destinations WHERE id = {destination.id} FOR UPDATE")
                 .select_one_as::<(Option<Timestamp>, String)>()
                 .await?
                 .unwrap_or((None, destination.url.clone()));
         let Some(status) = still_held(&delivery).await? else {
-            return Ok(None);
+            return Ok(Failure::LostLease);
         };
         record(&delivery, number, &destination.url, &outcome).await?;
         let wait = if recovered_at.is_some_and(|at| at >= started_at) || url != destination.url {
@@ -271,7 +285,7 @@ pub async fn deliver(mut delivery: Delivery) -> laravel::Result<()> {
             })
             .await?;
 
-            return Ok(Some(false));
+            return Ok(Failure::Stopped);
         }
 
         update!(delivery {
@@ -288,16 +302,21 @@ pub async fn deliver(mut delivery: Delivery) -> laravel::Result<()> {
         })
         .await?;
 
-        Ok(Some(gives_up))
+        Ok(if gives_up { Failure::GaveUp } else { Failure::Retrying })
     })
     .await?;
-    let Some(gives_up) = gives_up else {
+    if failure == Failure::LostLease {
         return lost_lease(&delivery);
-    };
+    }
 
     metrics::count(metrics::ATTEMPTS, destination.id, "failure").await;
-    if gives_up {
+    if failure == Failure::GaveUp {
         metrics::count(metrics::GAVE_UP, destination.id, "").await;
+    }
+    // The webhook no longer waits on this destination, so its failure says nothing about an outage
+    // there, and the source that sent it may be the destination's last.
+    if failure == Failure::Stopped {
+        return Ok(());
     }
 
     let problem = match (outcome.status_code, &outcome.error) {
