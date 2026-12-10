@@ -486,7 +486,8 @@ async fn webhooks(dice: &mut Dice, now: i64, sources: &Sources, apps: &Apps) -> 
                 .find(|(_, app)| app.destination.id == connection.destination_id)
                 .expect("every connection goes to one of the apps");
             let first = webhook.at + dice.between(0, 2);
-            let attempts = if index == 1 && webhook.at >= outage_from {
+            let is = |other: &App| other.destination.id == app.destination.id;
+            let attempts = if is(&apps.orders) && webhook.at >= outage_from {
                 let (times, next) = retry_times(dice, first, now);
                 if times.len() >= 3 {
                     down_since = Some(down_since.unwrap_or(times[2]).min(times[2]));
@@ -499,7 +500,8 @@ async fn webhooks(dice: &mut Dice, now: i64, sources: &Sources, apps: &Apps) -> 
                 Sends::Retrying(tries, next)
             } else {
                 match webhook.twist {
-                    Twist::Failing => {
+                    // Only the API has the bug, so the same webhook reaches the analytics app.
+                    Twist::Failing if is(&apps.api) => {
                         let (times, next) = retry_times(dice, first, now);
                         let body = r#"{"error":"internal_error","message":"Couldn't delete the account: user has an active club subscription."}"#;
                         Sends::Retrying(
@@ -842,7 +844,7 @@ async fn settle(apps: &Apps, history: &History) -> laravel::Result<()> {
             .filter(|(app, _)| *app == index)
             .filter_map(|(_, delivered_at)| *delivered_at)
             .max();
-        let alerted_at = (index == 1).then(|| stamp(history.down_since));
+        let alerted_at = (app.destination.id == apps.orders.destination.id).then(|| stamp(history.down_since));
         let last_delivered_at = last.map(stamp);
         db::query!(
             "UPDATE destinations SET last_delivered_at = {last_delivered_at}, alerted_at = {alerted_at}
