@@ -34,6 +34,13 @@ struct SourceLink {
     waiting: i64,
 }
 
+/// Where a team with no destinations adds its first one.
+#[derive(Serialize)]
+struct FirstSource {
+    id: SourceId,
+    name: String,
+}
+
 #[derive(Serialize, db::FromRow)]
 struct DeliveryRow {
     id: DeliveryId,
@@ -63,8 +70,23 @@ pub async fn index(me: Actor) -> laravel::Result<Page> {
         .map(|details| details.destination)
         .collect();
     let health = health(destinations).await?;
+    let first_source = if health.is_empty() {
+        Source::query()
+            .order_by(Source::id)
+            .first()
+            .await?
+            .map(|source| FirstSource {
+                id: source.id,
+                name: source.name,
+            })
+    } else {
+        None
+    };
 
-    Ok(inertia::render("Destinations/Index", props! { destinations => health }))
+    Ok(inertia::render(
+        "Destinations/Index",
+        props! { destinations => health, first_source },
+    ))
 }
 
 pub async fn show(me: Actor, destination: Destination, Query(page): Query<DeliveryPage>) -> laravel::Result<Page> {

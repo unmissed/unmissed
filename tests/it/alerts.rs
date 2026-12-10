@@ -1184,3 +1184,25 @@ async fn an_email_test_without_a_mail_provider_says_where_it_went(app: Applicati
 
     Ok(())
 }
+
+#[laravel::test]
+async fn alerts_know_whether_there_is_an_app_to_watch(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    app.get("/alerts")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("watching", false);
+
+    let source = create!(Source::factory() { name: "Stripe" }).await?;
+    source.add_destination("https://app.test/hooks").await?;
+
+    app.get("/alerts")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("watching", true);
+
+    Ok(())
+}

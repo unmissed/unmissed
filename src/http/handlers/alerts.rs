@@ -13,7 +13,7 @@ use crate::actions;
 use crate::actions::actor::Actor;
 use crate::actions::alerts::CatchUp;
 use crate::actions::audit::{self, Entry};
-use crate::models::{Alert, AlertId, AlertKind, AuditAction, TeamPolicy};
+use crate::models::{Alert, AlertId, AlertKind, AuditAction, Destination, TeamPolicy};
 
 #[laravel::input(fills = Alert)]
 #[validate(authorize(TeamPolicy::manage))]
@@ -150,8 +150,13 @@ pub async fn index(me: Actor) -> laravel::Result<Page> {
         .collect();
     let outages = actions::alerts::outages().await?;
     let email_ready = actions::mailer::delivers();
+    // Until there's a destination there's no app to watch, so "all accepting webhooks" would mislead.
+    let watching = Destination::query().exists().await?;
 
-    Ok(inertia::render("Alerts/Index", props! { alerts, outages, email_ready }))
+    Ok(inertia::render(
+        "Alerts/Index",
+        props! { alerts, outages, email_ready, watching },
+    ))
 }
 
 pub async fn store(me: Actor, Valid(form): Valid<AlertForm>) -> laravel::Result<Redirect> {

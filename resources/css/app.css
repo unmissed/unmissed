@@ -47,6 +47,7 @@
     --animate-ripple: ripple 2.4s var(--ease-out) infinite;
     --animate-ripple-twice: ripple 2.4s var(--ease-out) 2 both;
     --animate-arrive: arrive 1.8s var(--ease-out) infinite;
+    --animate-land: land 2.4s var(--ease-out) both;
 
     @keyframes rise {
         from {
@@ -63,6 +64,23 @@
         }
         60% {
             box-shadow: 0 0 0 7px rgb(255 138 31 / 0);
+        }
+    }
+
+    /* A new webhook's row: it drops in with an amber wash that fades, so the arrival is noticed once. */
+    @keyframes land {
+        0% {
+            opacity: 0;
+            translate: 0 -8px;
+            background-color: rgb(255 138 31 / 0.22);
+        }
+        15% {
+            opacity: 1;
+            translate: 0 0;
+            background-color: rgb(255 138 31 / 0.2);
+        }
+        100% {
+            background-color: rgb(255 138 31 / 0);
         }
     }
 

@@ -7,7 +7,7 @@ import { PlusIcon } from '@phosphor-icons/react/dist/ssr/Plus';
 import { cn } from 'cn';
 import { useState } from 'react';
 import AlertForm, { kinds } from '@/components/AlertForm';
-import { Card, Dot, PageHeader, Section } from '@/components/ui';
+import { Card, Dot, linkClass, PageHeader, Section } from '@/components/ui';
 import { focusHeadingLater } from '@/lib/focus';
 import { dateTime, listOf, timeAgo } from '@/lib/format';
 import type { Alert, Outage } from '@/types';
@@ -16,12 +16,14 @@ interface Props {
     alerts: Alert[];
     outages: Outage[];
     email_ready: boolean;
+    /** Whether there's a destination, so an app to watch. */
+    watching: boolean;
 }
 
 /** Which panel is open: `'new'` for a new alert, or the id of the alert being edited. */
 type Open = string | null;
 
-export default function Index({ alerts, outages, email_ready }: Props) {
+export default function Index({ alerts, outages, email_ready, watching }: Props) {
     const [open, setOpen] = useState<Open>(null);
 
     function close() {
@@ -43,15 +45,15 @@ export default function Index({ alerts, outages, email_ready }: Props) {
 
             <div className="mt-8 divide-y divide-line *:py-8 *:first:pt-0 *:last:pb-0">
                 <Section title="Right now" description="Apps that aren't accepting webhooks at the moment.">
-                    <RightNow outages={outages} />
+                    <RightNow outages={outages} watching={watching} />
                 </Section>
 
                 <Section title="Where alerts go" description="One alert when an app goes down, one when it recovers.">
                     <Card className="overflow-hidden">
                         {alerts.length === 0 && (
                             <p className="border-b border-line px-4 py-4 text-sm text-pretty text-fg-muted sm:px-5">
-                                No alerts yet. Add one to hear by email, Slack, Discord or webhook when an app stops
-                                accepting webhooks.
+                                No alerts yet. Add one below to hear the moment an app goes down, by email, Slack,
+                                Discord or webhook.
                             </p>
                         )}
                         <Accordion.Root
@@ -193,8 +195,22 @@ function byApp(outages: Outage[]): Outage[] {
     return [...apps.values()];
 }
 
-function RightNow({ outages: all }: { outages: Outage[] }) {
+function RightNow({ outages: all, watching }: { outages: Outage[]; watching: boolean }) {
     const outages = byApp(all);
+
+    if (outages.length === 0 && !watching) {
+        return (
+            <Card className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-6 py-5 text-sm text-fg-muted">
+                <Dot tone="neutral" className="size-2 self-center max-sm:hidden" />
+                <span className="min-w-0 flex-1 basis-56">
+                    No apps to watch yet. Add a destination and it shows here.
+                </span>
+                <Link href="/sources" className={cn(linkClass, 'pointer-coarse:-my-3 pointer-coarse:py-3')}>
+                    Go to sources
+                </Link>
+            </Card>
+        );
+    }
 
     if (outages.length === 0) {
         return (

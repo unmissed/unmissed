@@ -69,6 +69,28 @@ export function Mascot({ className }: { className?: string }) {
     );
 }
 
+/** A page with nothing in it yet: the kingfisher, what the page is for in one line, and the next action. */
+export function EmptyState({
+    title,
+    children,
+    action,
+    className,
+}: {
+    title: ReactNode;
+    children: ReactNode;
+    action?: ReactNode;
+    className?: string;
+}) {
+    return (
+        <Card className={cn('flex flex-col items-center px-6 py-14 text-center sm:py-16', className)}>
+            <Mascot className="h-16 w-auto" />
+            <h2 className="mt-6 text-lg font-semibold text-balance text-fg">{title}</h2>
+            <p className="mt-2 max-w-md text-sm text-pretty text-fg-muted">{children}</p>
+            {action && <div className="mt-6 flex flex-wrap justify-center gap-2">{action}</div>}
+        </Card>
+    );
+}
+
 export function Card({ children, className }: { children: ReactNode; className?: string }) {
     return <div className={cn('rounded-panel bg-surface ring-1 ring-line', className)}>{children}</div>;
 }

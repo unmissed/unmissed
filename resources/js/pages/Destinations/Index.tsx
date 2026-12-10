@@ -1,7 +1,8 @@
-import { Link } from '@inertiajs/react';
+import { Link, usePage } from '@inertiajs/react';
 import { CaretRightIcon } from '@phosphor-icons/react/dist/ssr/CaretRight';
+import { PlusIcon } from '@phosphor-icons/react/dist/ssr/Plus';
 import { cn } from 'cn';
-import { PageHeader, buttonClass, Card, Chip, Mascot } from '@/components/ui';
+import { PageHeader, buttonClass, Card, Chip, EmptyState } from '@/components/ui';
 import { count, dateTime, listOf, timeAgo } from '@/lib/format';
 import type { DestinationHealth } from '@/types';
 
@@ -75,7 +76,14 @@ function Row({ destination, repeated }: { destination: DestinationHealth; repeat
     );
 }
 
-export default function Index({ destinations }: { destinations: DestinationHealth[] }) {
+export default function Index({
+    destinations,
+    first_source,
+}: {
+    destinations: DestinationHealth[];
+    first_source: { id: string; name: string } | null;
+}) {
+    const admin = usePage().props.auth.user?.role === 'admin';
     const down = destinations.filter((destination) => destination.down_since).length;
 
     return (
@@ -91,16 +99,31 @@ export default function Index({ destinations }: { destinations: DestinationHealt
             />
 
             {destinations.length === 0 ? (
-                <Card className="mt-8 flex flex-col items-center px-6 py-14 text-center">
-                    <Mascot className="h-12 w-auto" />
-                    <h2 className="mt-5 text-lg font-semibold text-fg">No destinations yet</h2>
-                    <p className="mt-2 max-w-md text-sm text-pretty text-fg-muted">
-                        A destination is where a source's webhooks go, like your app. Add one from a source.
-                    </p>
-                    <Link href="/sources" className={cn(buttonClass('secondary'), 'mt-6')}>
-                        Go to sources
-                    </Link>
-                </Card>
+                <EmptyState
+                    className="mt-8"
+                    title="Send webhooks to your app"
+                    action={
+                        !first_source ? (
+                            admin && (
+                                <Link href="/sources/create" className={buttonClass()}>
+                                    <PlusIcon aria-hidden weight="bold" className="size-4" />
+                                    New source
+                                </Link>
+                            )
+                        ) : admin ? (
+                            <Link href={`/sources/${first_source.id}/destinations`} className={buttonClass()}>
+                                <PlusIcon aria-hidden weight="bold" className="size-4" />
+                                Add a destination to {first_source.name}
+                            </Link>
+                        ) : null
+                    }
+                >
+                    {!admin
+                        ? 'A destination is your app, where Unmissed sends webhooks. Ask an admin to add one.'
+                        : first_source
+                          ? 'A destination is your app. Unmissed sends it every webhook, and holds them while it’s down.'
+                          : 'A destination is your app. Add a source first, then choose where its webhooks go.'}
+                </EmptyState>
             ) : (
                 <Card className="mt-8 overflow-hidden">
                     <ul className="divide-y divide-line">

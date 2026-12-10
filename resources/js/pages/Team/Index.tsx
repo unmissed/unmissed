@@ -175,6 +175,11 @@ export default function Index({ users, invites }: { users: Member[]; invites: In
                                     </span>
                                 </li>
                             ))}
+                            {admin && users.length === 1 && invites.length === 0 && (
+                                <li className="px-4 py-3.5 text-sm text-fg-muted sm:px-5">
+                                    Just you so far. Invite a teammate below.
+                                </li>
+                            )}
                         </ul>
                     </Card>
                     {!admin && (
