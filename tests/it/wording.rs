@@ -186,6 +186,36 @@ async fn an_expired_form_says_to_reload(app: Application) {
         .assert_header("x-csrf-error", "token-mismatch")
         .assert_see("This page expired. Reload and try again.")
         .assert_dont_see(TeamPolicy::ADMINS_ONLY);
+
+    app.post("/login")
+        .header("x-inertia", "true")
+        .header("sec-fetch-site", "cross-site")
+        .header("origin", "https://elsewhere.test")
+        .form([("email", "sam@example.com"), ("password", "password")])
+        .await
+        .assert_status(403)
+        .assert_header("x-csrf-error", "token-mismatch")
+        .assert_see("This page expired. Reload and try again.");
+}
+
+#[laravel::test]
+async fn a_form_sent_to_a_missing_page_says_it_doesnt_exist(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    app.post("/no-such-page")
+        .acting_as(&user)
+        .await
+        .assert_not_found()
+        .assert_see("This page doesn't exist.");
+
+    app.delete("/no-such-page")
+        .acting_as(&user)
+        .header("accept", "application/json")
+        .await
+        .assert_not_found()
+        .assert_json_path("message", "Not Found");
+
+    Ok(())
 }
 
 #[laravel::test]
