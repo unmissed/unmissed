@@ -1,13 +1,16 @@
 use app::actions::{deliveries, webhooks};
 use app::models::{Alert, AlertKind, AuditEntry, Delivery, DeliveryStatus, Destination, Source, User};
+use laravel::config::mail::MailerConfig;
 use laravel::db::{self, AssertSqlSafe};
 use laravel::http::client;
 use laravel::mail;
 use laravel::model::create;
+use laravel::task;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::json;
+use std::time::{Duration, Instant};
 
 use app::actions::alerts::{self, AlertMessage};
 
@@ -494,24 +497,22 @@ async fn a_late_alert_says_how_many_webhooks_are_safe(app: Application) -> larav
     app_down("https://none.test/hooks", since, 0).await?;
     let one = app_down("https://one.test/hooks", since, 1).await?;
 
-    add_alert(&app, "email", "new@example.com").await?;
+    add_alert(&app, "email", "new@example.com")
+        .await?
+        .assert_inertia()
+        .flash(
+            "toast",
+            "Alert added. 2 apps are down right now, so we just sent an alert about them.",
+        );
 
-    mail.assert_sent_times::<AlertMessage>(2);
+    mail.assert_sent_times::<AlertMessage>(1);
     mail.assert_sent_where::<AlertMessage>(|sent| {
-        sent.subject() == "none.test isn't accepting webhooks"
+        sent.subject() == "2 apps aren't accepting webhooks"
             && sent.text().is_some_and(|text| {
                 text.starts_with(&format!(
-                    "none.test has been down since {time}. We'll tell you when it's back."
-                ))
-            })
-    });
-    mail.assert_sent_where::<AlertMessage>(|sent| {
-        sent.subject() == "one.test isn't accepting webhooks"
-            && sent.text().is_some_and(|text| {
-                text.starts_with(&format!(
-                    "one.test has been down since {time}. 1 webhook from {} is safe: Unmissed is holding it and will keep retrying. We'll tell you when it's back.",
+                    "none.test has been down since {time}.\none.test has been down since {time}. 1 webhook from {} is safe: Unmissed is holding it and will keep retrying.\n\nWe'll tell you as each one comes back.\n\nhttp",
                     one.name
-                ))
+                )) && text.ends_with("/destinations")
             })
     });
 
@@ -519,23 +520,39 @@ async fn a_late_alert_says_how_many_webhooks_are_safe(app: Application) -> larav
 }
 
 #[laravel::test]
-async fn an_alert_added_with_several_apps_down_gets_each_of_them(app: Application) -> laravel::Result<()> {
+async fn an_alert_added_with_several_apps_down_hears_about_them_in_one_message(
+    app: Application,
+) -> laravel::Result<()> {
     let mail = mail::fake();
     let http = client::fake().with("alerts.test/*", 200).with("new.test/*", 200);
     alert_to_both().await?;
     let since = laravel::now().timestamp().minus(2.hours());
-    app_down("https://app.test/hooks", since, 1).await?;
-    app_down("https://other.test/hooks", since, 1).await?;
+    for url in [
+        "https://app.test/hooks",
+        "https://other.test/hooks",
+        "https://third.test/hooks",
+    ] {
+        app_down(url, since, 1).await?;
+    }
 
     add_alert(&app, "webhook", "https://new.test/hook")
         .await?
         .assert_inertia()
         .flash(
             "toast",
-            "Alert added. 2 apps are down right now, so we just sent those alerts.",
+            "Alert added. 3 apps are down right now, so we just sent an alert about them.",
         );
 
-    http.assert_sent_count(2);
+    http.assert_sent_count(1);
+    http.assert_sent(|request| {
+        serde_json::from_slice::<serde_json::Value>(request.body()).is_ok_and(|body| {
+            let message = body["message"].as_str().unwrap_or_default();
+            body["subject"] == "3 apps aren't accepting webhooks"
+                && ["app.test", "other.test", "third.test"]
+                    .iter()
+                    .all(|host| message.contains(&format!("{host} has been down since")))
+        })
+    });
     http.assert_not_sent(|request| request.url().contains("alerts.test"));
     mail.assert_nothing_sent();
 
@@ -1181,6 +1198,187 @@ async fn an_email_test_without_a_mail_provider_says_where_it_went(app: Applicati
             "toast",
             "This server can't send email yet, so the test went to its log.",
         );
+
+    Ok(())
+}
+
+#[test]
+fn slack_text_fits_once_escaped_and_never_cuts_an_entity() {
+    let message = AlertMessage {
+        subject: "<b>".repeat(100),
+        body: "a & b > c ".repeat(600),
+        url: Some(format!(
+            "https://unmissed.example.com/{}/destinations/dst_1",
+            "long-path".repeat(80)
+        )),
+        ..down_message()
+    };
+
+    let slack = alerts::payload(AlertKind::Slack, &message);
+    let text = slack["blocks"][0]["text"]["text"].as_str().unwrap();
+    assert!(text.chars().count() <= 3000, "{}", text.chars().count());
+    assert!(text.starts_with("*&lt;b&gt;"), "{text}");
+    assert!(text.ends_with("/destinations/dst_1|Open in Unmissed>"), "{text}");
+    let unescaped = text.replace("&amp;", "").replace("&lt;", "").replace("&gt;", "");
+    assert!(!unescaped.contains('&'), "{text}");
+
+    let message = AlertMessage {
+        url: Some(format!("https://unmissed.test/{}", "x".repeat(2000))),
+        ..message
+    };
+    let slack = alerts::payload(AlertKind::Slack, &message);
+    let text = slack["blocks"][0]["text"]["text"].as_str().unwrap();
+    assert!(text.chars().count() <= 3000, "{}", text.chars().count());
+    assert!(!text.contains("Open in Unmissed"), "{text}");
+}
+
+#[test]
+fn a_long_link_still_fits_discord() {
+    let link = format!("https://unmissed.example.com/{}/destinations/dst_1", "a".repeat(800));
+    let message = AlertMessage {
+        body: "x".repeat(10_000),
+        url: Some(link.clone()),
+        ..down_message()
+    };
+
+    let discord = alerts::payload(AlertKind::Discord, &message);
+    let description = discord["embeds"][0]["description"].as_str().unwrap();
+    assert!(description.chars().count() <= 4096, "{}", description.chars().count());
+    assert!(description.ends_with(&format!("…\n\n[Open in Unmissed]({link})")));
+
+    let message = AlertMessage {
+        url: Some(format!("https://unmissed.test/{}", "x".repeat(2000))),
+        ..message
+    };
+    let discord = alerts::payload(AlertKind::Discord, &message);
+    let description = discord["embeds"][0]["description"].as_str().unwrap();
+    assert!(description.chars().count() <= 4096, "{}", description.chars().count());
+    assert!(!description.contains("Open in Unmissed"));
+}
+
+#[laravel::test]
+async fn an_email_alert_needs_one_whole_address(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    for target in [
+        "ops@example.com, dev@example.com",
+        "ops@example.com dev@example.com",
+        "ops@example.com;dev@example.com",
+        "ops@",
+        "@example.com",
+        "ops@@example.com",
+        "Ops <ops@example.com>",
+    ] {
+        app.post("/alerts")
+            .acting_as(&user)
+            .form([("kind", "email"), ("target", target)])
+            .await
+            .assert_invalid_messages(&[("target", "Enter an email address, like you@example.com.")]);
+    }
+
+    app.post("/alerts")
+        .acting_as(&user)
+        .form([("kind", "email"), ("target", "Ops.Team+alerts@example.co.uk")])
+        .await
+        .assert_redirect_to("/alerts");
+    app.assert_database_count("alerts", 1).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_test_that_cannot_connect_never_keeps_the_url_secret(app: Application) -> laravel::Result<()> {
+    let _http = client::fake().with("hooks.slack.com/*", client::failed_connection());
+    let user = User::factory().create().await?;
+
+    app.post("/alert-tests")
+        .acting_as(&user)
+        .form([("kind", "slack"), ("target", SLACK_URL)])
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash(
+            "toast",
+            "The test didn't go through: the HTTP request to https://hooks.slack.com failed: the connection failed (faked)",
+        );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn editing_a_paused_alert_keeps_it_paused_and_sends_it_nothing(app: Application) -> laravel::Result<()> {
+    let http = client::fake().with("new.test/*", 200);
+    let user = User::factory().create().await?;
+    let alert = create!(Alert {
+        name: "Hook",
+        kind: AlertKind::Webhook,
+        target: "https://alerts.test/hook",
+    })
+    .await?;
+    db::query!("UPDATE alerts SET enabled = false WHERE id = {alert.id}")
+        .statement()
+        .await?;
+    app_down("https://app.test/hooks", laravel::now().timestamp().minus(2.hours()), 1).await?;
+
+    app.put(format!("/alerts/{}", alert.id))
+        .acting_as(&user)
+        .form([
+            ("name", "Hook"),
+            ("kind", "webhook"),
+            ("target", "https://new.test/hook"),
+        ])
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash("toast", "Alert saved.");
+
+    http.assert_nothing_sent();
+    assert!(!Alert::find_or_fail(alert.id).await?.enabled);
+    assert_eq!(
+        audit_log().await?,
+        [format!(
+            "{} changed the address on Hook from alerts.test to new.test.",
+            user.email
+        )]
+    );
+
+    Ok(())
+}
+
+/// A mail server that takes the email and never answers.
+struct SilentMailServer;
+
+impl mail::Transport for SilentMailServer {
+    async fn send(&self, _email: &mail::Email) -> laravel::Result<mail::SentMessage> {
+        std::future::pending().await
+    }
+}
+
+fn app_with_silent_mail() -> Application {
+    app::testing::configure()
+        .with_config(|config, _| {
+            config.mail.add_mailer("silent", MailerConfig::custom("silent"));
+            config.mail.default = "silent".to_owned();
+        })
+        .with_services(|app| {
+            app.mail().extend("silent", async |_app, _mailer| Ok(SilentMailServer));
+        })
+        .create()
+}
+
+#[laravel::test(app = app_with_silent_mail)]
+async fn a_mail_server_that_never_answers_holds_up_no_other_alert(_app: Application) -> laravel::Result<()> {
+    let http = client::fake().with("alerts.test/*", 200);
+    alert_to_both().await?;
+
+    // The email alert comes first, and the webhook alert still goes straight away.
+    assert!(task::timeout(1.seconds(), alerts::send(&down_message())).await.is_err());
+    http.assert_sent(|request| request.url() == "https://alerts.test/hook");
+
+    let started = Instant::now();
+    alerts::send(&down_message()).await;
+    assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
+    http.assert_sent_count(2);
 
     Ok(())
 }

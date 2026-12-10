@@ -167,7 +167,8 @@ pub struct CatchUp {
     pub reached: Vec<String>,
 }
 
-/// A new alert missed the down messages already sent, so it gets one for each app still down...
+/// A new alert missed the down messages already sent, so it hears about every app still down,
+/// in one message so a Slack or Discord URL isn't sent a burst it would refuse...
 ///
 /// Never fails: the alert is saved by now, and a send that can't get through is logged.
 pub async fn catch_up(alert: &Alert) -> CatchUp {
@@ -183,49 +184,63 @@ pub async fn catch_up(alert: &Alert) -> CatchUp {
             return CatchUp::default();
         }
     };
-    let down = outages.len();
+    let message = match outages.as_slice() {
+        [] => return CatchUp::default(),
+        [outage] => late_down(outage),
+        outages => late_down_together(outages),
+    };
 
-    // All at once, so a dead alert URL costs one timeout rather than one per app...
-    let sent = task::map(outages, down.max(1), async |outage| {
-        match send_to(alert, &late_down(&outage)).await {
-            Ok(()) => Ok::<_, laravel::Error>(Some(outage.host)),
-            Err(error) => {
-                tracing::warn!(alert.id = %alert.id, %error, "Late alert couldn't be sent");
-                Ok(None)
-            }
+    let reached = match send_to(alert, &message).await {
+        Ok(()) => outages.iter().map(|outage| outage.host.clone()).collect(),
+        Err(error) => {
+            tracing::warn!(alert.id = %alert.id, %error, "Late alert couldn't be sent");
+            Vec::new()
         }
-    })
-    .await
-    .unwrap_or_default();
+    };
 
     CatchUp {
-        down,
-        reached: sent.into_iter().flatten().collect(),
+        down: outages.len(),
+        reached,
     }
 }
 
 fn late_down(outage: &Outage) -> AlertMessage {
     let host = &outage.host;
-    let down_since = format!(
-        "{host} has been down since {}.",
-        outage.since.format("%Y-%m-%d %H:%M UTC")
-    );
-    let from = from_names(&outage.sources);
-    let body = match outage.waiting {
-        0 => format!("{down_since} We'll tell you when it's back."),
-        1 => format!(
-            "{down_since} 1 webhook{from} is safe: Unmissed is holding it and will keep retrying. We'll tell you when it's back."
-        ),
-        waiting => format!(
-            "{down_since} {waiting} webhooks{from} are safe: Unmissed is holding them and will keep retrying. We'll tell you when it's back."
-        ),
-    };
 
     AlertMessage {
         event: "destination.down",
         subject: format!("{host} isn't accepting webhooks"),
-        body,
+        body: format!("{} We'll tell you when it's back.", down_since(outage)),
         url: route!(destinations::show, outage.destination_id).ok(),
+    }
+}
+
+fn late_down_together(outages: &[Outage]) -> AlertMessage {
+    let lines: Vec<String> = outages.iter().map(down_since).collect();
+
+    AlertMessage {
+        event: "destination.down",
+        subject: format!("{} apps aren't accepting webhooks", outages.len()),
+        body: format!("{}\n\nWe'll tell you as each one comes back.", lines.join("\n")),
+        url: route!(destinations::index).ok(),
+    }
+}
+
+/// Where one app stands, without what happens next, so it reads alone or in a list.
+fn down_since(outage: &Outage) -> String {
+    let host = &outage.host;
+    let since = format!(
+        "{host} has been down since {}.",
+        outage.since.format("%Y-%m-%d %H:%M UTC")
+    );
+    let from = from_names(&outage.sources);
+
+    match outage.waiting {
+        0 => since,
+        1 => format!("{since} 1 webhook{from} is safe: Unmissed is holding it and will keep retrying."),
+        waiting => {
+            format!("{since} {waiting} webhooks{from} are safe: Unmissed is holding them and will keep retrying.")
+        }
     }
 }
 
@@ -293,11 +308,15 @@ pub async fn send(message: &AlertMessage) {
         }
     };
 
-    for alert in alerts {
+    // All at once, so a slow alert holds up the worker for one timeout, not one per alert...
+    let count = alerts.len().max(1);
+    let _ = task::map(alerts, count, async |alert| {
         if let Err(error) = send_to(&alert, message).await {
             tracing::warn!(alert.id = %alert.id, %error, "Alert couldn't be sent");
         }
-    }
+        Ok::<_, laravel::Error>(())
+    })
+    .await;
 }
 
 pub async fn send_to(alert: &Alert, message: &AlertMessage) -> laravel::Result<()> {
@@ -307,11 +326,16 @@ pub async fn send_to(alert: &Alert, message: &AlertMessage) -> laravel::Result<(
 /// Sends to an alert's kind and target, saved or not, as a test from the form does.
 pub async fn send_to_target(kind: AlertKind, target: &str, message: &AlertMessage) -> laravel::Result<()> {
     if kind == AlertKind::Email {
-        mail::to(target).send(message.clone()).await?;
-        return Ok(());
+        // A mail server that never answers would otherwise hold up deliveries with it...
+        return match task::timeout(10.seconds(), mail::to(target).send(message.clone())).await {
+            Ok(sent) => sent.map(drop),
+            Err(_) => Err(laravel::Error::msg("the mail server didn't answer within 10 seconds")),
+        };
     }
 
+    // Slack and Discord keep their secret in the path, and the error is logged and shown in a toast...
     let response = client::post(target)
+        .redact_url()
         .json(payload(kind, message))
         .timeout(5.seconds())
         .stream()
@@ -360,20 +384,48 @@ pub fn payload(kind: AlertKind, message: &AlertMessage) -> Value {
 /// A link rather than a button, since a button on an incoming webhook shows Slack's warning
 /// icon once clicked.
 fn slack(message: &AlertMessage) -> Value {
-    // Slack refuses a section over 3000 characters, and the link has to fit too.
-    let mut text = format!(
-        "*{}*\n{}",
-        slack_escape(&clip(&message.subject, 200)),
-        slack_escape(&clip(&message.body, 2400))
-    );
-    if let Some(url) = &message.url {
-        text.push_str(&format!("\n<{url}|Open in Unmissed>"));
-    }
+    // Slack refuses a section over 3000 characters once escaped. A link too long to leave room
+    // for the message is left out, as the message matters more...
+    let subject = format!("*{}*\n", slack_text(&message.subject, 200));
+    let link = message
+        .url
+        .as_ref()
+        .map(|url| format!("\n<{url}|Open in Unmissed>"))
+        .filter(|link| link.chars().count() <= 1000)
+        .unwrap_or_default();
+    let room = SLACK_SECTION_LIMIT - subject.chars().count() - link.chars().count();
+    let text = format!("{subject}{}{link}", slack_text(&message.body, room));
 
     json!({
         "text": message.subject,
         "blocks": [{ "type": "section", "text": { "type": "mrkdwn", "text": text } }],
     })
+}
+
+const SLACK_SECTION_LIMIT: usize = 3000;
+
+/// Escapes text for Slack and cuts it to at most `max` characters once escaped, never through
+/// the middle of an `&amp;`.
+fn slack_text(text: &str, max: usize) -> String {
+    let whole = slack_escape(text);
+    if whole.chars().count() <= max {
+        return whole;
+    }
+
+    let mut cut = String::new();
+    let mut used = 0;
+    for c in text.chars() {
+        let piece = slack_escape(c.encode_utf8(&mut [0; 4]));
+        let size = piece.chars().count();
+        if used + size >= max {
+            break;
+        }
+        cut.push_str(&piece);
+        used += size;
+    }
+    cut.push('…');
+
+    cut
 }
 
 fn slack_escape(text: &str) -> String {
@@ -388,11 +440,17 @@ fn discord(message: &AlertMessage) -> Value {
         "destination.down" => 0xB91C1C,
         _ => 0x2E9BFF,
     };
-    let body = clip(&message.body, 3800);
-    let description = match &message.url {
-        Some(url) => format!("{body}\n\n[Open in Unmissed]({url})"),
-        None => body,
-    };
+    // Discord refuses a description over 4096 characters, so a long link is left out as for Slack...
+    let link = message
+        .url
+        .as_ref()
+        .map(|url| format!("\n\n[Open in Unmissed]({url})"))
+        .filter(|link| link.chars().count() <= 1000)
+        .unwrap_or_default();
+    let description = format!(
+        "{}{link}",
+        clip(&message.body, DISCORD_DESCRIPTION_LIMIT - link.chars().count())
+    );
 
     json!({
         "embeds": [{
@@ -403,6 +461,8 @@ fn discord(message: &AlertMessage) -> Value {
         "allowed_mentions": { "parse": [] },
     })
 }
+
+const DISCORD_DESCRIPTION_LIMIT: usize = 4096;
 
 /// Cuts text to at most `max` characters, so a message listing many sources still posts.
 fn clip(text: &str, max: usize) -> String {

@@ -2,7 +2,7 @@ use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::validation::invalid;
+use laravel::validation::{Rule, Rules, ValidationError, invalid};
 use serde::Serialize;
 
 pub mod pause;
@@ -33,7 +33,7 @@ pub struct AlertForm {
 impl AlertForm {
     /// Trims what was typed, names an unnamed alert after its type, and checks the target fits
     /// the type, so a Slack URL can't be saved as a Discord alert.
-    pub fn checked(mut self) -> laravel::Result<Self> {
+    pub async fn checked(mut self) -> laravel::Result<Self> {
         let name = self.name.as_deref().map(str::trim).unwrap_or_default();
         self.name = Some(match name {
             "" => self.kind.label().to_owned(),
@@ -41,7 +41,12 @@ impl AlertForm {
         });
         self.target = self.target.trim().to_owned();
 
-        if let Some(problem) = target_problem(self.kind, &self.target) {
+        let problem = match self.kind {
+            AlertKind::Email if is_email(&self.target).await? => None,
+            AlertKind::Email => Some("Enter an email address, like you@example.com.".to_owned()),
+            kind => url_problem(kind, &self.target),
+        };
+        if let Some(problem) = problem {
             invalid!(target => problem);
         }
 
@@ -57,13 +62,24 @@ impl AlertForm {
 const SLACK_EXAMPLE: &str = "https://hooks.slack.com/services/…";
 const DISCORD_EXAMPLE: &str = "https://discord.com/api/webhooks/…";
 
-fn target_problem(kind: AlertKind, target: &str) -> Option<String> {
+/// The same check as the email on the forgot password form, so a list of addresses or a
+/// half-typed one isn't saved.
+async fn is_email(target: &str) -> laravel::Result<bool> {
+    let input = serde_json::Map::from_iter([("target".to_owned(), json!(target))]);
+
+    match Rules::new().field("target", [Rule::email()]).validate(&input).await {
+        Ok(()) => Ok(true),
+        Err(ValidationError::Invalid(_)) => Ok(false),
+        Err(ValidationError::Failed(error)) => Err(error),
+    }
+}
+
+fn url_problem(kind: AlertKind, target: &str) -> Option<String> {
     let slack = is_slack(target);
     let discord = is_discord(target);
 
     match kind {
-        AlertKind::Email if target.contains('@') && !target.contains(char::is_whitespace) => None,
-        AlertKind::Email => Some("Enter an email address, like you@example.com.".to_owned()),
+        AlertKind::Email => None,
         AlertKind::Slack if slack => None,
         AlertKind::Slack if discord => Some(format!(
             "That's a Discord URL. Choose Discord, or paste a Slack incoming webhook URL, like {SLACK_EXAMPLE}"
@@ -155,7 +171,7 @@ pub async fn index(me: Actor) -> laravel::Result<Page> {
 }
 
 pub async fn store(me: Actor, Valid(form): Valid<AlertForm>) -> laravel::Result<Redirect> {
-    let form = form.checked()?;
+    let form = form.checked().await?;
 
     let alert = db::transaction(async |_| {
         let alert = create!(Alert {
@@ -176,12 +192,18 @@ pub async fn store(me: Actor, Valid(form): Valid<AlertForm>) -> laravel::Result<
 }
 
 /// A new address hasn't heard about apps already down, so it's caught up like a new alert.
+/// The row is locked and read again first, so a pause or edit that lands meanwhile is seen: a
+/// paused alert isn't caught up, and the log compares with what was really saved.
 pub async fn update(me: Actor, alert: Alert, Valid(form): Valid<AlertForm>) -> laravel::Result<Redirect> {
-    let form = form.checked()?;
-    let before = alert.clone();
+    let form = form.checked().await?;
 
-    let alert = db::transaction(async |_| {
-        let mut alert = alert;
+    let (before, alert) = db::transaction(async |_| {
+        let before = Alert::query()
+            .filter(Alert::id.eq(alert.id))
+            .lock_for_update()
+            .first_or_fail()
+            .await?;
+        let mut alert = before.clone();
         update!(alert {
             name: form.name(),
             ..&form
@@ -196,7 +218,7 @@ pub async fn update(me: Actor, alert: Alert, Valid(form): Valid<AlertForm>) -> l
             audit::record(Some(&me), entry).await?;
         }
 
-        Ok(alert)
+        Ok((before, alert))
     })
     .await?;
 
@@ -232,7 +254,7 @@ pub(crate) fn caught_up_toast(done: &str, caught_up: &CatchUp) -> String {
         (_, []) => format!("{done}, but it couldn't be reached. Send a test to check it."),
         (_, [host]) => format!("{done}. {host} is down right now, so we just sent it."),
         (_, hosts) => format!(
-            "{done}. {} apps are down right now, so we just sent those alerts.",
+            "{done}. {} apps are down right now, so we just sent an alert about them.",
             hosts.len()
         ),
     }
