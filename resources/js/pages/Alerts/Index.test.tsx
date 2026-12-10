@@ -1,0 +1,81 @@
+// @vitest-environment happy-dom
+import { router } from '@inertiajs/react';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import type { Alert } from '@/types';
+import Index from './Index';
+
+const visit = vi.spyOn(router, 'visit').mockImplementation(() => {});
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const alerts: Alert[] = [
+    {
+        id: 'alert_01jf3k8v9q2w7x4m5n6p8r0t1y',
+        name: 'Ops on-call',
+        kind: 'email',
+        target: 'ops@example.com',
+        to: 'ops@example.com',
+        enabled: true,
+    },
+    {
+        id: 'alert_01jf3k8v9q2w7x4m5n6p8r0t2z',
+        name: '#incidents',
+        kind: 'slack',
+        target: 'https://hooks.slack.com/services/T/B/secret',
+        to: 'hooks.slack.com',
+        enabled: true,
+    },
+];
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(async () => {
+    visit.mockClear();
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root.render(<Index alerts={alerts} outages={[]} email_ready />));
+});
+
+afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+});
+
+const row = (alert: Alert) => container.querySelector<HTMLButtonElement>(`[data-alert="${alert.id}"]`)!;
+const button = (label: string) =>
+    [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === label)!;
+
+describe('the alerts list', () => {
+    it('opens an alert in place from its row, one at a time', async () => {
+        expect(row(alerts[0]).getAttribute('aria-expanded')).toBe('false');
+        expect(container.querySelector('form')).toBeNull();
+
+        await act(async () => row(alerts[0]).click());
+
+        expect(row(alerts[0]).getAttribute('aria-expanded')).toBe('true');
+        expect(container.querySelector('input[placeholder="you@example.com"]')).not.toBeNull();
+        expect(row(alerts[1]).disabled).toBe(true);
+        expect(button('Add alert').disabled).toBe(true);
+
+        await act(async () => button('Cancel').click());
+
+        expect(row(alerts[0]).getAttribute('aria-expanded')).toBe('false');
+        expect(row(alerts[1]).disabled).toBe(false);
+    });
+
+    it('turns an alert off from its switch without opening it', async () => {
+        const toggle = container.querySelector<HTMLElement>(`[aria-label="Send alerts to ${alerts[1].name}"]`)!;
+
+        await act(async () => toggle.click());
+
+        expect(visit).toHaveBeenCalledWith(
+            `/alerts/${alerts[1].id}/pause`,
+            expect.objectContaining({ method: 'post' }),
+        );
+        expect(row(alerts[1]).getAttribute('aria-expanded')).toBe('false');
+    });
+});
