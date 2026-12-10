@@ -136,7 +136,7 @@ bun run demo:load               # replaces everything in the schema .env points 
 bun run demo:app                # the down app comes back, and its held webhooks go out
 ```
 
-`demo:load` replaces every source, webhook and teammate in the current schema, so loading it again gives the same install. It runs only where `APP_ENV` is `local`, and only in debug builds. You still log in as `dev@unmissed.test` with `password`.
+`demo:load` replaces every source, webhook and teammate in the current schema, so loading it again gives the same install, and says which schema it replaced. With `DB_SCHEMA` empty, that's the first schema on your database user's search path. It runs only where `APP_ENV` is `local`, and only in debug builds. You still log in as `dev@unmissed.test` with `password`.
 
 `demo:app` plays the orders app at `http://orders.localhost:4600/webhooks` (set `DEMO_APP_PORT` to move it). While it runs, press `d` to take it down, so it answers 503, and `u` to bring it back, which retries what it missed right away. `bun run demo:app down` and `bun run demo:app up` do the same from another terminal. Stopped, it refuses connections, which is how the demo leaves it. To have a new order arrive, copy the Shopify source's receiving URL and run `bun run demo:app send <receiving URL>`.
 

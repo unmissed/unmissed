@@ -71,16 +71,18 @@ async function switchTo(next) {
 // Makes what Unmissed holds for this app due now, instead of after its backoff, which can be an
 // hour. Returns how many, or null without a database to reach.
 async function retryHeld() {
-    const schema = process.env.DB_SCHEMA || 'public';
-    if (!process.env.DATABASE_URL || !/^[a-z_][a-z0-9_]*$/.test(schema)) {
+    // Without DB_SCHEMA, Unmissed uses the server's search path, so the tables go unqualified too.
+    const schema = process.env.DB_SCHEMA || '';
+    if (!process.env.DATABASE_URL || (schema && !/^[a-z_][a-z0-9_]*$/.test(schema))) {
         return null;
     }
 
+    const prefix = schema ? `${schema}.` : '';
     const sql = new SQL(process.env.DATABASE_URL);
     try {
         const rows = await sql.unsafe(
-            `UPDATE ${schema}.deliveries d SET next_attempt_at = now() AT TIME ZONE 'UTC'
-             FROM ${schema}.destinations x
+            `UPDATE ${prefix}deliveries d SET next_attempt_at = now() AT TIME ZONE 'UTC'
+             FROM ${prefix}destinations x
              WHERE x.id = d.destination_id AND x.url LIKE $1
                AND d.status = 'retrying' AND d.next_attempt_at > now() AT TIME ZONE 'UTC'
              RETURNING d.id`,

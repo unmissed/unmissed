@@ -11,6 +11,7 @@
 
 mod payloads;
 
+use laravel::config::Env;
 use laravel::config::app::Environment;
 use laravel::db::{self, Json, seeder};
 use laravel::model::create;
@@ -39,10 +40,14 @@ const RETRY_WINDOW: i64 = 72 * HOUR;
 
 #[seeder(without_events)]
 pub async fn demo() -> laravel::Result<()> {
+    let schema = db::query!("SELECT current_database() || '.' || current_schema()")
+        .scalar::<String>()
+        .await?
+        .unwrap_or_default();
     if !matches!(laravel::config().app.env, Environment::Local | Environment::Testing) {
-        return Err(laravel::Error::msg(
-            "The demo replaces every source, webhook and teammate, so it loads only where APP_ENV is local.",
-        ));
+        return Err(laravel::Error::msg(format!(
+            "The demo replaces every source, webhook and teammate, so it loads only where APP_ENV is local. Left {schema} as it was."
+        )));
     }
 
     clear().await?;
@@ -58,7 +63,7 @@ pub async fn demo() -> laravel::Result<()> {
     log(now, &team, &sources, &apps, &alerts, &history).await?;
 
     println!(
-        "Loaded the demo. Log in as {EMAIL} / {PASSWORD}. The orders app at {} is down: run `bun run demo:app` to bring it back.",
+        "Replaced everything in {schema} with the demo. Log in as {EMAIL} / {PASSWORD}. The orders app at {} is down: run `bun run demo:app` to bring it back.",
         apps.orders.destination.url
     );
 
@@ -233,7 +238,7 @@ async fn apps(now: i64) -> laravel::Result<Apps> {
 
 /// The orders app `scripts/demo-app.js` plays, on this machine.
 pub fn orders_url() -> String {
-    let port = std::env::var("DEMO_APP_PORT").unwrap_or_else(|_| APP_PORT.to_string());
+    let port = Env::from_process().get("DEMO_APP_PORT").unwrap_or(APP_PORT);
 
     format!("http://orders.localhost:{port}/webhooks")
 }
