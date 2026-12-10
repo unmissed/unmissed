@@ -1,6 +1,6 @@
 use app::actions::{deliveries, webhooks};
-use app::models::{Alert, AlertKind, Delivery, DeliveryStatus, Destination, Source, User};
-use laravel::db;
+use app::models::{Alert, AlertKind, AuditEntry, Delivery, DeliveryStatus, Destination, Source, User};
+use laravel::db::{self, AssertSqlSafe};
 use laravel::http::client;
 use laravel::mail;
 use laravel::model::create;
@@ -13,11 +13,13 @@ use app::actions::alerts::{self, AlertMessage};
 
 async fn alert_to_both() -> laravel::Result<()> {
     create!(Alert {
+        name: "Ops",
         kind: AlertKind::Email,
         target: "ops@example.com"
     })
     .await?;
     create!(Alert {
+        name: "Hook",
         kind: AlertKind::Webhook,
         target: "https://alerts.test/hook"
     })
@@ -136,11 +138,13 @@ async fn alerts_are_added_tested_and_removed(app: Application) -> laravel::Resul
         .component("Alerts/Index")
         .has_count("alerts", 1);
 
-    app.post(format!("/alerts/{}/pings", alert.id))
+    app.post("/alert-tests")
         .acting_as(&user)
+        .form([("kind", "email"), ("target", "test@example.com")])
         .await
         .assert_redirect_to("/alerts");
-    mail.assert_sent_where::<AlertMessage>(|sent| sent.has_to("ops@example.com") && sent.mailable().event == "test");
+    mail.assert_sent_where::<AlertMessage>(|sent| sent.has_to("test@example.com") && sent.mailable().event == "test");
+    app.assert_database_count("alerts", 1).await;
 
     app.delete(format!("/alerts/{}", alert.id))
         .acting_as(&user)
@@ -317,6 +321,7 @@ async fn due_now() -> laravel::Result<u64> {
 
 async fn alert_by_email() -> laravel::Result<()> {
     create!(Alert {
+        name: "Ops",
         kind: AlertKind::Email,
         target: "ops@example.com"
     })
@@ -631,19 +636,15 @@ async fn the_alerts_page_shows_which_apps_are_down_right_now(app: Application) -
 async fn alerts_and_deliveries_say_they_come_from_unmissed(app: Application) -> laravel::Result<()> {
     let user_agent = format!("Unmissed/{}", env!("CARGO_PKG_VERSION"));
     let http = client::fake().with("alerts.test/*", 200).with("app.test/*", 200);
-    let alert = create!(Alert {
-        kind: AlertKind::Webhook,
-        target: "https://alerts.test/hook"
-    })
-    .await?;
     let source = Source::factory()
         .forwarding_to("https://app.test/webhooks")
         .create()
         .await?;
     let user = User::factory().create().await?;
 
-    app.post(format!("/alerts/{}/pings", alert.id))
+    app.post("/alert-tests")
         .acting_as(&user)
+        .form([("kind", "webhook"), ("target", "https://alerts.test/hook")])
         .await
         .assert_redirect_to("/alerts");
     webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
@@ -683,6 +684,503 @@ async fn a_senders_own_user_agent_reaches_the_app_unchanged(_app: Application) -
         request.url() == "https://app.test/webhooks"
             && request.header("user-agent") == Some("Stripe/1.0 (+https://stripe.com/docs/webhooks)")
     });
+
+    Ok(())
+}
+
+const SLACK_URL: &str = "https://hooks.slack.com/services/T000/B000/slack-secret";
+const DISCORD_URL: &str = "https://discord.com/api/webhooks/123/discord-secret";
+
+/// Each entry as its sentence, then the lines under it, joined with " | ".
+async fn audit_log() -> laravel::Result<Vec<String>> {
+    Ok(AuditEntry::query()
+        .order_by(AuditEntry::id)
+        .get()
+        .await?
+        .iter()
+        .map(|entry| [vec![entry.sentence()], entry.lines()].concat().join(" | "))
+        .collect())
+}
+
+#[laravel::test]
+async fn each_type_of_alert_is_added_with_a_name_and_shown_by_its_host(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    for (name, kind, target) in [
+        ("Ops", "email", "ops@example.com"),
+        ("#incidents", "slack", SLACK_URL),
+        ("", "discord", DISCORD_URL),
+        ("Pager", "webhook", "https://alerts.test/hook?token=webhook-secret"),
+    ] {
+        app.post("/alerts")
+            .acting_as(&user)
+            .form([("name", name), ("kind", kind), ("target", target)])
+            .await
+            .assert_redirect_to("/alerts");
+    }
+
+    app.get("/alerts")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("alerts", 4)
+        .equals("alerts.0.name", "Ops")
+        .equals("alerts.0.to", "ops@example.com")
+        .equals("alerts.1.name", "#incidents")
+        .equals("alerts.1.kind", "slack")
+        .equals("alerts.1.to", "hooks.slack.com")
+        .equals("alerts.2.name", "Discord")
+        .equals("alerts.2.to", "discord.com")
+        .equals("alerts.3.to", "alerts.test")
+        .equals("alerts.3.enabled", true);
+
+    let log = audit_log().await?.join("\n");
+    assert!(
+        log.contains("added the Slack alert #incidents (hooks.slack.com)."),
+        "{log}"
+    );
+    assert!(!log.contains("secret"), "{log}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_url_must_fit_its_type(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    for (kind, target, message) in [
+        (
+            "discord",
+            SLACK_URL,
+            "That's a Slack URL. Choose Slack, or paste a Discord webhook URL, like https://discord.com/api/webhooks/…",
+        ),
+        (
+            "slack",
+            DISCORD_URL,
+            "That's a Discord URL. Choose Discord, or paste a Slack incoming webhook URL, like https://hooks.slack.com/services/…",
+        ),
+        (
+            "slack",
+            "hooks.slack.com/services/T/B/x",
+            "Paste a Slack incoming webhook URL, like https://hooks.slack.com/services/…",
+        ),
+        (
+            "discord",
+            "https://example.com/api/webhooks/1/x",
+            "Paste a Discord webhook URL, like https://discord.com/api/webhooks/…",
+        ),
+        (
+            "webhook",
+            "not a url",
+            "Enter a full URL, like https://your-app.com/alerts.",
+        ),
+        ("email", "not an email", "Enter an email address, like you@example.com."),
+    ] {
+        app.post("/alerts")
+            .acting_as(&user)
+            .form([("kind", kind), ("target", target)])
+            .await
+            .assert_invalid_messages(&[("target", message)]);
+    }
+
+    app.assert_database_count("alerts", 0).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_alert_is_edited_in_place_and_logged_without_its_secret(app: Application) -> laravel::Result<()> {
+    let _http = client::fake();
+    let user = User::factory().create().await?;
+    let alert = create!(Alert {
+        name: "Ops",
+        kind: AlertKind::Webhook,
+        target: SLACK_URL,
+    })
+    .await?;
+
+    app.put(format!("/alerts/{}", alert.id))
+        .acting_as(&user)
+        .form([("name", "Dev chat"), ("kind", "discord"), ("target", DISCORD_URL)])
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash("toast", "Alert saved. Send a test to check it arrives.");
+
+    let saved = Alert::find_or_fail(alert.id).await?;
+    assert_eq!(
+        (saved.name.as_str(), saved.kind, saved.target.as_str()),
+        ("Dev chat", AlertKind::Discord, DISCORD_URL)
+    );
+
+    app.put(format!("/alerts/{}", alert.id))
+        .acting_as(&user)
+        .form([
+            ("name", "Dev chat"),
+            ("kind", "discord"),
+            ("target", "https://discord.com/api/webhooks/456/rotated-secret"),
+        ])
+        .await
+        .assert_redirect_to("/alerts");
+
+    let who = &user.email;
+    assert_eq!(
+        audit_log().await?,
+        [
+            format!(
+                "{who} changed 3 settings on Ops. | Renamed it to Dev chat. | Changed the type from webhook to Discord. | Changed the address from hooks.slack.com to discord.com."
+            ),
+            format!("{who} changed the address on Dev chat."),
+        ]
+    );
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_mail)]
+async fn a_paused_alert_gets_nothing_until_it_is_back_on(app: Application) -> laravel::Result<()> {
+    let mail = mail::fake();
+    let _http = client::fake().with("app.test/*", 503);
+    let user = User::factory().create().await?;
+    let paused = create!(Alert {
+        name: "Ops",
+        kind: AlertKind::Email,
+        target: "paused@example.com",
+    })
+    .await?;
+    create!(Alert {
+        name: "On call",
+        kind: AlertKind::Email,
+        target: "on@example.com",
+    })
+    .await?;
+
+    app.post(format!("/alerts/{}/pause", paused.id))
+        .acting_as(&user)
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash("toast", "Alert paused. It gets nothing until you turn it back on.")
+        .equals("alerts.0.enabled", false);
+
+    let source = Source::factory()
+        .forwarding_to("https://app.test/webhooks")
+        .create()
+        .await?;
+    webhooks::receive(&source, "POST", vec![], b"{}".to_vec()).await?;
+    deliveries::work(10, 1).await?;
+    retry(&app, 2).await?;
+
+    mail.assert_sent_times::<AlertMessage>(1);
+    mail.assert_sent_where::<AlertMessage>(|sent| sent.has_to("on@example.com"));
+
+    let caught_up = alerts::catch_up(&Alert::find_or_fail(paused.id).await?).await;
+    assert_eq!(caught_up.down, 0);
+    mail.assert_sent_times::<AlertMessage>(1);
+
+    app.delete(format!("/alerts/{}/pause", paused.id))
+        .acting_as(&user)
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash("toast", "Alert is on. app.test is down right now, so we just sent it.");
+    mail.assert_sent_times::<AlertMessage>(2);
+    mail.assert_sent_where::<AlertMessage>(|sent| {
+        sent.has_to("paused@example.com") && sent.mailable().event == "destination.down"
+    });
+
+    let log = audit_log().await?.join("\n");
+    assert!(
+        log.contains("paused the email alert Ops (paused@example.com)."),
+        "{log}"
+    );
+    assert!(
+        log.contains("turned the email alert Ops (paused@example.com) back on."),
+        "{log}"
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_test_checks_what_was_typed_before_it_is_saved(app: Application) -> laravel::Result<()> {
+    let http = client::fake().with("hooks.slack.com/*", 200).with("discord.com/*", 404);
+    let user = User::factory().create().await?;
+
+    app.post("/alert-tests")
+        .acting_as(&user)
+        .form([("kind", "slack"), ("target", SLACK_URL)])
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash("toast", "Test sent.");
+    http.assert_sent(|request| {
+        request.url() == SLACK_URL
+            && serde_json::from_slice::<serde_json::Value>(request.body())
+                .is_ok_and(|body| body["text"] == "Unmissed alerts work" && body["blocks"].is_array())
+    });
+
+    app.post("/alert-tests")
+        .acting_as(&user)
+        .form([("kind", "discord"), ("target", DISCORD_URL)])
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash(
+            "toast",
+            "The test didn't go through: the alert URL answered 404 Not Found",
+        );
+
+    app.post("/alert-tests")
+        .acting_as(&user)
+        .form([("kind", "discord"), ("target", SLACK_URL)])
+        .await
+        .assert_invalid(&["target"]);
+
+    app.assert_database_count("alerts", 0).await;
+    let log = audit_log().await?.join("\n");
+    assert!(log.contains("sent a test Slack alert to hooks.slack.com."), "{log}");
+    assert!(!log.contains("secret"), "{log}");
+
+    Ok(())
+}
+
+fn down_message() -> AlertMessage {
+    AlertMessage {
+        event: "destination.down",
+        subject: "app.test isn't accepting webhooks".to_owned(),
+        body: "app.test has failed 3 times in a row (503). Webhooks from <Stripe> & co are safe.".to_owned(),
+        url: Some("https://unmissed.test/destinations/dst_1".to_owned()),
+    }
+}
+
+#[test]
+fn slack_gets_a_message_it_renders_with_a_link() {
+    assert_eq!(
+        alerts::payload(AlertKind::Slack, &down_message()),
+        json!({
+            "text": "app.test isn't accepting webhooks",
+            "blocks": [{
+                "type": "section",
+                "text": {
+                    "type": "mrkdwn",
+                    "text": "*app.test isn't accepting webhooks*\napp.test has failed 3 times in a row (503). Webhooks from &lt;Stripe&gt; &amp; co are safe.\n<https://unmissed.test/destinations/dst_1|Open in Unmissed>",
+                },
+            }],
+        })
+    );
+}
+
+#[test]
+fn discord_gets_an_embed_that_mentions_no_one() {
+    assert_eq!(
+        alerts::payload(AlertKind::Discord, &down_message()),
+        json!({
+            "embeds": [{
+                "title": "app.test isn't accepting webhooks",
+                "description": "app.test has failed 3 times in a row (503). Webhooks from <Stripe> & co are safe.\n\n[Open in Unmissed](https://unmissed.test/destinations/dst_1)",
+                "color": 0xB91C1C,
+            }],
+            "allowed_mentions": { "parse": [] },
+        })
+    );
+}
+
+#[test]
+fn a_long_message_is_cut_to_fit_slack_and_discord() {
+    let message = AlertMessage {
+        body: "x".repeat(10_000),
+        ..down_message()
+    };
+
+    let slack = alerts::payload(AlertKind::Slack, &message);
+    let text = slack["blocks"][0]["text"]["text"].as_str().unwrap();
+    assert!(text.chars().count() <= 3000, "{}", text.len());
+    assert!(text.ends_with("…\n<https://unmissed.test/destinations/dst_1|Open in Unmissed>"));
+
+    let discord = alerts::payload(AlertKind::Discord, &message);
+    let description = discord["embeds"][0]["description"].as_str().unwrap();
+    assert!(description.chars().count() <= 4096);
+    assert!(description.ends_with("…\n\n[Open in Unmissed](https://unmissed.test/destinations/dst_1)"));
+}
+
+#[test]
+fn a_webhook_gets_the_same_json_as_before() {
+    let text = "app.test isn't accepting webhooks\napp.test has failed 3 times in a row (503). Webhooks from <Stripe> & co are safe.\nhttps://unmissed.test/destinations/dst_1";
+
+    assert_eq!(
+        alerts::payload(AlertKind::Webhook, &down_message()),
+        json!({
+            "event": "destination.down",
+            "subject": "app.test isn't accepting webhooks",
+            "message": "app.test has failed 3 times in a row (503). Webhooks from <Stripe> & co are safe.",
+            "url": "https://unmissed.test/destinations/dst_1",
+            "text": text,
+            "content": text,
+        })
+    );
+}
+
+#[path = "../../database/migrations/2026_12_18_110553_name_and_pause_alerts.rs"]
+mod name_and_pause_alerts;
+
+#[laravel::test]
+async fn existing_alerts_get_a_name_their_kind_and_stay_on(_app: Application) -> laravel::Result<()> {
+    for statement in [
+        "CREATE SCHEMA before_alert_names",
+        "SET LOCAL search_path TO before_alert_names",
+        "CREATE TABLE alerts (id uuid PRIMARY KEY, kind varchar(10) NOT NULL, target text NOT NULL,
+         created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now())",
+        "INSERT INTO alerts (id, kind, target) VALUES
+         ('00000000-0000-7000-8000-000000000001', 'email', 'ops@example.com'),
+         ('00000000-0000-7000-8000-000000000002', 'webhook', 'https://hooks.slack.com/services/T/B/x'),
+         ('00000000-0000-7000-8000-000000000003', 'webhook', 'https://hooks.slack.com/triggers/T/1/x'),
+         ('00000000-0000-7000-8000-000000000004', 'webhook', 'https://discordapp.com/api/webhooks/1/x'),
+         ('00000000-0000-7000-8000-000000000005', 'webhook', 'https://alerts.test/hook'),
+         ('00000000-0000-7000-8000-000000000006', 'webhook', 'https://ptb.discord.com/api/v10/webhooks/1/x'),
+         ('00000000-0000-7000-8000-000000000007', 'webhook', 'https://ptb.discordapp.com/api/webhooks/1/x')",
+    ] {
+        db::default_connection()?
+            .query(AssertSqlSafe(statement.to_owned()))
+            .statement()
+            .await?;
+    }
+
+    db::transaction(async |tx| name_and_pause_alerts::migrate(tx).await).await?;
+
+    let rows = db::default_connection()?
+        .query("SELECT concat_ws(' ', kind, name, enabled) FROM alerts ORDER BY id")
+        .select_as::<String>()
+        .await?;
+    assert_eq!(
+        rows,
+        [
+            "email Email t",
+            "slack Slack t",
+            "webhook Webhook t",
+            "discord Discord t",
+            "webhook Webhook t",
+            "discord Discord t",
+            "webhook Webhook t",
+        ]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_discord_url_with_an_api_version_is_accepted(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    app.post("/alerts")
+        .acting_as(&user)
+        .form([
+            ("kind", "discord"),
+            ("target", "https://ptb.discord.com/api/v10/webhooks/1/x"),
+        ])
+        .await
+        .assert_redirect_to("/alerts");
+    app.post("/alerts")
+        .acting_as(&user)
+        .form([
+            ("kind", "discord"),
+            ("target", "https://discord.com/api/vx/webhooks/1/x"),
+        ])
+        .await
+        .assert_invalid(&["target"]);
+
+    app.assert_database_count("alerts", 1).await;
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_mail)]
+async fn a_new_address_hears_about_apps_already_down_but_a_new_type_does_not(app: Application) -> laravel::Result<()> {
+    let mail = mail::fake();
+    let user = User::factory().create().await?;
+    let alert = create!(Alert {
+        name: "Ops",
+        kind: AlertKind::Email,
+        target: "ops@example.com",
+    })
+    .await?;
+    let paused = create!(Alert {
+        name: "Paused",
+        kind: AlertKind::Email,
+        target: "paused@example.com",
+        enabled: false,
+    })
+    .await?;
+    app_down("https://app.test/hooks", laravel::now().timestamp().minus(2.hours()), 1).await?;
+    let edit = |alert: &Alert, name: &'static str, target: &'static str| {
+        app.put(format!("/alerts/{}", alert.id))
+            .acting_as(&user)
+            .form([("name", name), ("kind", "email"), ("target", target)])
+            .follow_redirects()
+    };
+
+    edit(&alert, "Renamed", "ops@example.com")
+        .await
+        .assert_inertia()
+        .flash("toast", "Alert saved.");
+    mail.assert_nothing_sent();
+
+    edit(&paused, "Paused", "moved-while-paused@example.com")
+        .await
+        .assert_inertia()
+        .flash("toast", "Alert saved.");
+    mail.assert_nothing_sent();
+
+    edit(&alert, "Renamed", "new@example.com")
+        .await
+        .assert_inertia()
+        .flash("toast", "Alert saved. app.test is down right now, so we just sent it.");
+    mail.assert_sent_times::<AlertMessage>(1);
+    mail.assert_sent_where::<AlertMessage>(|sent| sent.has_to("new@example.com"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_alert_already_on_is_not_caught_up_again(app: Application) -> laravel::Result<()> {
+    let http = client::fake().with("alerts.test/*", 200);
+    let user = User::factory().create().await?;
+    let alert = create!(Alert {
+        name: "Hook",
+        kind: AlertKind::Webhook,
+        target: "https://alerts.test/hook",
+    })
+    .await?;
+    app_down("https://app.test/hooks", laravel::now().timestamp().minus(2.hours()), 1).await?;
+
+    app.delete(format!("/alerts/{}/pause", alert.id))
+        .acting_as(&user)
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash("toast", "Alert is on.");
+
+    http.assert_nothing_sent();
+    app.assert_database_count("audit_entries", 0).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_email_test_without_a_mail_provider_says_where_it_went(app: Application) -> laravel::Result<()> {
+    let _mail = mail::fake();
+    let user = User::factory().create().await?;
+
+    app.post("/alert-tests")
+        .acting_as(&user)
+        .form([("kind", "email"), ("target", "ops@example.com")])
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash(
+            "toast",
+            "This server can't send email yet, so the test went to its log.",
+        );
 
     Ok(())
 }

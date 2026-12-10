@@ -4,8 +4,8 @@
 use std::sync::{Arc, Mutex};
 
 use app::actions::{deliveries, webhooks};
-use app::models::{Alert, AlertKind, Delivery, DeliveryAttempt, DeliveryStatus, SignatureScheme, Source, User};
-use laravel::model::{create, update};
+use app::models::{Delivery, DeliveryAttempt, DeliveryStatus, SignatureScheme, Source, User};
+use laravel::model::update;
 use laravel::testing::prelude::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -281,15 +281,11 @@ async fn only_the_start_of_an_endless_answer_is_read(_app: Application) -> larav
 async fn an_alert_url_that_redirects_is_not_followed(app: Application) -> laravel::Result<()> {
     let (address, paths) = receiver().await;
     let target = format!("{address}/redirect/307");
-    let alert = create!(Alert {
-        kind: AlertKind::Webhook,
-        target: &target
-    })
-    .await?;
     let user = User::factory().create().await?;
 
-    app.post(format!("/alerts/{}/pings", alert.id))
+    app.post("/alert-tests")
         .acting_as(&user)
+        .form([("kind", "webhook"), ("target", target.as_str())])
         .follow_redirects()
         .await
         .assert_inertia()
@@ -307,15 +303,11 @@ async fn an_alert_url_that_redirects_is_not_followed(app: Application) -> larave
 async fn an_alert_doesnt_read_the_answer(app: Application) -> laravel::Result<()> {
     let (address, _) = receiver().await;
     let target = format!("{address}/endless");
-    let alert = create!(Alert {
-        kind: AlertKind::Webhook,
-        target: &target
-    })
-    .await?;
     let user = User::factory().create().await?;
 
-    app.post(format!("/alerts/{}/pings", alert.id))
+    app.post("/alert-tests")
         .acting_as(&user)
+        .form([("kind", "webhook"), ("target", target.as_str())])
         .follow_redirects()
         .await
         .assert_inertia()

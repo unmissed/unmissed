@@ -9,15 +9,32 @@ use crate::models::{Id, Prefixed};
 #[serde(rename_all = "snake_case")]
 pub enum AlertKind {
     Email,
+    Slack,
+    Discord,
     Webhook,
 }
 
-/// Somewhere to tell the admin when an app stops accepting webhooks...
+impl AlertKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Email => "Email",
+            Self::Slack => "Slack",
+            Self::Discord => "Discord",
+            Self::Webhook => "Webhook",
+        }
+    }
+}
+
+/// Somewhere to tell the admin when an app stops accepting webhooks, and again when it's back.
+/// A paused alert gets nothing until it's turned back on.
 #[model]
 pub struct Alert {
     pub id: AlertId,
+    pub name: String,
     pub kind: AlertKind,
     pub target: String,
+    #[default]
+    pub enabled: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

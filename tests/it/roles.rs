@@ -119,6 +119,7 @@ async fn members_cant_see_or_change_alerts(app: Application) -> laravel::Result<
     let mail = laravel::mail::fake();
     let member = User::factory().member().create().await?;
     let alert = create!(Alert {
+        name: "Ops",
         kind: AlertKind::Webhook,
         target: "https://alerts.test/secret-hook",
     })
@@ -134,8 +135,22 @@ async fn members_cant_see_or_change_alerts(app: Application) -> laravel::Result<
         .acting_as(&member)
         .await
         .assert_forbidden();
-    app.post(format!("/alerts/{}/pings", alert.id))
+    app.put(format!("/alerts/{}", alert.id))
         .acting_as(&member)
+        .form([("kind", "email"), ("target", "member@example.com")])
+        .await
+        .assert_forbidden();
+    app.post(format!("/alerts/{}/pause", alert.id))
+        .acting_as(&member)
+        .await
+        .assert_forbidden();
+    app.delete(format!("/alerts/{}/pause", alert.id))
+        .acting_as(&member)
+        .await
+        .assert_forbidden();
+    app.post("/alert-tests")
+        .acting_as(&member)
+        .form([("kind", "email"), ("target", "ops@example.com")])
         .await
         .assert_forbidden();
 
@@ -493,6 +508,7 @@ async fn viewers_are_refused_on_every_write_route(app: Application) -> laravel::
     let webhook = webhooks::receive(&source, "POST", vec![], br#"{"type":"invoice.paid"}"#.to_vec()).await?;
     fail(&webhook).await?;
     let alert = create!(Alert {
+        name: "Ops",
         kind: AlertKind::Webhook,
         target: "https://alerts.test/hook",
     })

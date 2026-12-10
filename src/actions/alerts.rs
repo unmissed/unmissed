@@ -5,7 +5,7 @@ use laravel::prelude::*;
 use laravel::task;
 use laravel::time::Timestamp;
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::actions::{deliveries, mailer};
 use crate::http::handlers::destinations;
@@ -172,7 +172,7 @@ pub struct CatchUp {
 /// Never fails: the alert is saved by now, and a send that can't get through is logged.
 pub async fn catch_up(alert: &Alert) -> CatchUp {
     // An email would only be written to the log, so nothing would really be sent...
-    if alert.kind == AlertKind::Email && !mailer::delivers() {
+    if !alert.enabled || (alert.kind == AlertKind::Email && !mailer::delivers()) {
         return CatchUp::default();
     }
 
@@ -274,9 +274,18 @@ pub fn host(url: &str) -> String {
     }
 }
 
-/// Sends to every alert, logging failures so a broken alert never stops deliveries...
+/// Where an alert goes, safe to show anywhere: the address for an email, only the host for a URL,
+/// since Slack and Discord keep their secret in the path.
+pub fn shown_target(kind: AlertKind, target: &str) -> String {
+    match kind {
+        AlertKind::Email => target.to_owned(),
+        AlertKind::Slack | AlertKind::Discord | AlertKind::Webhook => host(target),
+    }
+}
+
+/// Sends to every alert that's on, logging failures so a broken alert never stops deliveries...
 pub async fn send(message: &AlertMessage) {
-    let alerts = match Alert::query().get().await {
+    let alerts = match Alert::query().filter(Alert::enabled.eq(true)).get().await {
         Ok(alerts) => alerts,
         Err(error) => {
             tracing::error!(%error, "Couldn't load alerts");
@@ -292,45 +301,115 @@ pub async fn send(message: &AlertMessage) {
 }
 
 pub async fn send_to(alert: &Alert, message: &AlertMessage) -> laravel::Result<()> {
-    match alert.kind {
-        AlertKind::Email => {
-            mail::to(alert.target.as_str()).send(message.clone()).await?;
-        }
-        AlertKind::Webhook => {
+    send_to_target(alert.kind, &alert.target, message).await
+}
+
+/// Sends to an alert's kind and target, saved or not, as a test from the form does.
+pub async fn send_to_target(kind: AlertKind, target: &str, message: &AlertMessage) -> laravel::Result<()> {
+    if kind == AlertKind::Email {
+        mail::to(target).send(message.clone()).await?;
+        return Ok(());
+    }
+
+    let response = client::post(target)
+        .json(payload(kind, message))
+        .timeout(5.seconds())
+        .stream()
+        .await?;
+
+    // Only the status matters, so the body is never read.
+    if crate::actions::deliveries::is_redirect(response.status().as_u16()) {
+        return Err(laravel::Error::msg(format!(
+            "the alert URL answered {} and redirected to another address. Use the final address instead.",
+            response.status().as_u16()
+        )));
+    }
+    if !response.successful() {
+        return Err(laravel::Error::msg(format!(
+            "the alert URL answered {}",
+            response.status()
+        )));
+    }
+
+    Ok(())
+}
+
+/// The body posted to an alert URL, in the shape its app renders best.
+pub fn payload(kind: AlertKind, message: &AlertMessage) -> Value {
+    match kind {
+        AlertKind::Slack => slack(message),
+        AlertKind::Discord => discord(message),
+        AlertKind::Email | AlertKind::Webhook => {
             let text = match &message.url {
                 Some(url) => format!("{}\n{}\n{url}", message.subject, message.body),
                 None => format!("{}\n{}", message.subject, message.body),
             };
-            let response = client::post(&alert.target)
-                .json(json!({
-                    "event": message.event,
-                    "subject": message.subject,
-                    "message": message.body,
-                    "url": message.url,
-                    "text": text,
-                    "content": text,
-                }))
-                .timeout(5.seconds())
-                .stream()
-                .await?;
 
-            // Only the status matters, so the body is never read.
-            if crate::actions::deliveries::is_redirect(response.status().as_u16()) {
-                return Err(laravel::Error::msg(format!(
-                    "the alert URL answered {} and redirected to another address. Use the final address instead.",
-                    response.status().as_u16()
-                )));
-            }
-            if !response.successful() {
-                return Err(laravel::Error::msg(format!(
-                    "the alert URL answered {}",
-                    response.status()
-                )));
-            }
+            json!({
+                "event": message.event,
+                "subject": message.subject,
+                "message": message.body,
+                "url": message.url,
+                "text": text,
+                "content": text,
+            })
         }
     }
+}
 
-    Ok(())
+/// A link rather than a button, since a button on an incoming webhook shows Slack's warning
+/// icon once clicked.
+fn slack(message: &AlertMessage) -> Value {
+    // Slack refuses a section over 3000 characters, and the link has to fit too.
+    let mut text = format!(
+        "*{}*\n{}",
+        slack_escape(&clip(&message.subject, 200)),
+        slack_escape(&clip(&message.body, 2400))
+    );
+    if let Some(url) = &message.url {
+        text.push_str(&format!("\n<{url}|Open in Unmissed>"));
+    }
+
+    json!({
+        "text": message.subject,
+        "blocks": [{ "type": "section", "text": { "type": "mrkdwn", "text": text } }],
+    })
+}
+
+fn slack_escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// Mentions are off, so a source named "@everyone" can't ping a whole server. The link goes in
+/// the description, not the embed's own `url`, which Discord refuses for an address it doesn't
+/// think is public, like a self-hosted install on `http://localhost:8080`.
+fn discord(message: &AlertMessage) -> Value {
+    let colour = match message.event {
+        "destination.down" => 0xB91C1C,
+        _ => 0x2E9BFF,
+    };
+    let body = clip(&message.body, 3800);
+    let description = match &message.url {
+        Some(url) => format!("{body}\n\n[Open in Unmissed]({url})"),
+        None => body,
+    };
+
+    json!({
+        "embeds": [{
+            "title": clip(&message.subject, 250),
+            "description": description,
+            "color": colour,
+        }],
+        "allowed_mentions": { "parse": [] },
+    })
+}
+
+/// Cuts text to at most `max` characters, so a message listing many sources still posts.
+fn clip(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max.saturating_sub(1)) {
+        Some((end, _)) if text.chars().count() > max => format!("{}…", &text[..end]),
+        _ => text.to_owned(),
+    }
 }
 
 #[cfg(test)]
