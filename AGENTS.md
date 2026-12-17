@@ -25,6 +25,7 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 - Format: `cargo fmt` and `bun run check:fix`
 - Build frontend assets: `bun run build` (or `bun run build:ssr` for SSR)
 - Each checkout builds into its own `target/build`. To clear it, run `cargo clean`.
+- Load benchmark: `bench/run <scenario>|all` runs a release build on a Docker stack of its own and prints ingest and delivery rates. See `bench/README.md`. Its results stay out of the repo.
 
 ## Running the app
 
