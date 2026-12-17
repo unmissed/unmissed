@@ -14,7 +14,7 @@ pub struct ApiTokens;
 impl RequestGuard for ApiTokens {
     type User = User;
 
-    async fn user(&self, request: &Request) -> laravel::Result<Option<User>> {
+    async fn user(&self, request: &mut Request) -> laravel::Result<Option<User>> {
         let Some(token) = request.bearer_token() else {
             return Ok(None);
         };
@@ -45,7 +45,7 @@ pub struct OauthTokens;
 impl RequestGuard for OauthTokens {
     type User = User;
 
-    async fn user(&self, request: &Request) -> laravel::Result<Option<User>> {
+    async fn user(&self, request: &mut Request) -> laravel::Result<Option<User>> {
         let Some(token) = request.bearer_token() else {
             return Ok(None);
         };
@@ -77,7 +77,7 @@ pub struct AgentTokens;
 impl RequestGuard for AgentTokens {
     type User = User;
 
-    async fn user(&self, request: &Request) -> laravel::Result<Option<User>> {
+    async fn user(&self, request: &mut Request) -> laravel::Result<Option<User>> {
         match request.bearer_token() {
             Some(token) if token.starts_with(OauthToken::ACCESS_PREFIX) => OauthTokens.user(request).await,
             Some(_) => ApiTokens.user(request).await,
