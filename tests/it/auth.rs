@@ -91,3 +91,38 @@ async fn the_admin_can_log_in_and_out(app: Application) -> laravel::Result<()> {
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_remembered_login_outlasts_the_session(app: Application) -> laravel::Result<()> {
+    let user = create!(User::factory() { password: "correct-horse" }).await?;
+
+    let remembered = app
+        .post("/login")
+        .form([
+            ("email", user.email.as_str()),
+            ("password", "correct-horse"),
+            ("remember", "true"),
+        ])
+        .await
+        .cookie("remember_web")
+        .expect("logging in with remember sets a remember cookie");
+
+    app.get("/")
+        .cookie("remember_web", &remembered)
+        .await
+        .assert_ok()
+        .assert_authenticated_as(&user);
+
+    // Cookies from before Laravel Rust 0.4 carry no expiry: they sign the person out, once, rather
+    // than fail the request.
+    let mut old = serde_json::from_str::<serde_json::Value>(&remembered)?;
+    old.as_object_mut().and_then(|cookie| cookie.remove("expires"));
+    app.get("/")
+        .cookie("remember_web", old.to_string())
+        .await
+        .assert_redirect_contains("/login")
+        .assert_cookie_expired("remember_web")
+        .assert_guest();
+
+    Ok(())
+}
