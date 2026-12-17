@@ -17,7 +17,7 @@ hmac = "0.13"
 # The parser the framework checks `TRUSTED_PROXIES` networks with, so startup refuses what it would.
 ipnet = "2"
 libc = "0.2"
-laravel-rust = { version = "0.3", features = ["database-postgres", "opentelemetry", "redis", "sqs"] }
+laravel-rust = { version = "0.4", features = ["database-postgres", "opentelemetry", "redis", "sqs"] }
 mimalloc = "0.1"
 # Pinned: rmcp follows the MCP spec closely and renames things between minor releases.
 rmcp = { version = "=3.12.1", default-features = false, features = ["server", "transport-streamable-http-server"] }
