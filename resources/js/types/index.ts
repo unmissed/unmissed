@@ -17,6 +17,7 @@ export type SignatureScheme =
     | 'dodo_payments'
     | 'lemon_squeezy'
     | 'cal_com'
+    | 'mercury'
     | 'standard_webhooks'
     | 'hmac';
 

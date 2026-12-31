@@ -376,6 +376,7 @@ async fn sender_secrets_and_signatures_never_reach_a_signing_destination(_app: A
         ("x-shopify-hmac-sha256", "00"),
         ("x-signature", "00"),
         ("x-cal-signature-256", "00"),
+        ("mercury-signature", "t=1,v1=00"),
     ];
     for (source, header, value) in [
         (&supabase, "x-inbound", "a-long-random-value".to_owned()),

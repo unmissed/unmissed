@@ -64,6 +64,12 @@ impl<'a> Event<'a> {
             Some(SignatureScheme::Supabase) => Some(format!("{}.{}", body_text("table")?, body_text("type")?)),
             Some(SignatureScheme::LemonSqueezy) => self.header("x-event-name").map(str::to_owned),
             Some(SignatureScheme::CalCom) => body_text("triggerEvent"),
+            // Like `transaction.update`: the resource, then the change.
+            Some(SignatureScheme::Mercury) => Some(format!(
+                "{}.{}",
+                body_text("resourceType")?,
+                body_text("operationType")?
+            )),
             Some(SignatureScheme::Github) => {
                 let event = self
                     .header("x-github-event")
@@ -287,6 +293,20 @@ mod tests {
         assert_eq!(
             event_type(Some(SignatureScheme::CalCom), &[], body).as_deref(),
             Some("BOOKING_CREATED")
+        );
+    }
+
+    #[test]
+    fn mercury_names_the_resource_and_the_change() {
+        let body = r#"{"id":"bfa85eaa-afab-11f0-8fea-17d650f2306e","resourceType":"transaction","operationType":"update","mergePatch":{"status":"sent"}}"#;
+
+        assert_eq!(
+            event_type(Some(SignatureScheme::Mercury), &[], body).as_deref(),
+            Some("transaction.update")
+        );
+        assert_eq!(
+            event_type(Some(SignatureScheme::Mercury), &[], r#"{"resourceType":"transaction"}"#),
+            None
         );
     }
 

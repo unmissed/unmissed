@@ -409,6 +409,7 @@ async fn named_senders_keep_their_own_signature_check(_app: Application) -> lara
         ("DODO_PAYMENTS", SignatureScheme::DodoPayments),
         ("LEMON_SQUEEZY", SignatureScheme::LemonSqueezy),
         ("CAL_COM", SignatureScheme::CalCom),
+        ("MERCURY", SignatureScheme::Mercury),
         ("SVIX", SignatureScheme::StandardWebhooks),
     ] {
         let plan = &hookdeck::plan(&[connection(

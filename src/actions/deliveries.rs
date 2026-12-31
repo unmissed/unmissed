@@ -40,7 +40,7 @@ const SKIPPED_HEADERS: [&str; 10] = [
 
 /// Headers that carry a sender's signature, or the parts it signs. A signed send leaves them out,
 /// so the app checks Unmissed's signature alone.
-const SENDER_SIGNATURE_HEADERS: [&str; 14] = [
+const SENDER_SIGNATURE_HEADERS: [&str; 15] = [
     "stripe-signature",
     "x-hub-signature",
     "x-hub-signature-256",
@@ -55,6 +55,7 @@ const SENDER_SIGNATURE_HEADERS: [&str; 14] = [
     "svix-signature",
     "x-signature",
     "x-cal-signature-256",
+    "mercury-signature",
 ];
 
 /// Whether a header carries the sender's signature, including the source's own signature or
