@@ -39,11 +39,13 @@ RUN --mount=type=cache,id=cargo-registry,target=/usr/local/cargo/registry,sharin
 COPY Cargo.toml Cargo.lock build.rs rustfmt.toml ./
 COPY src ./src
 COPY database ./database
-# target/ stays in the cache mount, so this layer holds only the binary.
+# target/ stays in the cache mount, so this layer holds only the binary. Cargo goes by file times, and COPY keeps
+# them, so sources older than the last build in the cache would count as built: touching them forces a rebuild.
 RUN --mount=type=cache,id=cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=cargo-git,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=cargo-target-$TARGETPLATFORM,target=/app/target,sharing=locked \
-    cargo build --release --locked --features redis,sqs \
+    touch build.rs src/lib.rs src/main.rs \
+    && cargo build --release --locked --features redis,sqs \
     && cp target/release/unmissed /usr/local/bin/unmissed
 
 FROM debian:bookworm-slim

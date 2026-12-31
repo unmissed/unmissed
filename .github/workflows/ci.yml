@@ -78,9 +78,7 @@ jobs:
                   components: clippy
 
             - if: steps.changes.outputs.rust != 'false'
-              uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
-              with:
-                  make-default: false
+              uses: ./.github/actions/setup-mold
 
             # Only main saves the cache, so a pull request can't change what later runs restore.
             - if: steps.changes.outputs.rust != 'false'
@@ -90,6 +88,10 @@ jobs:
 
             - if: steps.changes.outputs.rust != 'false'
               run: cargo clippy --all-targets -- -D warnings
+
+            # The Docker image builds with these, so a change that breaks them fails here rather than after merge.
+            - if: steps.changes.outputs.rust != 'false'
+              run: cargo clippy --all-targets --features redis,sqs -- -D warnings
 
     test:
         name: Rust tests
@@ -129,9 +131,7 @@ jobs:
               uses: ./.github/actions/setup-rust
 
             - if: steps.changes.outputs.rust != 'false'
-              uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
-              with:
-                  make-default: false
+              uses: ./.github/actions/setup-mold
 
             - if: steps.changes.outputs.rust != 'false'
               uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
