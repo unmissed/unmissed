@@ -10,9 +10,14 @@ COPY resources ./resources
 RUN bun run build
 
 FROM rust:1-bookworm AS chef
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends mold \
+    && rm -rf /var/lib/apt/lists/*
 RUN cargo install cargo-chef --version 0.1.78 --locked \
     && rm -rf "$CARGO_HOME/registry"
-ENV CARGO_BUILD_BUILD_DIR=/app/target/build
+# mold links faster than GNU ld, which arm64 uses by default, and than the lld amd64 uses.
+ENV CARGO_BUILD_BUILD_DIR=/app/target/build \
+    RUSTFLAGS="-C link-arg=-fuse-ld=mold"
 WORKDIR /app
 
 FROM chef AS planner
@@ -21,16 +26,25 @@ COPY src ./src
 RUN cargo chef prepare --recipe-path recipe.json
 
 # The recipe only changes with the dependencies, so a change under src/ reuses the compiled dependencies.
+# When the dependencies do change, the cache mounts keep the downloads and every crate that didn't, so only
+# those that changed compile again. Both steps mount the same target/, so the build sees what cook compiled.
+# Self-hosted images keep Redis and SQS, which local and CI builds leave out.
 FROM chef AS binary
+ARG TARGETPLATFORM
 COPY --from=planner /app/recipe.json ./
-RUN cargo chef cook --release --locked --recipe-path recipe.json
+RUN --mount=type=cache,id=cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=cargo-git,target=/usr/local/cargo/git,sharing=locked \
+    --mount=type=cache,id=cargo-target-$TARGETPLATFORM,target=/app/target,sharing=locked \
+    cargo chef cook --release --locked --features redis,sqs --recipe-path recipe.json
 COPY Cargo.toml Cargo.lock build.rs rustfmt.toml ./
 COPY src ./src
 COPY database ./database
-# Removing target/ keeps this layer to the binary, so caching it costs little.
-RUN cargo build --release --locked \
-    && cp target/release/unmissed /usr/local/bin/unmissed \
-    && rm -rf target
+# target/ stays in the cache mount, so this layer holds only the binary.
+RUN --mount=type=cache,id=cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=cargo-git,target=/usr/local/cargo/git,sharing=locked \
+    --mount=type=cache,id=cargo-target-$TARGETPLATFORM,target=/app/target,sharing=locked \
+    cargo build --release --locked --features redis,sqs \
+    && cp target/release/unmissed /usr/local/bin/unmissed
 
 FROM debian:bookworm-slim
 RUN apt-get update \
