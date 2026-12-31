@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Load benchmark for ingest and delivery: bench/run [options] <scenario...|all|list>. See bench/README.md.
+set -euo pipefail
+
+if ! docker compose version >/dev/null 2>&1; then
+    echo "bench/run needs Docker with Compose v2." >&2
+    exit 2
+fi
+if ! command -v bun >/dev/null; then
+    echo "bench/run needs Bun: https://bun.sh" >&2
+    exit 2
+fi
+
+exec bun "$(dirname "${BASH_SOURCE[0]}")/run.ts" "$@"
