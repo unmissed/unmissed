@@ -11,13 +11,13 @@ publish = false
 name = "app"
 
 [dependencies]
-base64 = "0.22"
+base64 = "0.23"
 hex = "0.4"
 hmac = "0.13"
 # The parser the framework checks `TRUSTED_PROXIES` networks with, so startup refuses what it would.
 ipnet = "2"
 libc = "0.2"
-laravel-rust = { version = "0.4", features = ["database-postgres", "opentelemetry", "redis", "sqs"] }
+laravel-rust = { version = "0.4", features = ["database-postgres", "opentelemetry"] }
 mimalloc = "0.1"
 # Pinned: rmcp follows the MCP spec closely and renames things between minor releases.
 rmcp = { version = "=3.12.1", default-features = false, features = ["server", "transport-streamable-http-server"] }
@@ -41,6 +41,11 @@ tracing-opentelemetry = "0.34"
 # dependencies `cargo build` built instead of building them again. Keep dev-dependencies from
 # adding features to anything the app depends on.
 url = { version = "2.5", features = ["serde"] }
+
+# Off by default, so local and CI builds skip the Redis and AWS clients. The Docker image turns both on.
+[features]
+redis = ["laravel-rust/redis"]
+sqs = ["laravel-rust/sqs"]
 
 [dev-dependencies]
 # Headers for the Standard Webhooks verifier.

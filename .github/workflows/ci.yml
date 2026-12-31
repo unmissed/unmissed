@@ -58,6 +58,9 @@ jobs:
         runs-on: blacksmith-4vcpu-ubuntu-2604
         permissions:
             contents: read
+        # mold links faster than the lld Rust uses by default.
+        env:
+            RUSTFLAGS: -C link-arg=-fuse-ld=mold
         steps:
             # A pull request checks out its merge commit, and the parent it merges into, to see what changed.
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,6 +77,9 @@ jobs:
               with:
                   components: clippy
 
+            - if: steps.changes.outputs.rust != 'false'
+              uses: ./.github/actions/setup-mold
+
             # Only main saves the cache, so a pull request can't change what later runs restore.
             - if: steps.changes.outputs.rust != 'false'
               uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -82,6 +88,10 @@ jobs:
 
             - if: steps.changes.outputs.rust != 'false'
               run: cargo clippy --all-targets -- -D warnings
+
+            # The Docker image builds with these, so a change that breaks them fails here rather than after merge.
+            - if: steps.changes.outputs.rust != 'false'
+              run: cargo clippy --all-targets --features redis,sqs -- -D warnings
 
     test:
         name: Rust tests
@@ -104,6 +114,8 @@ jobs:
                     --health-retries 30
         env:
             DATABASE_URL: postgres://unmissed:unmissed@127.0.0.1:5432/unmissed_test
+            # mold links faster than the lld Rust uses by default.
+            RUSTFLAGS: -C link-arg=-fuse-ld=mold
         steps:
             # A pull request checks out its merge commit, and the parent it merges into, to see what changed.
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -117,6 +129,9 @@ jobs:
 
             - if: steps.changes.outputs.rust != 'false'
               uses: ./.github/actions/setup-rust
+
+            - if: steps.changes.outputs.rust != 'false'
+              uses: ./.github/actions/setup-mold
 
             - if: steps.changes.outputs.rust != 'false'
               uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

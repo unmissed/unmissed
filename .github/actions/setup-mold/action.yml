@@ -1,0 +1,23 @@
+name: Set up mold
+description: Puts the mold linker on PATH, from a release checked against a pinned sha256. The job's RUSTFLAGS choose it.
+
+runs:
+    using: composite
+    steps:
+        - name: Set up mold
+          shell: bash
+          env:
+              VERSION: 3.1.0
+              SHA256: 9254744b9abdc64614d3a1fdd9b651344f5e41d2519e1a17dc41ff65a37bd76d
+          run: |
+              set -euo pipefail
+              if [[ $(uname -m) != x86_64 ]]; then
+                  echo "::error::The pinned mold release is for x86_64, not $(uname -m)."
+                  exit 1
+              fi
+              archive="$RUNNER_TEMP/mold.tar.gz"
+              curl -fsSL --retry 3 -o "$archive" "https://github.com/rui314/mold/releases/download/v$VERSION/mold-$VERSION-x86_64-linux.tar.gz"
+              echo "$SHA256  $archive" | sha256sum --check --quiet
+              mkdir -p "$RUNNER_TEMP/mold"
+              tar -C "$RUNNER_TEMP/mold" --strip-components=1 -xzf "$archive"
+              echo "$RUNNER_TEMP/mold/bin" >> "$GITHUB_PATH"
