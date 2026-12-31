@@ -764,6 +764,53 @@ async fn cal_com_signatures_are_checked(app: Application) -> laravel::Result<()>
 }
 
 #[laravel::test]
+async fn mercury_signatures_are_checked(app: Application) -> laravel::Result<()> {
+    let source = signed_source(SignatureScheme::Mercury, "mercury-secret").await?;
+    let header = |secret: &[u8], t: i64, body: &str| {
+        (
+            "mercury-signature",
+            format!("t={t},v1={}", hex::encode(sign(secret, format!("{t}.{body}")))),
+        )
+    };
+    let t = now();
+
+    assert_eq!(
+        rejection(&app, &source, &[header(b"mercury-secret", t, BODY)]).await?,
+        None
+    );
+    assert_eq!(
+        rejection(&app, &source, &[header(b"wrong", t, BODY)]).await?.as_deref(),
+        Some(MISMATCH)
+    );
+    assert_eq!(
+        rejection(&app, &source, &[header(b"mercury-secret", t, r#"{"type":"changed"}"#)])
+            .await?
+            .as_deref(),
+        Some(MISMATCH)
+    );
+    assert_eq!(
+        rejection(&app, &source, &[header(b"mercury-secret", t - 600, BODY)])
+            .await?
+            .as_deref(),
+        Some(STALE)
+    );
+    assert_eq!(rejection(&app, &source, &[]).await?.as_deref(), Some(MISSING));
+    // Stripe's header doesn't stand in for Mercury's.
+    assert_eq!(
+        rejection(
+            &app,
+            &source,
+            &[("stripe-signature", header(b"mercury-secret", t, BODY).1)]
+        )
+        .await?
+        .as_deref(),
+        Some(MISSING)
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn supabase_checks_the_secret_header(app: Application) -> laravel::Result<()> {
     let mut source = signed_source(SignatureScheme::Supabase, "a-long-random-value").await?;
     update!(source {

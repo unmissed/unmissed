@@ -30,6 +30,7 @@ const suggestedFilters: Partial<Record<SignatureScheme, { on: FilterOn; field: s
     dodo_payments: { on: 'body', field: 'type', example: 'payment.*' },
     lemon_squeezy: { on: 'header', field: 'x-event-name', example: 'order_*' },
     cal_com: { on: 'body', field: 'triggerEvent', example: 'BOOKING_*' },
+    mercury: { on: 'body', field: 'resourceType', example: 'transaction' },
     standard_webhooks: { on: 'body', field: 'type', example: 'user.created' },
 };
 

@@ -255,6 +255,7 @@ fn source_plan(source: &HookdeckSource) -> SourcePlan {
         "DODO_PAYMENTS" => Some(SignatureScheme::DodoPayments),
         "LEMON_SQUEEZY" => Some(SignatureScheme::LemonSqueezy),
         "CAL_COM" => Some(SignatureScheme::CalCom),
+        "MERCURY" => Some(SignatureScheme::Mercury),
         "SUPABASE" if auth["header_key"].is_string() => Some(SignatureScheme::Supabase),
         "STANDARD_WEBHOOKS" | "SVIX" => Some(SignatureScheme::StandardWebhooks),
         "HMAC"

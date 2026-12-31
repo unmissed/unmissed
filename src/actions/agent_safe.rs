@@ -249,6 +249,7 @@ mod tests {
             "Authorization",
             "cookie",
             "stripe-signature",
+            "mercury-signature",
             "x-hub-signature-256",
             "x-shopify-hmac-sha256",
             "x-api-key",

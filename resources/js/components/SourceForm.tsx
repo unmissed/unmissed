@@ -30,6 +30,12 @@ const schemes: { value: SignatureScheme; label: string; secretHint: string; secr
             'The signing secret you chose when you added the webhook in Lemon Squeezy, under Settings → Webhooks.',
     },
     {
+        value: 'mercury',
+        label: 'Mercury',
+        secretHint:
+            "The secretKey in Mercury's Webhooks API for your endpoint, in the response where you create or get it.",
+    },
+    {
         value: 'polar',
         label: 'Polar',
         secretHint: 'In Polar, open Settings → Webhooks → your endpoint → Copy Secret. It starts with whsec_.',
@@ -94,6 +100,7 @@ const senders: Partial<Record<SignatureScheme, string>> = {
     dodo_payments: 'Dodo Payments',
     lemon_squeezy: 'Lemon Squeezy',
     cal_com: 'Cal.com',
+    mercury: 'Mercury',
 };
 
 /** Who hands out the signing secret, as it reads mid-sentence. */
@@ -112,6 +119,7 @@ const eventIds: Partial<Record<SignatureScheme, { on: FilterOn; field: string }>
     clerk: { on: 'header', field: 'svix-id' },
     resend: { on: 'header', field: 'svix-id' },
     dodo_payments: { on: 'header', field: 'webhook-id' },
+    mercury: { on: 'body', field: 'id' },
     standard_webhooks: { on: 'header', field: 'webhook-id' },
 };
 

@@ -23,6 +23,7 @@ pub enum SignatureScheme {
     DodoPayments,
     LemonSqueezy,
     CalCom,
+    Mercury,
     StandardWebhooks,
     Hmac,
 }
@@ -42,6 +43,7 @@ impl SignatureScheme {
             Self::DodoPayments => "Dodo Payments",
             Self::LemonSqueezy => "Lemon Squeezy",
             Self::CalCom => "Cal.com",
+            Self::Mercury => "Mercury",
             Self::StandardWebhooks | Self::Hmac => "the sender",
         }
     }

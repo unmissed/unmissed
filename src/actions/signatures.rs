@@ -35,7 +35,8 @@ pub fn verify(source: &Source, headers: Headers, body: &[u8]) -> Result<(), &'st
     let now = laravel::now().timestamp().as_second();
 
     match scheme {
-        SignatureScheme::Stripe => stripe(secret, headers, body, now),
+        SignatureScheme::Stripe => timestamped_hex("stripe-signature", secret, headers, body, now),
+        SignatureScheme::Mercury => timestamped_hex("mercury-signature", secret, headers, body, now),
         SignatureScheme::Github => github(secret, headers, body),
         SignatureScheme::Shopify => shopify(secret, headers, body),
         SignatureScheme::Slack => slack(secret, headers, body, now),
@@ -101,8 +102,9 @@ pub fn slack_challenge(source: &Source, headers: Headers, body: &[u8]) -> Option
         .map(|request| request.challenge)
 }
 
-fn stripe(secret: &str, headers: Headers, body: &[u8], now: i64) -> Result<(), &'static str> {
-    let value = header(headers, "stripe-signature").ok_or(MISSING)?;
+// Stripe and Mercury sign alike: `t=<seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`, in a header each names.
+fn timestamped_hex(name: &str, secret: &str, headers: Headers, body: &[u8], now: i64) -> Result<(), &'static str> {
+    let value = header(headers, name).ok_or(MISSING)?;
 
     let mut timestamp = None;
     let mut signatures = Vec::new();
